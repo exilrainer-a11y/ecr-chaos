@@ -13,26 +13,35 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Android-Werkzeuge installieren
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq aapt apksigner zipalign dalvik-exchange android-sdk-platform-23
       - name: Signaturschlüssel aus dem Geheimnis holen
         env:
           KEYSTORE_B64: ${{ secrets.ECR_KEYSTORE_B64 }}
         run: |
-          if [ -z "$KEYSTORE_B64" ]; then echo "Geheimnis ECR_KEYSTORE_B64 fehlt"; exit 1; fi
-          echo "$KEYSTORE_B64" | base64 -d > android-einfach/ecr.keystore
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::notice::Geheimnis ECR_KEYSTORE_B64 fehlt – APK-Bau wird übersprungen."
+            echo "HAS_KEY=false" >> "$GITHUB_ENV"
+          else
+            echo "$KEYSTORE_B64" | base64 -d > android-einfach/ecr.keystore
+            echo "HAS_KEY=true" >> "$GITHUB_ENV"
+          fi
+      - name: Android-Werkzeuge installieren
+        if: env.HAS_KEY == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq aapt apksigner zipalign dalvik-exchange android-sdk-platform-23
       - name: APK bauen
+        if: env.HAS_KEY == 'true'
         run: |
           # versionCode = Laufnummer, damit Android jede neue APK als Update annimmt
           sed -i "s/android:versionCode=\"[0-9]*\"/android:versionCode=\"${{ github.run_number }}\"/" android-einfach/AndroidManifest.xml
           ./android-einfach/build.sh
       - uses: actions/upload-artifact@v4
+        if: env.HAS_KEY == 'true'
         with:
           name: ECR-Chaos-apk
           path: ECR-Chaos.apk
       - name: Unter "Releases" bereitstellen
+        if: env.HAS_KEY == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: neueste
