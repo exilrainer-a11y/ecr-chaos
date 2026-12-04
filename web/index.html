@@ -270,12 +270,18 @@ function load(){
   try{const raw=localStorage.getItem(SAVE_KEY); if(raw){const s=JSON.parse(raw); if(s.v===2){uid=s.nextId||999; return s;}}}catch(e){}
   return null;
 }
-function save(){S.nextId=uid; S.savedAt=Date.now(); try{localStorage.setItem(SAVE_KEY,JSON.stringify(S));}catch(e){}}
+let canSave=true;
+function save(){S.nextId=uid; S.savedAt=Date.now(); try{localStorage.setItem(SAVE_KEY,JSON.stringify(S)); canSave=true;}catch(e){ canSave=false; }}
+function storageWorks(){ try{ localStorage.setItem("ecr-test","1"); const ok=localStorage.getItem("ecr-test")==="1"; localStorage.removeItem("ecr-test"); return ok; }catch(e){ return false; } }
 
 /* ---------- Formeln ---------- */
 const fmt=n=>Math.floor(n).toLocaleString("de-DE")+" €";
 const upCost=m=>Math.round(TYPES[m.type].cost*0.6*Math.pow(1.55,m.level-1));
-const maintCost=m=>Math.round(8+TYPES[m.type].cost*0.04*m.level);
+// Verschleiß und Wartung
+const WEAR=0.0006;            // Zustand −0,06 %/s im Betrieb → von 100 % auf 50 % in ca. 14 Min.
+const condSpeed=m=>0.7+0.3*m.cond;   // bei 0 % Zustand läuft die Anlage 30 % langsamer
+const faultRate=m=>0.0006+Math.pow(1-m.cond,2)*0.012; // Störungen pro Sekunde
+const maintCost=m=>Math.max(3,Math.round((10+TYPES[m.type].cost*0.06*m.level)*(1-m.cond)));
 const extCost=m=>Math.round(40+TYPES[m.type].cost*0.12*m.level);
 const hireCost=()=>Math.round(120*Math.pow(1.45,Math.max(0,S.workers.length-3)));
 const trainCost=w=>Math.round((w.skill==="lead"?140:90)*Math.pow(1.7,w.level-1));
@@ -299,6 +305,7 @@ function cycleTime(m){
   let t=T.time/(1+0.3*(m.level-1))/areaBoost(T.area);
   if(serverDown()&&m.type!=="server") t*=2;
   if(m.fault) t/=FAULT_SPEED;
+  t/=condSpeed(m);
   if(S.ev) t/=S.ev.mult;
   return t;
 }
@@ -328,11 +335,12 @@ function step(dt){
       if(m.state!=="run"){m.state="run";dirty=true;}
     }
     m.prog+=dt/cycleTime(m);
+    // Verschleiß läuft nach Betriebszeit, nicht nach Stückzahl – schnellere Anlagen nutzen sich nicht schneller ab
+    m.cond=Math.max(0,m.cond-WEAR*dt*(offline?0.25:1));
+    maybeFault(m,dt);
     if(m.prog>=1){
       m.prog=0;
       for(const k in T.out) S.stock[k]+=T.out[k];
-      m.cond=Math.max(0,m.cond-(0.018+0.004*m.level));
-      maybeFault(m);
     }
   }
   if(!offline){ orderStep(dt); eventStep(dt); }
@@ -340,11 +348,10 @@ function step(dt){
   while(S.earned.length&&S.earned[0][0]<S.t-60) S.earned.shift();
 }
 
-function maybeFault(m){
+function maybeFault(m,dt){
   const T=TYPES[m.type];
   if(m.fault||S.t<(m.safe||0)) return;
-  const chance=0.004+Math.pow(1-m.cond,2)*0.08;
-  if(Math.random()>chance) return;
+  if(Math.random()>faultRate(m)*dt) return;
   const fw={...T.faults};
   const sl=serverLvl(); if(sl&&m.type!=="server") fw.it/=(1+0.5*sl);
   let r=Math.random()*(fw.mech+fw.elek+fw.it), kind;
@@ -417,7 +424,8 @@ const ACT={
     if(a==="funk"){S.machines.push(mk("messplatz"),mk("server")); S.auto.gepr=false; const m=S.workers.find(w=>w.skill==="it"); if(m) m.area="funk";}
     log(a==="funk"?"🏗 Funktionslabor steht! Möhre zieht mit drei Monitoren und einem Kaktus um.":`🏗 ${AREAS[a].name} aufgebaut!`); },
   up(id){ const m=byId(id); const c=upCost(m); if(S.money<c) return; S.money-=c; m.level++; toast(`${TYPES[m.type].name} auf Stufe ${m.level}`); },
-  maint(id){ const m=byId(id); const c=maintCost(m); if(S.money<c||m.fault) return; S.money-=c; m.cond=1; toast("Gewartet, geölt und gut zugeredet"); },
+  maint(id){ const m=byId(id); const c=maintCost(m); if(S.money<c||m.fault||m.cond>0.99) return; const before=Math.round(m.cond*100); S.money-=c; m.cond=1;
+    toast(`Gewartet, geölt und gut zugeredet: ${before} % → 100 %`); },
   buy(type){ const c=buyCost(type); if(S.money<c) return; S.money-=c; S.machines.push(mk(type)); log(`Neue Anlage: ${TYPES[type].name}. Die Folie ist noch drauf.`); },
   send(id){ const [mid,wid]=String(id).split(":"); const m=byId(mid), w=wById(wid); if(!m||!m.fault||m.fault.worker||!w||w.job) return;
     assign(m,w); log(`${S.boss}: ${w.name.toUpperCase()}! Ab zum ${TYPES[m.type].name}, aber zackig!`); },
@@ -601,10 +609,11 @@ function machineCard(m){
       <div class="barrow"><span>Zyklus</span><div class="bar"><i data-prog="${m.id}"></i></div><span class="num" data-ct="${m.id}"></span></div>
       <div class="barrow"><span>Zustand</span><div class="bar cond"><i data-cond="${m.id}"></i></div><span class="num" data-condn="${m.id}"></span></div>
     </div>
+    <div class="sub" data-eff="${m.id}"></div>
     ${fault}
     <div class="actions">
       ${costBtn("Upgrade",upCost(m),"up",m.id,"primary")}
-      ${m.fault?"":costBtn("Wartung",maintCost(m),"maint",m.id)}
+      ${m.fault?"":`<button class="btn" data-act="maint" data-id="${m.id}" data-maint="${m.id}" data-cost="${maintCost(m)}"></button>`}
     </div>
   </div>`;
 }
@@ -613,6 +622,12 @@ function pendingCard(){
   const ps=S.machines.filter(m=>m.fault&&!m.fault.worker&&(S.tab==="team"||TYPES[m.type].area!==S.tab)); if(!ps.length) return "";
   return `<div class="order offer"><div class="ohead"><b>🚨 Störung woanders – niemand ist unterwegs</b></div>
     <div class="actions">${ps.map(m=>`<button class="btn" data-act="goto" data-id="${TYPES[m.type].area}">${TYPES[m.type].name} (${AREAS[TYPES[m.type].area].name}) →</button>`).join("")}</div></div>`;
+}
+function condInfo(m){
+  if(S.t<(m.safe||0)&&!m.fault) return `Frisch repariert: noch ${Math.ceil(m.safe-S.t)} s garantiert störungsfrei`;
+  const loss=Math.round((1-condSpeed(m))*100), rate=faultRate(m), min=1/rate/60;
+  const lvl=rate<0.001?["niedrig","var(--ok)"]:rate<0.004?["mittel","var(--warn)"]:["hoch","var(--bad)"];
+  return `Verschleiß: Tempo ${loss?`−${loss} %`:"voll"} · Störungsrisiko <b style="color:${lvl[1]}">${lvl[0]}</b> (≈ alle ${min>=10?Math.round(min):min.toFixed(1)} Min.)`;
 }
 function orderCard(){
   const o=S.order; if(!o) return "";
@@ -671,7 +686,7 @@ function teamView(){
     <div class="help">
       <b>So läuft's</b>
       <span>Labor: Mischer → Paste, Laminator → Folie. Prüffeld: 1 Paste + 2 Folien → Stack → Prüfstand. Funktionslabor: geprüfte Stacks vermessen bringt am meisten.</span>
-      <span>Anlagen verschleißen. Je schlechter der Zustand, desto mehr Störungen. Wartung hilft.</span>
+      <span>Anlagen verschleißen mit der Zeit (100 % → 50 % in ca. 14 Min.). Schlechter Zustand macht sie bis zu 30 % langsamer und Störungen viel häufiger: bei 100 % etwa alle 28 Min., bei 50 % alle 5 Min., bei 0 % jede Minute. Wartung bringt den Zustand auf 100 % und kostet nur, was fehlt. Während die App zu ist, verschleißen die Anlagen nur ein Viertel so schnell.</span>
       <span>Bei Störungen: Fachkraft schicken, selbst ran (Minispiel) oder teuer die Fremdfirma rufen. Gestörte Anlagen laufen langsamer weiter. Du bist Schichtmeister Lümmer und entscheidest, wer welche Störung behebt.</span>
       <span>Aufträge: Kunden rufen an. Annehmen, liefern, kassieren. Bisher <b class="num">${S.ordersDone}</b> erledigt, <b class="num">${S.ordersFailed}</b> vergeigt.</span>
       <div style="margin-top:8px"><button class="btn" id="resetbtn" data-act="reset" data-id="">Spiel zurücksetzen</button></div>
@@ -687,7 +702,8 @@ function render(){
   const head= t==="team"
     ? `<div class="areahead"><div><h1>Team</h1><div class="sub">Schichtmeister: ${esc(S.boss)} (du) · ${S.workers.length} Leute · Namen antippen zum Ändern</div></div></div>`
     : `<div class="areahead"><div><h1>${AREAS[t].name}</h1><div class="sub">${AREAS[t].sub}</div></div></div>`;
-  const tick=`<div class="ticker" id="ticker">${esc(S.log[0]||"")}</div>`;
+  const tick=(canSave?"":`<div class="order offer"><b>⚠ Hier kann der Spielstand nicht gespeichert werden.</b><div class="sub">Dieser Browser oder diese Ansicht blockiert den Speicher (z. B. privates Fenster oder App-Vorschau). Öffne das Spiel unter exilrainer-a11y.github.io/ecr-chaos in Safari oder Chrome.</div></div>`)
+    +`<div class="ticker" id="ticker">${esc(S.log[0]||"")}</div>`;
   $main.innerHTML=head+tick+pendingCard()+orderCard()+(t==="team"?teamView():areaView(t));
   renderNav(); renderStock(); renderEvent(); update();
 }
@@ -713,7 +729,10 @@ function update(){
   document.getElementById("rate").textContent=`+${fmt(per)}/min`;
   document.querySelectorAll("[data-stock]").forEach(el=>el.textContent=S.stock[el.dataset.stock]);
   document.querySelectorAll("[data-sell]").forEach(el=>el.disabled=S.stock[el.dataset.sell]<=0);
-  document.querySelectorAll("[data-cost]").forEach(el=>el.disabled=S.money<+el.dataset.cost);
+  document.querySelectorAll("[data-maint]").forEach(el=>{ const m=byId(el.dataset.maint); if(!m) return; const c=maintCost(m), gain=Math.round((1-m.cond)*100);
+    el.dataset.cost=c; el.innerHTML=gain<1?"Top gewartet":`Wartung +${gain} % <span class="num">${fmt(c)}</span>`; });
+  document.querySelectorAll("[data-cost]").forEach(el=>el.disabled=S.money<+el.dataset.cost||(el.dataset.maint&&byId(el.dataset.maint).cond>0.99));
+  document.querySelectorAll("[data-eff]").forEach(el=>{ const m=byId(el.dataset.eff); if(m) el.innerHTML=condInfo(m); });
   for(const m of S.machines){
     const p=document.querySelector(`[data-prog="${m.id}"]`); if(!p) continue;
     p.style.width=(m.prog*100)+"%";
@@ -740,13 +759,14 @@ function update(){
 document.addEventListener("click",e=>{
   const b=e.target.closest("[data-act]"); if(!b||b.disabled) return;
   const f=ACT[b.dataset.act]; if(!f) return;
-  f(b.dataset.id); if(b.dataset.act!=="tap") dirty=true; update();
+  f(b.dataset.id); if(b.dataset.act!=="tap"){ dirty=true; save(); } update();
 });
 document.addEventListener("change",e=>{
   const t=e.target;
   if(t.dataset.auto){ S.auto[t.dataset.auto]=t.checked; }
   if(t.dataset.autodisp){ S.autoDispatch=t.checked; dirty=true; }
   if(t.dataset.wname){ const w=wById(t.dataset.wname); const v=t.value.trim(); if(v){w.name=v; toast(`Umbenannt in ${v}`);} else t.value=w.name; t.blur(); dirty=true; }
+  if(t.dataset.auto||t.dataset.wname||t.dataset.warea) setTimeout(save,0);
   if(t.dataset.warea){ const w=wById(t.dataset.warea); w.area=t.value; toast(`${w.name} → ${AREAS[t.value].name}`); t.blur(); dirty=true; }
 });
 document.addEventListener("keydown",e=>{ if(e.key==="Enter"&&e.target.dataset&&e.target.dataset.wname) e.target.blur(); if(e.key==="Escape"&&!$modal.hidden&&(!mini||mini.over)) closeModal(); });
@@ -781,6 +801,7 @@ function start(data){
   // Ältere Spielstände: Lümmer war dort noch ein Mitarbeiter – jetzt bist du Lümmer
   S.boss=S.boss||"Lümmer"; S.workers=S.workers.filter(w=>w.skill!=="lead");
   for(const m of S.machines) if(m.fault) delete m.fault.prop;
+  canSave=storageWorks();
   window.claude?.hot?.snapshot?.(()=>({S,uid}));
   if(fromStore&&S.savedAt) catchUp((Date.now()-S.savedAt)/1000);
   let last=performance.now(), saveT=0, n=0;
