@@ -174,7 +174,7 @@ const OFFLINE_MAX=4*3600; // höchstens 4 Stunden Offline-Fortschritt
 const AREAS={
   labor:{name:"Labor",sub:"Pasten mischen · Folien laminieren",unlock:0},
   pruef:{name:"Prüffeld",sub:"Stacks zusammenbauen · Stacks prüfen",unlock:300},
-  funk:{name:"Funktionslabor",sub:"Messungen · IT-Abteilung (Möhres Reich)",unlock:1500}
+  funk:{name:"Funktionslabor",sub:"Messungen · IT-Abteilung (Hörleins Reich)",unlock:1500}
 };
 const GOODS={
   paste:{name:"Paste",price:5,src:"mischer"},
@@ -212,7 +212,7 @@ const EVENTS=[
   {txt:"Der Chef kommt durch die Halle. Alle tun SEHR beschäftigt.",mult:1.5,dur:20,good:true},
   {txt:"Feueralarm-Probe. Alle stehen draußen und frieren.",mult:.15,dur:15},
   {txt:"Jemand hat Brezeln mitgebracht.",mult:1.2,dur:35,good:true},
-  {txt:"Möhre hat das WLAN-Passwort geändert und es niemandem gesagt.",mult:.75,dur:30}
+  {txt:"Hörlein hat das WLAN-Passwort geändert und es niemandem gesagt.",mult:.75,dur:30}
 ];
 const ICONS={
   mischer:'<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 10h18l-2 16H9z"/><path d="M16 3v15M11 18l5-3 5 3"/></svg>',
@@ -228,6 +228,15 @@ const NAVICONS={
   funk:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17a9 9 0 0 1 18 0"/><path d="M12 17l4-6"/></svg>',
   team:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.5a5 5 0 0 1 6 5"/></svg>'
 };
+// Bewerber, die man freischalten und einstellen kann
+const RECRUITS=[
+  {name:"Flick",skill:"prod",area:"labor",cost:200,req:()=>true,reqTxt:"",
+   bio:"Mischt Paste nach Gefühl. Das Gefühl stimmt meistens.",hi:"Flick ist da und hat schon die Rührstäbe nach Farben sortiert."},
+  {name:"Schleckes",skill:"prod",area:"labor",cost:350,req:()=>S.unlocked.pruef,reqTxt:"ab Prüffeld",
+   bio:"Probiert jede neue Paste. Wirklich jede. Schmeckt angeblich nach Batterie.",hi:"Schleckes ist da. Die erste Paste wurde schon „verkostet“."},
+  {name:"Gelbhardt",skill:"mech",area:"pruef",cost:450,req:()=>S.unlocked.pruef,reqTxt:"ab Prüffeld",
+   bio:"Hat für jede Lebenslage einen Schraubenschlüssel. Und für den Rest einen Hammer.",hi:"Gelbhardt ist da und hat Miller direkt den besten Werkzeugwagen geklaut."}
+];
 const pick=a=>a[Math.floor(Math.random()*a.length)];
 const shuffle=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;};
 
@@ -241,7 +250,7 @@ function newGame(){
     unlocked:{labor:true,pruef:false,funk:false},
     machines:[mk("mischer"),mk("laminator")],
     boss:"Lümmer",
-    workers:[wk("Miller","mech","labor"),wk("Priegel","elek","labor"),wk("Möhre","it","labor")],
+    workers:[wk("Miller","mech","labor"),wk("Priegel","elek","labor"),wk("Hörlein","it","labor")],
     order:null, orderCd:25, ordersDone:0, ordersFailed:0,
     ev:null, evCd:70,
     log:["Morgen, Schichtmeister Lümmer! Die Anlagen laufen, die Kaffeemaschine nicht. Du entscheidest, wer was repariert."],
@@ -351,7 +360,7 @@ function maybeFault(m,dt){
   m.state="fault";
   if(offline) offline.faults++;
   log(`⚠ ${T.name}: ${m.fault.txt}`);
-  if(m.type==="server") log("IT-Server ist down! Alles läuft nur noch halb so schnell. Möhre!!!");
+  if(m.type==="server") log(`IT-Server ist down! Alles läuft nur noch halb so schnell. ${who("it")}!!!`);
   dirty=true;
 }
 function assign(m,w){ w.job=m.id; m.fault.worker=w.id; dirty=true; }
@@ -413,7 +422,7 @@ const ACT={
   unlock(a){ const c=AREAS[a].unlock; if(S.money<c) return; S.money-=c; S.unlocked[a]=true;
     if(a==="pruef"){S.machines.push(mk("montage"),mk("pruefstand"));}
     if(a==="funk"){S.machines.push(mk("messplatz"),mk("server")); S.auto.gepr=false; const m=S.workers.find(w=>w.skill==="it"); if(m) m.area="funk";}
-    log(a==="funk"?"🏗 Funktionslabor steht! Möhre zieht mit drei Monitoren und einem Kaktus um.":`🏗 ${AREAS[a].name} aufgebaut!`); },
+    log(a==="funk"?`🏗 Funktionslabor steht! ${who("it")} zieht mit drei Monitoren und einem Kaktus um.`:(a==="pruef"?"🏗 Prüffeld aufgebaut! Schleckes und Gelbhardt haben sich beworben – schau im Team-Tab.":`🏗 ${AREAS[a].name} aufgebaut!`)); },
   up(id){ const m=byId(id); const c=upCost(m); if(S.money<c) return; S.money-=c; m.level++; toast(`${TYPES[m.type].name} auf Stufe ${m.level}`); },
   maint(id){ const m=byId(id); const c=maintCost(m); if(S.money<c||m.fault||m.cond>0.99) return; const before=Math.round(m.cond*100); S.money-=c; m.cond=1;
     toast(`Gewartet, geölt und gut zugeredet: ${before} % → 100 %`); },
@@ -428,6 +437,8 @@ const ACT={
   mini(id){ openMini(+id); },
   accept(){ if(S.order&&S.order.state==="offer"){ S.order.state="active"; const g=S.order.good; if(S.auto[g]) toast("Auto-Verkauf läuft weiter – Lieferungen gehen aber zuerst an den Auftrag"); log(`${S.boss}: Auftrag angenommen. Leute, Tempo!`);} },
   decline(){ if(S.order){ log(`${S.boss} murmelt: „Dann halt nicht.“`); S.order=null; S.orderCd=30; } },
+  recruit(name){ const R=RECRUITS.find(x=>x.name===name); if(!R||S.hired.includes(name)||!R.req()||S.money<R.cost) return;
+    S.money-=R.cost; S.hired.push(name); S.workers.push(wk(R.name,R.skill,S.unlocked[R.area]?R.area:"labor")); log(`👋 ${R.hi}`); },
   hire(){ const c=hireCost(); if(S.money<c) return; const n=document.getElementById("hname"); const sk=document.getElementById("hskill").value; const ar=document.getElementById("harea").value;
     const name=(n.value||"").trim()||`${SKILLS[sk]} ${S.workers.length+1}`; S.money-=c; S.workers.push(wk(name,sk,ar)); n.value=""; log(`👋 ${name} (${SKILLS[sk]}) ist neu. Hat schon nach dem Kaffee gefragt.`); },
   train(id){ const w=wById(id); const c=trainCost(w); if(S.money<c) return; S.money-=c; w.level++; toast(`${w.name}: Schulung bestanden (Stufe ${w.level})`); },
@@ -541,7 +552,7 @@ function rebootPick(ok){
 function rebootFail(msg){
   mini.err++; zap();
   if(mini.err>=2) return miniEnd(false,`${msg} ${who("it")} seufzt tief und macht ein Ticket auf: „Benutzerfehler“.`);
-  stat(msg+" Noch ein Fehler und Möhre übernimmt.".replace("Möhre",who("it")),"bad");
+  stat(msg+` Noch ein Fehler und ${who("it")} übernimmt.`,"bad");
 }
 let holdT=0, holdRaf=0;
 $mbox.addEventListener("pointerdown",e=>{
@@ -635,7 +646,7 @@ function areaView(a){
   const A=AREAS[a];
   if(!S.unlocked[a]){
     return `<div class="locked"><div class="icon" style="width:56px;height:56px">${NAVICONS[a]}</div>
-      <h2>${A.name} aufbauen</h2><p>${a==="pruef"?"Hier werden aus Paste und Folie Stacks zusammengebaut und geprüft. Geprüfte Stacks bringen deutlich mehr Geld – und deutlich mehr Chaos.":"Messplätze vermessen geprüfte Stacks für Höchstpreise. Hier zieht auch die IT ein: Der Server senkt IT-Störungen in der ganzen Firma. Fällt er aus, läuft alles halb so schnell und alle rufen nach Möhre."}</p>
+      <h2>${A.name} aufbauen</h2><p>${a==="pruef"?"Hier werden aus Paste und Folie Stacks zusammengebaut und geprüft. Geprüfte Stacks bringen deutlich mehr Geld – und deutlich mehr Chaos.":"Messplätze vermessen geprüfte Stacks für Höchstpreise. Hier zieht auch die IT ein: Der Server senkt IT-Störungen in der ganzen Firma. Fällt er aus, läuft alles halb so schnell und alle rufen nach Hörlein."}</p>
       ${costBtn("Bauen",A.unlock,"unlock",a,"primary")}</div>`;
   }
   const ms=S.machines.filter(m=>TYPES[m.type].area===a);
@@ -667,7 +678,8 @@ function teamView(){
       <div class="actions">${costBtn("Schulung",trainCost(w),"train",w.id,"primary")}</div></div>`;
   }).join("");
   return `<div class="grid">${cards}</div>
-    <div class="section-t">Neu einstellen</div>
+    ${recruitView()}
+    <div class="section-t">Sonst noch jemand einstellen</div>
     <div class="card form">
       <div class="fr"><input type="text" id="hname" placeholder="Name eingeben" maxlength="24" aria-label="Name"></div>
       <div class="fr"><select id="hskill" aria-label="Fachrichtung">${opts(hireSkills,"prod")}</select><select id="harea" aria-label="Bereich">${opts(areasOpen,"labor")}</select>
@@ -683,6 +695,18 @@ function teamView(){
       <span>Aufträge: Kunden rufen an. Annehmen, liefern, kassieren. Bisher <b class="num">${S.ordersDone}</b> erledigt, <b class="num">${S.ordersFailed}</b> vergeigt.</span>
       <div style="margin-top:8px"><button class="btn" id="resetbtn" data-act="reset" data-id="">Spiel zurücksetzen</button></div>
     </div>`;
+}
+function recruitView(){
+  const open=RECRUITS.filter(R=>!S.hired.includes(R.name)); if(!open.length) return "";
+  const effect=R=>R.skill==="prod"?`+15 % Ausstoß im ${AREAS[R.area].name}`:`repariert ${SKILLS[R.skill]} 3,5× schneller · +5 % Ausstoß`;
+  return `<div class="section-t">Bewerber</div><div class="grid">${open.map(R=>{
+    const ok=R.req();
+    return `<div class="card worker" style="${ok?"":"opacity:.6"}"><div class="mhead">
+      <div class="icon" style="background:var(--${R.skill});color:${R.skill==="elek"?"#231a00":"#fff"}">${ok?esc(initials(R.name)):"?"}</div>
+      <div class="mtitle"><b>${esc(R.name)}</b><span><span class="tag ${R.skill}">${SKILLS[R.skill]}</span> · ${AREAS[R.area].name}</span></div></div>
+      <div class="sub">${esc(R.bio)}</div>
+      <div class="sub"><b>${effect(R)}</b></div>
+      <div class="actions">${ok?costBtn("Einstellen",R.cost,"recruit",R.name,"primary"):`<button class="btn" disabled>🔒 ${esc(R.reqTxt)}</button>`}</div></div>`;}).join("")}</div>`;
 }
 const initials=n=>n.split(/\s+/).filter(Boolean).slice(0,2).map(s=>s[0].toUpperCase()).join("")||"?";
 
@@ -791,6 +815,7 @@ function start(data){
   if(data&&data.S&&data.S.v===2){ S=data.S; uid=data.uid||uid; }
   else { S=load(); if(S) fromStore=true; else S=newGame(); }
   // Ältere Spielstände: Lümmer war dort noch ein Mitarbeiter – jetzt bist du Lümmer
+  S.hired=S.hired||[]; for(const w of S.workers) if(w.name==="Möhre") w.name="Hörlein";
   S.boss=S.boss||"Lümmer"; S.workers=S.workers.filter(w=>w.skill!=="lead");
   for(const m of S.machines) if(m.fault) delete m.fault.prop;
   canSave=storageWorks();
