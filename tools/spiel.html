@@ -316,10 +316,13 @@ const admins=a=>S.workers.filter(w=>w.skill==="admin"&&w.area===a);
 const adminLvl=a=>admins(a).reduce((n,w)=>n+w.level,0);
 const adminDiscount=a=>Math.min(0.4,0.1*adminLvl(a));     // −10 % je Stufe auf Anlagen und Upgrades, max. −40 %
 const adminWear=a=>1-Math.min(0.5,0.15*adminLvl(a));      // −15 % Verschleiß je Stufe, max. −50 %
+// Mechanik, Elektrik und IT sind für alle Bereiche zuständig – kein fester Bereich
+const ROAM=k=>k==="mech"||k==="elek"||k==="it";
 function areaBoost(area){
   let b=1;
   for(const w of S.workers){
     if(w.skill==="lead"){ b+=0.05*w.level; continue; } // Lümmer brüllt überall
+    if(ROAM(w.skill)){ if(!w.job) b+=0.03*w.level; continue; } // Fachleute helfen überall ein bisschen mit
     if(w.area!==area||w.job) continue;
     b+=(w.skill==="prod"?0.15:w.skill==="admin"?0.10:0.05)*w.level;
   }
@@ -453,7 +456,7 @@ const ACT={
   sell(k){ const n=surplus(k); if(n>0){ const v=n*GOODS[k].price; earn(v); S.stock[k]-=n; toast(`${n}× ${GOODS[k].name} verkauft: +${fmt(v)}`+(reserve(k)?` · ${reserve(k)} bleiben als Rücklage`:""));} },
   unlock(a){ const c=AREAS[a].unlock; if(S.money<c) return; S.money-=c; S.unlocked[a]=true;
     if(a==="pruef"){S.machines.push(mk("montage"),mk("pruefstand"));}
-    if(a==="funk"){S.machines.push(mk("messplatz"),mk("server")); S.auto.gepr=false; const m=S.workers.find(w=>w.skill==="it"); if(m) m.area="funk";}
+    if(a==="funk"){S.machines.push(mk("messplatz"),mk("server")); S.auto.gepr=false;}
     log(a==="funk"?`🏗 Funktionslabor steht! ${who("it")} zieht mit drei Monitoren und einem Kaktus um. Willig und Mohnkalb haben sich beworben.`:(a==="pruef"?"🏗 Prüffeld aufgebaut! Schleckes, Gelbhardt, Kerner und Schmier haben sich beworben – schau im Team-Tab.":`🏗 ${AREAS[a].name} aufgebaut!`)); },
   up(id){ const m=byId(id); const c=upCost(m); if(S.money<c) return; S.money-=c; m.level++; toast(`${TYPES[m.type].name} auf Stufe ${m.level}`); },
   maint(id){ const m=byId(id); const c=maintCost(m); if(S.money<c||m.fault||m.cond>0.99) return; const before=Math.round(m.cond*100); S.money-=c; m.cond=1;
@@ -727,7 +730,8 @@ function areaView(a){
   }
   const ms=S.machines.filter(m=>TYPES[m.type].area===a);
   const types=Object.keys(TYPES).filter(t=>TYPES[t].area===a&&!TYPES[t].unique);
-  const staff=S.workers.filter(w=>w.area===a&&w.skill!=="lead");
+  const staff=S.workers.filter(w=>w.area===a&&w.skill!=="lead"&&!ROAM(w.skill));
+  const roam=S.workers.filter(w=>ROAM(w.skill));
   const ad=admins(a);
   return `<div id="prodpanel">${prodPanel(a)}</div>
     <div class="grid">${ms.map(machineCard).join("")}</div>
@@ -737,6 +741,7 @@ function areaView(a){
     :`<div class="sub">🔒 Neue Anlagen besorgt der Sachbearbeiter dieses Bereichs. Stell ihn im Team-Tab unter „Bewerber“ ein.</div>`}
     <div class="section-t">Personal hier (${staff.length})</div>
     <div class="sub">${staff.length?staff.map(w=>`${esc(w.name)} <span class="tag ${w.skill}">${SKILLS[w.skill]}</span>`).join(" &nbsp; "):"Niemand. Im Team-Tab kannst du Leute hierher versetzen."}
+    ${roam.length?`<br>Für alle Bereiche da: ${roam.map(w=>`${esc(w.name)} <span class="tag ${w.skill}">${SKILLS[w.skill]}</span>`).join(" &nbsp; ")}`:""}
     <br>Tempo-Bonus durch Personal: <b class="num">+${Math.round((areaBoost(a)-1)*100)} %</b></div>`;
 }
 
@@ -754,6 +759,7 @@ function teamView(){
       <div class="mtitle"><input class="wname" id="wn${w.id}" data-wname="${w.id}" value="${esc(w.name)}" aria-label="Name" maxlength="24"><span><span class="tag ${w.skill}">${SKILLS[w.skill]}</span> · ${isLead?"verteilt Störungen":job?`repariert ${TYPES[job.type].name}`:"bereit"}</span></div>
       <span class="lvl">St. ${w.level}</span></div>
       ${isLead?`<div class="swrap"><label><input type="checkbox" id="autodisp" data-autodisp="1" ${S.autoDispatch?"checked":""}> Lümmer schlägt Fachkräfte vor (du gibst frei)</label><span>Vorschlag nach <b class="num">${dispatchDelay(w).toFixed(1)} s</b> · +${5*w.level} % Tempo überall (Gebrüll)</span></div>`
+        :ROAM(w.skill)?`<div class="wrow">Einsatz: <b>alle Bereiche</b> · repariert überall · +${3*w.level} % Tempo überall</div>`
         :`<div class="wrow">Bereich <select id="wa${w.id}" data-warea="${w.id}">${opts(areasOpen,w.area)}</select></div>`}
       <div class="actions">${costBtn("Schulung",trainCost(w),"train",w.id,"primary")}</div></div>`;
   }).join("");
@@ -764,7 +770,7 @@ function teamView(){
       <div class="fr"><input type="text" id="hname" placeholder="Name eingeben" maxlength="24" aria-label="Name"></div>
       <div class="fr"><select id="hskill" aria-label="Fachrichtung">${opts(hireSkills,"prod")}</select><select id="harea" aria-label="Bereich">${opts(areasOpen,"labor")}</select>
       ${costBtn("Einstellen",hireCost(),"hire","","primary")}</div>
-      <div class="sub">Bediener machen ihren Bereich schneller (+15 % je Stufe). Fachleute reparieren ihre Störungen 3,5× schneller als Fachfremde und helfen nebenbei etwas mit (+5 %).</div>
+      <div class="sub">Bediener machen ihren Bereich schneller (+15 % je Stufe). Mechaniker, Elektriker und IT-ler sind für alle Bereiche zuständig: Sie reparieren ihre Störungen überall 3,5× schneller als Fachfremde und machen jeden Bereich etwas schneller (+3 % je Stufe).</div>
     </div>
     <div class="help">
       <b>So läuft's</b>
@@ -779,12 +785,12 @@ function teamView(){
 }
 function recruitView(){
   const open=RECRUITS.filter(R=>!S.hired.includes(R.name)); if(!open.length) return "";
-  const effect=R=>R.skill==="prod"?`+15 % Ausstoß im ${AREAS[R.area].name}`:R.skill==="admin"?`besorgt neue Anlagen · −10 % Preise · −15 % Verschleiß · +10 % Ausstoß · meldet Engpässe`:`repariert ${SKILLS[R.skill]} 3,5× schneller · +5 % Ausstoß`;
+  const effect=R=>R.skill==="prod"?`+15 % Ausstoß im ${AREAS[R.area].name}`:R.skill==="admin"?`besorgt neue Anlagen · −10 % Preise · −15 % Verschleiß · +10 % Ausstoß · meldet Engpässe`:`repariert ${SKILLS[R.skill]} in allen Bereichen 3,5× schneller · +3 % Ausstoß überall`;
   return `<div class="section-t">Bewerber</div><div class="grid">${open.map(R=>{
     const ok=R.req();
     return `<div class="card worker" style="${ok?"":"opacity:.6"}"><div class="mhead">
       <div class="icon" style="background:var(--${R.skill});color:${R.skill==="elek"?"#231a00":"#fff"}">${ok?esc(initials(R.name)):"?"}</div>
-      <div class="mtitle"><b>${esc(R.name)}</b><span><span class="tag ${R.skill}">${SKILLS[R.skill]}</span> · ${AREAS[R.area].name}</span></div></div>
+      <div class="mtitle"><b>${esc(R.name)}</b><span><span class="tag ${R.skill}">${SKILLS[R.skill]}</span> · ${ROAM(R.skill)?"alle Bereiche":AREAS[R.area].name}</span></div></div>
       <div class="sub">${esc(R.bio)}</div>
       <div class="sub"><b>${effect(R)}</b></div>
       <div class="actions">${ok?costBtn("Einstellen",R.cost,"recruit",R.name,"primary"):`<button class="btn" disabled>🔒 ${esc(R.reqTxt)}</button>`}</div></div>`;}).join("")}</div>`;
