@@ -301,6 +301,9 @@ function log(msg){ if(offline) return; S.log.unshift(msg); S.log.length=Math.min
 function hasInputs(m){const inp=TYPES[m.type].inp; for(const k in inp) if(S.stock[k]<inp[k]) return false; return true;}
 function earn(v){S.money+=v; if(!offline) S.earned.push([S.t,v]);}
 
+// Rücklage: so viel bleibt für nachgelagerte Anlagen liegen (3 Zyklen je Anlage, die das Material braucht)
+function reserve(k){ let n=0; for(const m of S.machines){ const need=TYPES[m.type].inp[k]; if(need) n+=need*3; } return n; }
+const surplus=k=>Math.max(0,S.stock[k]-reserve(k));
 function step(dt){
   S.t+=dt;
   const L=lead();
@@ -314,6 +317,8 @@ function step(dt){
         if(f.prog>=100) finishRepair(m);
       }
     }
+    if(!isFinite(m.prog)) m.prog=0;
+    if(!isFinite(m.cond)) m.cond=1;
     if(m.prog===0){
       if(!hasInputs(m)){ if(m.state!=="wait"){m.state="wait";dirty=true;} continue; }
       for(const k in T.inp) S.stock[k]-=T.inp[k];
@@ -329,7 +334,8 @@ function step(dt){
     }
   }
   if(!offline){ orderStep(dt); eventStep(dt); }
-  for(const k in S.auto){ if(S.auto[k]&&S.stock[k]>0){ earn(S.stock[k]*GOODS[k].price); S.stock[k]=0; } }
+  // Auto-Verkauf nimmt nur den Überschuss – die Rücklage für die nächste Anlage bleibt im Lager
+  for(const k in S.auto){ const n=surplus(k); if(S.auto[k]&&n>0){ earn(n*GOODS[k].price); S.stock[k]-=n; } }
   while(S.earned.length&&S.earned[0][0]<S.t-60) S.earned.shift();
 }
 
@@ -377,7 +383,7 @@ function orderStep(dt){
     if(o.offerLeft<=0){ log(`${o.cust} hat aufgelegt. War wohl nicht so dringend.`); S.order=null; S.orderCd=30; }
     return;
   }
-  const k=o.good, give=Math.min(S.stock[k],o.need-o.got);
+  const k=o.good, give=Math.min(surplus(k),o.need-o.got);
   if(give>0){ S.stock[k]-=give; o.got+=give; }
   o.left-=dt;
   if(o.got>=o.need){
@@ -403,7 +409,7 @@ function bestWorker(kind,taken){
 }
 const ACT={
   tab(v){S.tab=v; dirty=true; window.scrollTo(0,0);},
-  sell(k){ if(S.stock[k]>0){ const v=S.stock[k]*GOODS[k].price; earn(v); S.stock[k]=0; toast(`${GOODS[k].name} verkauft: +${fmt(v)}`);} },
+  sell(k){ const n=surplus(k); if(n>0){ const v=n*GOODS[k].price; earn(v); S.stock[k]-=n; toast(`${n}× ${GOODS[k].name} verkauft: +${fmt(v)}`+(reserve(k)?` · ${reserve(k)} bleiben als Rücklage`:""));} },
   unlock(a){ const c=AREAS[a].unlock; if(S.money<c) return; S.money-=c; S.unlocked[a]=true;
     if(a==="pruef"){S.machines.push(mk("montage"),mk("pruefstand"));}
     if(a==="funk"){S.machines.push(mk("messplatz"),mk("server")); S.auto.gepr=false; const m=S.workers.find(w=>w.skill==="it"); if(m) m.area="funk";}
@@ -566,7 +572,7 @@ function machineCard(m){
   const out=Object.keys(T.out).length? Object.entries(T.out).map(([k,v])=>`${v}× ${GOODS[k].name}`).join(", ") : "Netzwerk & Daten für alle Anlagen";
   let chip;
   if(m.fault) chip=`<span class="chip bad">Störung – läuft nur mit ${Math.round(FAULT_SPEED*100)} %</span>`;
-  else if(m.state==="wait") chip=`<span class="chip wait">Wartet auf Material</span>`;
+  else if(m.state==="wait") chip=`<span class="chip wait">Wartet auf ${Object.entries(T.inp).filter(([k,v])=>S.stock[k]<v).map(([k,v])=>`${v}× ${GOODS[k].name}`).join(" + ")||"Material"}</span>`;
   else chip=`<span class="chip run">Läuft</span>`;
   let fault="";
   if(m.fault){
@@ -622,7 +628,7 @@ function orderCard(){
     <div class="actions"><button class="btn primary" data-act="accept" data-id="">Annehmen</button><button class="btn" data-act="decline" data-id="">Ablehnen</button></div></div>`;
   return `<div class="order"><div class="ohead"><b>Auftrag: ${esc(o.cust)}</b><span class="sub">noch <span class="num" data-oleft>${mmss(o.left)}</span></span></div>
     <div class="barrow" style="grid-template-columns:90px 1fr 60px"><span>${GOODS[o.good].name}</span><div class="bar"><i data-ogot></i></div><span class="num" data-ogotn></span></div>
-    <div class="sub">Lohn ${fmt(o.reward)} · Neue Ware geht automatisch zuerst an diesen Auftrag.</div></div>`;
+    <div class="sub">Lohn ${fmt(o.reward)} · Neue Ware geht zuerst an diesen Auftrag – die Rücklage für die eigenen Anlagen bleibt aber liegen.</div></div>`;
 }
 
 function areaView(a){
@@ -671,6 +677,7 @@ function teamView(){
     <div class="help">
       <b>So läuft's</b>
       <span>Labor: Mischer → Paste, Laminator → Folie. Prüffeld: 1 Paste + 2 Folien → Stack → Prüfstand. Funktionslabor: geprüfte Stacks vermessen bringt am meisten.</span>
+      <span>Verkaufen (auch „auto“) nimmt nur den Überschuss: Für jede Anlage, die das Material braucht, bleiben 3 Zyklen als Rücklage im Lager liegen.</span>
       <span>Anlagen verschleißen mit der Zeit (100 % → 50 % in ca. 14 Min.). Schlechter Zustand macht sie bis zu 30 % langsamer und Störungen viel häufiger: bei 100 % etwa alle 28 Min., bei 50 % alle 5 Min., bei 0 % jede Minute. Wartung bringt den Zustand auf 100 % und kostet nur, was fehlt. Während die App zu ist, verschleißen die Anlagen nur ein Viertel so schnell.</span>
       <span>Bei Störungen: Fachkraft schicken, selbst ran (Minispiel) oder teuer die Fremdfirma rufen. Gestörte Anlagen laufen langsamer weiter. Du bist Schichtmeister Lümmer und entscheidest, wer welche Störung behebt.</span>
       <span>Aufträge: Kunden rufen an. Annehmen, liefern, kassieren. Bisher <b class="num">${S.ordersDone}</b> erledigt, <b class="num">${S.ordersFailed}</b> vergeigt.</span>
@@ -713,7 +720,7 @@ function update(){
   const per=S.earned.reduce((a,b)=>a+b[1],0)*(60/Math.max(20,Math.min(60,S.t)));
   document.getElementById("rate").textContent=`+${fmt(per)}/min`;
   document.querySelectorAll("[data-stock]").forEach(el=>el.textContent=S.stock[el.dataset.stock]);
-  document.querySelectorAll("[data-sell]").forEach(el=>el.disabled=S.stock[el.dataset.sell]<=0);
+  document.querySelectorAll("[data-sell]").forEach(el=>el.disabled=surplus(el.dataset.sell)<=0);
   document.querySelectorAll("[data-maint]").forEach(el=>{ const m=byId(el.dataset.maint); if(!m) return; const c=maintCost(m), gain=Math.round((1-m.cond)*100);
     el.dataset.cost=c; el.innerHTML=gain<1?"Top gewartet":`Wartung +${gain} % <span class="num">${fmt(c)}</span>`; });
   document.querySelectorAll("[data-cost]").forEach(el=>el.disabled=S.money<+el.dataset.cost||(el.dataset.maint&&byId(el.dataset.maint).cond>0.99));
