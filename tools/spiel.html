@@ -161,6 +161,13 @@ nav.bottom .dot{position:absolute;top:4px;right:calc(50% - 20px);width:9px;heigh
 .swrap label{display:flex;align-items:center;gap:6px;cursor:pointer;color:var(--fg)}
 @keyframes zap{0%,100%{transform:none}20%{transform:translate(-4px,2px)}40%{transform:translate(4px,-2px)}60%{transform:translate(-3px,-1px)}80%{transform:translate(3px,1px)}}
 .mbox.zap{animation:zap .35s}
+.photo canvas{width:100%;height:auto;display:block;border-radius:10px;background:var(--bg);touch-action:none}
+.photohud{display:flex;justify-content:space-between;font-size:13px;font-weight:600}
+.pad{display:grid;grid-template-columns:repeat(3,54px);grid-template-rows:repeat(2,46px);gap:6px;justify-content:start}
+.pad button{border:1px solid var(--line);background:var(--bg);border-radius:10px;font-size:20px;touch-action:none;user-select:none;-webkit-user-select:none}
+.pad button:active{background:var(--line)}
+.photoctl{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.shoot{width:96px;height:96px;border-radius:50%;font-size:34px;border:0;background:var(--accent);color:var(--accent-fg);touch-action:none}
 @media (prefers-reduced-motion:reduce){.mbox.zap{animation:none}}
 </style>
 
@@ -403,7 +410,7 @@ function step(dt){
       for(const k in T.out) S.stock[k]+=T.out[k];
     }
   }
-  if(!offline){ orderStep(dt); eventStep(dt); }
+  if(!offline){ orderStep(dt); eventStep(dt); photoStep(dt); }
   // Auto-Verkauf nimmt nur den Überschuss – die Rücklage für die nächste Anlage bleibt im Lager
   for(const k in S.auto){ const n=surplus(k); if(S.auto[k]&&n>0){ earn(n*GOODS[k].price); S.stock[k]-=n; } }
   while(S.earned.length&&S.earned[0][0]<S.t-60) S.earned.shift();
@@ -493,6 +500,8 @@ const ACT={
   rest(id){ const w=wById(id); if(!w||w.job||w.rest||resting().length>=roomSeats()) return; w.rest=true; log(`☕ ${w.name} geht in den Pausenraum. ${pick(["Mit Zeitung.","Mit drei Keksen.","Ohne sich abzumelden.","Und nimmt das gute Kissen."])}`); },
   work(id){ const w=wById(id); if(!w||!w.rest) return; w.rest=false; w.tired=w.en<0.2; log(`${S.boss}: ${w.name}, Pause ist vorbei!`); },
   room(){ const c=roomCost(); if(S.money<c||S.room>=BREAK_ITEMS.length) return; S.money-=c; S.room++; log(`🛋 Pausenraum ausgebaut: ${BREAK_ITEMS[S.room-1]}. Jetzt ${roomSeats()} Plätze.`); },
+  photo(){ if(S.photo) openPhoto(); },
+  photoNo(){ if(S.photo){ log(`Schleckes packt die Kamera wieder weg. ${STAR} atmet auf.`); S.photo=null; S.photoCd=240; } },
   goto(a){ S.tab=a; window.scrollTo(0,0); },
   ext(id){ const m=byId(id); if(!m.fault) return; const c=extCost(m); if(S.money<c) return; S.money-=c;
     const w=m.fault.worker&&S.workers.find(x=>x.id===m.fault.worker); if(w) w.job=null;
@@ -526,9 +535,10 @@ function miniEnd(ok,msg){
     if(ok){ finishRepair(m,"self"); log(`✔ Selbst repariert: ${TYPES[m.type].name}. ${msg}`); }
     else { m.fault.prog=0; m.cond=Math.max(0,m.cond-0.1); log(`💥 ${msg}`); }
   }
+  if(mini&&mini.kind==="photo") log(ok?`📸 Foto im Kasten! ${STAR} ist auf der Titelseite.`:`📸 Kein Foto. ${STAR} hat gewonnen.`);
   cancelAnimationFrame(raf);
   mini.over=true;
-  $mbox.innerHTML=`<h2>${ok?"Läuft wieder!":"Ups."}</h2><p class="says">${esc(msg)}</p><button class="btn primary bigbtn" data-act="close" data-id="">Weiter</button>`;
+  $mbox.innerHTML=`<h2>${mini.kind==="photo"?(ok?"Titelseite!":"Daneben."):(ok?"Läuft wieder!":"Ups.")}</h2><p class="says">${esc(msg)}</p><button class="btn primary bigbtn" data-act="close" data-id="">Weiter</button>`;
   dirty=true;
 }
 function openMini(mid){
@@ -618,6 +628,101 @@ function rebootFail(msg){
   if(mini.err>=2) return miniEnd(false,`${msg} ${who("it")} seufzt tief und macht ein Ticket auf: „Benutzerfehler“.`);
   stat(msg+` Noch ein Fehler und ${who("it")} übernimmt.`,"bad");
 }
+/* ---------- Minispiel: Foto für die Firmenzeitung ---------- */
+// Frau Hastig ist Mitarbeiterin des Monats und weiß vom Foto – sie hasst Fotos aber und flitzt davon.
+const STAR="Frau Hastig";
+function photoStep(dt){
+  if(!S.hired.includes("Schleckes")) return;
+  if(S.photo){ S.photo.left-=dt; if(S.photo.left<=0){ log(`${STAR} hat sich im Archiv versteckt. Die Firmenzeitung erscheint ohne Foto.`); S.photo=null; S.photoCd=240; } return; }
+  S.photoCd=(S.photoCd??90)-dt;
+  if(S.photoCd<=0){ S.photo={left:60}; log(`📸 Die Firmenzeitung braucht ein Foto von ${STAR}, Mitarbeiterin des Monats. Sie hasst Fotos!`); }
+}
+function photoCard(){
+  if(!S.photo) return "";
+  return `<div class="order offer"><div class="ohead"><b>📸 Foto für die Firmenzeitung</b><span class="sub">noch <span class="num">${mmss(S.photo.left)}</span></span></div>
+    <div class="sub">${STAR} ist Mitarbeiterin des Monats und soll in die Firmenzeitung. Sie hasst Fotos und rennt weg, sobald jemand mit Kamera kommt. Schleckes soll es versuchen. Gelingt's, gibt's Honorar – und alle lachen sich im Pausenraum wieder fit.</div>
+    <div class="actions"><button class="btn primary" data-act="photo" data-id="">Los, Schleckes!</button><button class="btn" data-act="photoNo" data-id="">Keine Zeit</button></div></div>`;
+}
+const photoReward=()=>100+150*Object.values(S.unlocked).filter(Boolean).length;
+function openPhoto(){
+  S.photo=null; S.photoCd=240+Math.random()*120;
+  mini={kind:"photo",over:false};
+  showModal(`<h2>📸 Schnappschuss!</h2>
+    <p class="says">Schleckes: „Nur ein Foto, Frau Hastig! Für die Zeitung! Bitte lächeln!“</p>
+    <div class="photohud"><span>Zeit: <span class="num" id="ptime">25</span> s</span><span>Film: <span class="num" id="pfilm">5</span> Bilder</span></div>
+    <div class="photo"><canvas id="pcv" width="720" height="520"></canvas></div>
+    <div class="stat">Pfeiltasten oder WASD zum Laufen, Leertaste zum Knipsen. Nah ran, und nicht knipsen, wenn sie den Ordner vors Gesicht hält!</div>
+    <div class="photoctl">
+      <div class="pad"><span></span><button data-dir="up" aria-label="hoch">▲</button><span></span><button data-dir="left" aria-label="links">◀</button><button data-dir="down" aria-label="runter">▼</button><button data-dir="right" aria-label="rechts">▶</button></div>
+      <button class="shoot" id="pshoot" aria-label="Foto machen">📷</button>
+    </div>
+    <button class="btn" data-act="close" data-id="">Aufgeben</button>`);
+  const W=360,H=260;
+  const P=mini.p={W,H,keys:{},me:{x:40,y:H-40},her:{x:W-60,y:60,vx:-60,vy:40},time:25,film:5,cool:0,cover:0,coverCd:2.5,flash:0,
+    walls:[{x:110,y:70,w:60,h:40},{x:220,y:150,w:70,h:40},{x:60,y:170,w:40,h:50},{x:250,y:40,w:40,h:40}]};
+  const cv=document.getElementById("pcv"), ctx=cv.getContext("2d");
+  const hit=(x,y,r)=>x<r||y<r||x>W-r||y>H-r||P.walls.some(o=>x>o.x-r&&x<o.x+o.w+r&&y>o.y-r&&y<o.y+o.h+r);
+  const move=(o,dx,dy,r)=>{ if(!hit(o.x+dx,o.y,r)) o.x+=dx; else if(o.vx!==undefined) o.vx*=-1; if(!hit(o.x,o.y+dy,r)) o.y+=dy; else if(o.vy!==undefined) o.vy*=-1; };
+  let last=performance.now();
+  const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const loop=now=>{
+    if(!mini||mini.over) return;
+    const dt=Math.min(.05,(now-last)/1000); last=now;
+    P.time-=dt; P.cool-=dt; P.flash=Math.max(0,P.flash-dt);
+    // Schleckes laufen lassen
+    const k=P.keys; let dx=(k.right?1:0)-(k.left?1:0), dy=(k.down?1:0)-(k.up?1:0);
+    if(dx&&dy){dx*=.707;dy*=.707;}
+    move(P.me,dx*125*dt,dy*125*dt,10);
+    // Frau Hastig: flieht, wenn er nah ist, sonst schlendert sie
+    const h=P.her, ddx=h.x-P.me.x, ddy=h.y-P.me.y, d=Math.hypot(ddx,ddy)||1;
+    if(d<120){ h.vx+=(ddx/d)*260*dt+(Math.random()-.5)*120*dt; h.vy+=(ddy/d)*260*dt+(Math.random()-.5)*120*dt; }
+    else { h.vx+=(Math.random()-.5)*80*dt; h.vy+=(Math.random()-.5)*80*dt; }
+    const sp=Math.hypot(h.vx,h.vy), max=d<120?112:55; if(sp>max){h.vx*=max/sp;h.vy*=max/sp;}
+    move(h,h.vx*dt,h.vy*dt,11);
+    // Ordner vors Gesicht
+    if(P.cover>0) P.cover-=dt; else { P.coverCd-=dt; if(P.coverCd<=0&&d<140){ P.cover=1.1; P.coverCd=2+Math.random()*2.5; } }
+    // Zeichnen
+    ctx.setTransform(cv.width/W,0,0,cv.height/H,0,0);
+    ctx.fillStyle=css("--bg"); ctx.fillRect(0,0,W,H);
+    ctx.strokeStyle=css("--line"); ctx.lineWidth=1; for(let x=0;x<W;x+=20){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();}
+    ctx.fillStyle=css("--line"); for(const o of P.walls) ctx.fillRect(o.x,o.y,o.w,o.h);
+    ctx.font="22px system-ui, sans-serif"; ctx.textAlign="center"; ctx.textBaseline="middle";
+    ctx.fillStyle=css("--muted"); ctx.font="9px system-ui, sans-serif";
+    ctx.fillText("Laminator",140,90); ctx.fillText("Prüfstand",255,170); ctx.fillText("Regal",80,195); ctx.fillText("Server",270,60);
+    ctx.globalAlpha=.18; ctx.fillStyle=css("--ok"); ctx.beginPath(); ctx.arc(P.me.x,P.me.y,70,0,7); ctx.fill(); ctx.globalAlpha=1;
+    ctx.font="22px system-ui, sans-serif";
+    ctx.fillText("🏃‍♀️",h.x,h.y); if(P.cover>0) ctx.fillText("📁",h.x+8,h.y-6);
+    ctx.fillText("🧑‍🔧",P.me.x,P.me.y); ctx.font="12px system-ui, sans-serif"; ctx.fillText("📷",P.me.x+12,P.me.y-10);
+    if(P.flash>0){ ctx.globalAlpha=P.flash*2; ctx.fillStyle="#fff"; ctx.fillRect(0,0,W,H); ctx.globalAlpha=1; }
+    const te=document.getElementById("ptime"); if(te) te.textContent=Math.max(0,Math.ceil(P.time));
+    if(P.time<=0) return miniEnd(false,`Zeit um. ${STAR} ist in der Kantine verschwunden. Schleckes hat nur ein Foto vom Kaffeeautomaten.`);
+    raf=requestAnimationFrame(loop);
+  };
+  raf=requestAnimationFrame(loop);
+}
+function photoShoot(){
+  const P=mini&&mini.p; if(!P||mini.over||P.cool>0||P.film<=0) return;
+  P.cool=.6; P.film--; P.flash=.25;
+  const d=Math.hypot(P.her.x-P.me.x,P.her.y-P.me.y);
+  document.getElementById("pfilm").textContent=P.film;
+  if(d<70&&P.cover<=0){
+    const v=photoReward(); earn(v); for(const w of S.workers) w.en=Math.min(1,w.en+0.25);
+    return miniEnd(true,`KLICK! Perfekt getroffen. ${STAR} schaut genervt, aber das Foto ist super. Honorar: ${fmt(v)} – und im Pausenraum lachen alle (+25 % Energie für alle).`);
+  }
+  if(d<70) stat("Klick… nur der Ordner ist drauf. Abwarten, bis sie ihn runternimmt!","bad");
+  else stat("Klick… zu weit weg, sie ist nur ein Punkt im Hintergrund. Näher ran (grüner Kreis)!","bad");
+  if(P.film<=0) miniEnd(false,`Film voll, aber kein brauchbares Foto. Die Firmenzeitung druckt stattdessen ein Bild vom Kaffeeautomaten.`);
+}
+const DIRKEY={ArrowUp:"up",ArrowDown:"down",ArrowLeft:"left",ArrowRight:"right",w:"up",s:"down",a:"left",d:"right",W:"up",S:"down",A:"left",D:"right"};
+document.addEventListener("keydown",e=>{ if(!mini||mini.kind!=="photo"||mini.over) return;
+  if(DIRKEY[e.key]){ mini.p.keys[DIRKEY[e.key]]=true; e.preventDefault(); }
+  if(e.key===" "||e.key==="Enter"){ photoShoot(); e.preventDefault(); } });
+document.addEventListener("keyup",e=>{ if(mini&&mini.kind==="photo"&&DIRKEY[e.key]) mini.p.keys[DIRKEY[e.key]]=false; });
+$mbox.addEventListener("pointerdown",e=>{ if(!mini||mini.kind!=="photo") return;
+  const b=e.target.closest("[data-dir]"); if(b){ e.preventDefault(); mini.p.keys[b.dataset.dir]=true; try{ b.setPointerCapture(e.pointerId); }catch(_){} }
+  if(e.target.closest("#pshoot")){ e.preventDefault(); photoShoot(); } });
+const padUp=e=>{ if(!mini||mini.kind!=="photo") return; const b=e.target.closest&&e.target.closest("[data-dir]"); if(b) mini.p.keys[b.dataset.dir]=false; };
+$mbox.addEventListener("pointerup",padUp); $mbox.addEventListener("pointercancel",padUp);
 let holdT=0, holdRaf=0;
 $mbox.addEventListener("pointerdown",e=>{
   if(e.target.id!=="hold"||!mini) return;
@@ -850,7 +955,7 @@ function render(){
     : `<div class="areahead"><div><h1>${AREAS[t].name}</h1><div class="sub">${AREAS[t].sub}</div></div></div>`;
   const tick=(canSave?"":`<div class="order offer"><b>⚠ Hier kann der Spielstand nicht gespeichert werden.</b><div class="sub">Dieser Browser oder diese Ansicht blockiert den Speicher (z. B. privates Fenster oder App-Vorschau). Öffne das Spiel unter exilrainer-a11y.github.io/ecr-chaos in Safari oder Chrome.</div></div>`)
     +`<div class="ticker" id="ticker">${esc(S.log[0]||"")}</div>`;
-  $main.innerHTML=head+tick+pendingCard()+orderCard()+(t==="team"?teamView():areaView(t));
+  $main.innerHTML=head+tick+pendingCard()+photoCard()+orderCard()+(t==="team"?teamView():areaView(t));
   renderNav(); renderStock(); renderEvent(); update();
 }
 function renderEvent(){
