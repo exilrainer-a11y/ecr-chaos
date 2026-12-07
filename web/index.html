@@ -278,8 +278,8 @@ const RECRUITS=[
    bio:"Führt die Prüfprotokolle. Handschriftlich. Niemand kann sie lesen, aber sie sind vollständig.",hi:"Schmier ist da und hat das Prüffeld einmal komplett durchnummeriert."},
   {name:"Willig",skill:"admin",area:"funk",cost:1200,req:()=>S.unlocked.funk,reqTxt:"ab Funktionslabor",
    bio:"Sagt zu allem Ja. Macht dann aber trotzdem, was er für richtig hält.",hi:"Willig ist da. Er hat zu allem Ja gesagt, sogar zum Kaffee aus dem Automaten."},
-  {name:"Mohnkalb",skill:"admin",area:"funk",cost:1400,req:()=>S.unlocked.funk,reqTxt:"ab Funktionslabor",
-   bio:"Plant alles drei Wochen im Voraus. Auch die spontanen Sachen.",hi:"Mohnkalb ist da und hat schon die Weihnachtsfeier für 2031 geplant."}
+  {name:"Brillhelm",skill:"admin",area:"funk",cost:1400,req:()=>S.unlocked.funk,reqTxt:"ab Funktionslabor",
+   bio:"Plant alles drei Wochen im Voraus. Auch die spontanen Sachen.",hi:"Brillhelm ist da und hat schon die Weihnachtsfeier für 2031 geplant."}
 ];
 const pick=a=>a[Math.floor(Math.random()*a.length)];
 const shuffle=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;};
@@ -498,7 +498,7 @@ const ACT={
   unlock(a){ const c=AREAS[a].unlock; if(S.money<c) return; S.money-=c; S.unlocked[a]=true;
     if(a==="pruef"){S.machines.push(mk("montage"),mk("pruefstand"));}
     if(a==="funk"){S.machines.push(mk("messplatz"),mk("server")); S.auto.gepr=false;}
-    log(a==="funk"?`🏗 Funktionslabor steht! ${who("it")} zieht mit drei Monitoren und einem Kaktus um. Willig und Mohnkalb haben sich beworben.`:(a==="pruef"?"🏗 Prüffeld aufgebaut! Schleckes, Gelbhardt, Kerner und Schmier haben sich beworben – schau im Team-Tab.":`🏗 ${AREAS[a].name} aufgebaut!`)); },
+    log(a==="funk"?`🏗 Funktionslabor steht! ${who("it")} zieht mit drei Monitoren und einem Kaktus um. Willig und Brillhelm haben sich beworben.`:(a==="pruef"?"🏗 Prüffeld aufgebaut! Schleckes, Gelbhardt, Kerner und Schmier haben sich beworben – schau im Team-Tab.":`🏗 ${AREAS[a].name} aufgebaut!`)); },
   up(id){ const m=byId(id); const c=upCost(m); if(S.money<c) return; S.money-=c; m.level++; toast(`${TYPES[m.type].name} auf Stufe ${m.level}`); },
   maint(id){ const m=byId(id); const c=maintCost(m); if(S.money<c||m.fault||m.cond>0.99) return; const before=Math.round(m.cond*100); S.money-=c; m.cond=1;
     toast(`Gewartet, geölt und gut zugeredet: ${before} % → 100 %`); },
@@ -823,7 +823,7 @@ function teamView(){
       <b>So läuft's</b>
       <span>Labor: Mischer → Paste, Laminator → Folie. Prüffeld: 1 Paste + 2 Folien → Stack → Prüfstand. Funktionslabor: geprüfte Stacks vermessen bringt am meisten.</span>
       <span>Pausenraum (Team-Tab): Arbeit kostet Energie, müde Leute bringen weniger. Schick sie in die Pause – Plätze und Erholungstempo steigen mit dem Ausbau. Ist die App zu, haben alle Feierabend und erholen sich.</span>
-      <span>Sachbearbeiter (Gottschmolk, Kerner, Schmier, Willig, Mohnkalb) managen ihren Bereich: Nur mit ihnen kann man neue Anlagen kaufen. Je Stufe −10 % auf Anlagen und Upgrades, −15 % Verschleiß, +10 % Ausstoß. Oben in jedem Bereich melden sie Engpässe.</span>
+      <span>Sachbearbeiter (Gottschmolk, Kerner, Schmier, Willig, Brillhelm) managen ihren Bereich: Nur mit ihnen kann man neue Anlagen kaufen. Je Stufe −10 % auf Anlagen und Upgrades, −15 % Verschleiß, +10 % Ausstoß. Oben in jedem Bereich melden sie Engpässe.</span>
       <span>Verkaufen (auch „auto“) nimmt nur den Überschuss: Für jede Anlage, die das Material braucht, bleiben 3 Zyklen als Rücklage im Lager liegen.</span>
       <span>Anlagen verschleißen mit der Zeit (100 % → 50 % in ca. 14 Min.). Schlechter Zustand macht sie bis zu 30 % langsamer und Störungen viel häufiger: bei 100 % etwa alle 28 Min., bei 50 % alle 5 Min., bei 0 % jede Minute. Wartung bringt den Zustand auf 100 % und kostet nur, was fehlt. Während die App zu ist, verschleißen die Anlagen nur ein Viertel so schnell.</span>
       <span>Bei Störungen: Fachkraft schicken, selbst ran (Minispiel) oder teuer die Fremdfirma rufen. Gestörte Anlagen laufen langsamer weiter. Du bist Schichtmeister Lümmer und entscheidest, wer welche Störung behebt.</span>
@@ -965,7 +965,9 @@ function start(data){
   else { S=load(); if(S) fromStore=true; else S=newGame(); }
   // Ältere Spielstände: Lümmer war dort noch ein Mitarbeiter – jetzt bist du Lümmer
   S.room=S.room||1; for(const w of S.workers){ if(w.en===undefined) w.en=1; if(w.rest===undefined) w.rest=false; }
-  S.hired=S.hired||[]; for(const w of S.workers) if(w.name==="Möhre") w.name="Hörlein";
+  S.hired=S.hired||[];
+  // Mohnkalb wurde durch Brillhelm ersetzt
+  S.hired=S.hired.map(n=>n==="Mohnkalb"?"Brillhelm":n); for(const w of S.workers) if(w.name==="Mohnkalb") w.name="Brillhelm"; for(const w of S.workers) if(w.name==="Möhre") w.name="Hörlein";
   S.boss=S.boss||"Lümmer"; S.workers=S.workers.filter(w=>w.skill!=="lead");
   for(const m of S.machines) if(m.fault) delete m.fault.prop;
   canSave=storageWorks();
