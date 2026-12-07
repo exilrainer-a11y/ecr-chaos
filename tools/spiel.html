@@ -450,6 +450,7 @@ function newOrder(){
   const need=Math.max(3,Math.round(rate*time*0.5));
   const reward=Math.round(need*GOODS[g].price*2.5/10)*10;
   S.order={cust:pick(CUSTOMERS),ask:pick(ASKS),good:g,need,got:0,time,left:time,reward,state:"offer",offerLeft:45};
+  S.orderPopup=true;
   log(`📞 Neuer Auftrag von ${S.order.cust}!`);
 }
 function orderStep(dt){
@@ -508,8 +509,8 @@ const ACT={
     m.fault=null; m.state="run"; m.safe=S.t+90; m.cond=Math.max(m.cond,0.7); log(`Fremdfirma kam, guckte, schrieb eine Rechnung über ${fmt(c)}. Läuft.`); },
   tap(id){ const m=byId(id); if(m.fault){ m.fault.prog+=7; if(m.fault.prog>=100) finishRepair(m);} },
   mini(id){ openMini(+id); },
-  accept(){ if(S.order&&S.order.state==="offer"){ S.order.state="active"; const g=S.order.good; if(S.auto[g]) toast("Auto-Verkauf läuft weiter – Lieferungen gehen aber zuerst an den Auftrag"); log(`${S.boss}: Auftrag angenommen. Leute, Tempo!`);} },
-  decline(){ if(S.order){ log(`${S.boss} murmelt: „Dann halt nicht.“`); S.order=null; S.orderCd=30; } },
+  accept(){ if(mini&&mini.kind==="orderOffer") closeModal(); if(S.order&&S.order.state==="offer"){ S.order.state="active"; const g=S.order.good; if(S.auto[g]) toast("Auto-Verkauf läuft weiter – Lieferungen gehen aber zuerst an den Auftrag"); log(`${S.boss}: Auftrag angenommen. Leute, Tempo!`);} },
+  decline(){ if(mini&&mini.kind==="orderOffer") closeModal(); if(S.order){ log(`${S.boss} murmelt: „Dann halt nicht.“`); S.order=null; S.orderCd=30; } },
   recruit(name){ const R=RECRUITS.find(x=>x.name===name); if(!R||S.hired.includes(name)||!R.req()||S.money<R.cost) return;
     S.money-=R.cost; S.hired.push(name); S.workers.push(wk(R.name,R.skill,S.unlocked[R.area]?R.area:"labor")); log(`👋 ${R.hi}`); },
   hire(){ const c=hireCost(); if(S.money<c) return; const n=document.getElementById("hname"); const sk=document.getElementById("hskill").value; const ar=document.getElementById("harea").value;
@@ -642,6 +643,22 @@ function photoCard(){
   return `<div class="order offer"><div class="ohead"><b>📸 Foto für die Firmenzeitung</b><span class="sub">noch <span class="num">${mmss(S.photo.left)}</span></span></div>
     <div class="sub">${STAR} ist Mitarbeiterin des Monats und soll in die Firmenzeitung. Sie hasst Fotos und rennt weg, sobald jemand mit Kamera kommt. Schleckes soll es versuchen. Gelingt's, gibt's Honorar – und alle lachen sich im Pausenraum wieder fit.</div>
     <div class="actions"><button class="btn primary" data-act="photo" data-id="">Los, Schleckes!</button><button class="btn" data-act="photoNo" data-id="">Keine Zeit</button></div></div>`;
+}
+// Kundenauftrag als Pop-up
+function orderOffer(){
+  const o=S.order;
+  if(!o||o.state!=="offer"||!S.orderPopup||!$modal.hidden) return;
+  S.orderPopup=false;
+  mini={kind:"orderOffer",over:true};
+  showModal(`<h2>📞 ${esc(o.cust)} ist dran!</h2>
+    <p class="says">„${esc(o.ask)}“</p>
+    <div class="prow"><span>Bestellung</span><b class="num" style="grid-column:2/-1">${o.need}× ${GOODS[o.good].name}</b></div>
+    <div class="prow"><span>Lieferzeit</span><b class="num" style="grid-column:2/-1">${mmss(o.time)} Min.</b></div>
+    <div class="prow"><span>Lohn</span><b class="num" style="grid-column:2/-1">${fmt(o.reward)}</b></div>
+    <p class="sub">Neue Ware geht zuerst an den Auftrag, die Rücklage für die eigenen Anlagen bleibt liegen. Zu spät geliefert gibt's nichts – nur Ärger am Telefon. Der Kunde wartet ${mmss(o.offerLeft)} Min. auf Antwort.</p>
+    <button class="btn primary bigbtn" data-act="accept" data-id="">Annehmen</button>
+    <button class="btn" data-act="decline" data-id="">Ablehnen</button>
+    <button class="btn" data-act="close" data-id="">Später (Angebot bleibt oben stehen)</button>`);
 }
 // Angebot als Pop-up – wartet, falls gerade ein anderes Fenster offen ist
 function photoOffer(){
@@ -1081,7 +1098,7 @@ function start(data){
     const now=performance.now(); let dt=(now-last)/1000; last=now; if(dt>30) dt=0; // lange Pausen übernimmt der Offline-Fortschritt
     while(dt>0){const d=Math.min(.1,dt); step(d); dt-=d;}
     if(dirty) render(); else update();
-    photoOffer();
+    photoOffer(); orderOffer();
     if(++n%10===0){ renderNav(); const pp=document.getElementById("prodpanel"); if(pp&&AREAS[S.tab]) pp.innerHTML=prodPanel(S.tab); }
     saveT+=.1; if(saveT>5){saveT=0; save();}
   },100);
