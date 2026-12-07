@@ -516,7 +516,7 @@ const ACT={
   work(id){ const w=wById(id); if(!w||!w.rest) return; w.rest=false; w.tired=w.en<0.2; log(`${S.boss}: ${w.name}, Pause ist vorbei!`); },
   room(){ const c=roomCost(); if(S.money<c||S.room>=BREAK_ITEMS.length) return; S.money-=c; S.room++; log(`🛋 Pausenraum ausgebaut: ${BREAK_ITEMS[S.room-1]}. Jetzt ${roomSeats()} Plätze.`); },
   photo(){ if(S.photo) openPhoto(); },
-  photoNo(){ if(S.photo){ log(`Schleckes packt die Kamera wieder weg. ${STAR} atmet auf.`); S.photo=null; S.photoCd=240; } },
+  photoNo(){ if(mini&&mini.kind==="offer") closeModal(); if(S.photo){ log(`Schleckes packt die Kamera wieder weg. ${STAR} atmet auf.`); S.photo=null; S.photoCd=240; } },
   goto(a){ S.tab=a; window.scrollTo(0,0); },
   ext(id){ const m=byId(id); if(!m.fault) return; const c=extCost(m); if(S.money<c) return; S.money-=c;
     const w=m.fault.worker&&S.workers.find(x=>x.id===m.fault.worker); if(w) w.job=null;
@@ -650,13 +650,26 @@ function photoStep(dt){
   if(!S.hired.includes("Schleckes")) return;
   if(S.photo){ S.photo.left-=dt; if(S.photo.left<=0){ log(`${STAR} hat sich im Archiv versteckt. Die Firmenzeitung erscheint ohne Foto.`); S.photo=null; S.photoCd=240; } return; }
   S.photoCd=(S.photoCd??90)-dt;
-  if(S.photoCd<=0){ S.photo={left:60}; log(`📸 Die Firmenzeitung braucht ein Foto von ${STAR}, Mitarbeiterin des Monats. Sie hasst Fotos!`); }
+  if(S.photoCd<=0){ S.photo={left:60}; S.photoPopup=true; log(`📸 Die Firmenzeitung braucht ein Foto von ${STAR}, Mitarbeiterin des Monats. Sie hasst Fotos!`); }
 }
 function photoCard(){
   if(!S.photo) return "";
   return `<div class="order offer"><div class="ohead"><b>📸 Foto für die Firmenzeitung</b><span class="sub">noch <span class="num">${mmss(S.photo.left)}</span></span></div>
     <div class="sub">${STAR} ist Mitarbeiterin des Monats und soll in die Firmenzeitung. Sie hasst Fotos und rennt weg, sobald jemand mit Kamera kommt. Schleckes soll es versuchen. Gelingt's, gibt's Honorar – und alle lachen sich im Pausenraum wieder fit.</div>
     <div class="actions"><button class="btn primary" data-act="photo" data-id="">Los, Schleckes!</button><button class="btn" data-act="photoNo" data-id="">Keine Zeit</button></div></div>`;
+}
+// Angebot als Pop-up – wartet, falls gerade ein anderes Fenster offen ist
+function photoOffer(){
+  if(!S.photo||!S.photoPopup||!$modal.hidden) return;
+  S.photoPopup=false;
+  mini={kind:"offer",over:true};
+  showModal(`<h2>📸 Foto für die Firmenzeitung!</h2>
+    <p>${STAR} ist Mitarbeiterin des Monats und soll auf die Titelseite. Sie hasst Fotos und rennt weg, sobald jemand mit Kamera kommt.</p>
+    <p class="says">Schleckes: „Gib mir die Kamera, Chef. Die krieg ich!“</p>
+    <p>Gelingt's, gibt's <b class="num">${fmt(photoReward())}</b> Honorar und <b>+25 % Energie für alle</b>. Das Angebot gilt <b class="num">${mmss(S.photo.left)}</b> Min.</p>
+    <button class="btn primary bigbtn" data-act="photo" data-id="">Los, Schleckes!</button>
+    <button class="btn" data-act="photoNo" data-id="">Keine Zeit</button>
+    <button class="btn" data-act="close" data-id="">Später (Angebot bleibt oben stehen)</button>`);
 }
 const photoReward=()=>100+150*Object.values(S.unlocked).filter(Boolean).length;
 function openPhoto(){
@@ -1083,6 +1096,7 @@ function start(data){
     const now=performance.now(); let dt=(now-last)/1000; last=now; if(dt>30) dt=0; // lange Pausen übernimmt der Offline-Fortschritt
     while(dt>0){const d=Math.min(.1,dt); step(d); dt-=d;}
     if(dirty) render(); else update();
+    photoOffer();
     if(++n%10===0){ renderNav(); const pp=document.getElementById("prodpanel"); if(pp&&AREAS[S.tab]) pp.innerHTML=prodPanel(S.tab); }
     saveT+=.1; if(saveT>5){saveT=0; save();}
   },100);
