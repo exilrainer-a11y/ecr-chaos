@@ -238,7 +238,7 @@ const QUOTES={
 const CUSTOMERS=["Fa. Wackelkontakt GmbH","Dr. Kurzschluss","Stadtwerke Hintertupfing","Oma Hildes Akku-Laden","Raketen-Rüdiger e.K.","Institut für angewandtes Rumprobieren","Bäckerei Knusper & Söhne","Spannungs-Sepp","Volt & Söhne KG","Elektro-Elfriede"];
 const ASKS=["Brauch ich bis Schichtende. Am besten gestern.","Ist für einen ganz wichtigen Kunden. Also mich.","Bitte nicht wieder mit Kaffeeflecken liefern.","Wenn's schneller geht, gibt's Kekse.","Meine Oma wartet schon."];
 const EVENTS=[
-  {txt:"Kaffeemaschine kaputt! Alle arbeiten im Energiesparmodus.",mult:.7,dur:40},
+  {txt:"Kaffeemaschine kaputt! Alle arbeiten im Energiesparmodus – und im Pausenraum erholt sich keiner richtig.",mult:.7,dur:40,coffee:true},
   {txt:"Lümmer hat Geburtstag – es gibt Kuchen!",mult:1.3,dur:40,good:true},
   {txt:"Freitag, 13 Uhr. Gedanklich sind alle schon im Wochenende.",mult:.8,dur:30},
   {txt:"Der Chef kommt durch die Halle. Alle tun SEHR beschäftigt.",mult:1.5,dur:20,good:true},
@@ -268,6 +268,8 @@ const RECRUITS=[
    bio:"Probiert jede neue Paste. Wirklich jede. Schmeckt angeblich nach Batterie.",hi:"Schleckes ist da. Die erste Paste wurde schon „verkostet“."},
   {name:"Gelbhardt",skill:"mech",area:"pruef",cost:450,req:()=>S.unlocked.pruef,reqTxt:"ab Prüffeld",
    bio:"Hat für jede Lebenslage einen Schraubenschlüssel. Und für den Rest einen Hammer.",hi:"Gelbhardt ist da und hat Miller direkt den besten Werkzeugwagen geklaut."},
+  {name:"Köpfler",skill:"elek",area:"labor",cost:350,req:()=>true,reqTxt:"",
+   bio:"Prüft Spannung mit dem Finger. Sagt, so spürt man's besser.",hi:"Köpfler ist da. Die Neonröhre über ihm flackert seitdem im Takt."},
   {name:"Gottschmolk",skill:"admin",area:"labor",cost:300,req:()=>true,reqTxt:"",
    bio:"Hat für jede Paste ein Formular. Und für jedes Formular eine Paste.",hi:"Gottschmolk hat sein Büro bezogen. Erste Amtshandlung: ein Ordner für die Ordner."},
   {name:"Kerner",skill:"admin",area:"pruef",cost:500,req:()=>S.unlocked.pruef,reqTxt:"ab Prüffeld",
@@ -300,7 +302,7 @@ function newGame(){
   };
 }
 function mk(type){return {id:uid++,type,level:1,prog:0,cond:1,fault:null,state:"run"};}
-function wk(name,skill,area){return {id:uid++,name,skill,area,level:1,job:null};}
+function wk(name,skill,area){return {id:uid++,name,skill,area,level:1,job:null,en:1,rest:false};}
 
 function load(){
   try{const raw=localStorage.getItem(SAVE_KEY); if(raw){const s=JSON.parse(raw); if(s.v===2){uid=s.nextId||999; return s;}}}catch(e){}
@@ -328,7 +330,7 @@ function serverDown(){return S.machines.some(m=>m.type==="server"&&m.fault);}
 function serverLvl(){const s=S.machines.find(m=>m.type==="server");return s?s.level:0;}
 // Sachbearbeiter: Stufen-Summe der Sachbearbeiter eines Bereichs
 const admins=a=>S.workers.filter(w=>w.skill==="admin"&&w.area===a);
-const adminLvl=a=>admins(a).reduce((n,w)=>n+w.level,0);
+const adminLvl=a=>admins(a).reduce((n,w)=>n+w.level*eff(w),0);
 const adminDiscount=a=>Math.min(0.4,0.1*adminLvl(a));     // −10 % je Stufe auf Anlagen und Upgrades, max. −40 %
 const adminWear=a=>1-Math.min(0.5,0.15*adminLvl(a));      // −15 % Verschleiß je Stufe, max. −50 %
 // Mechanik, Elektrik und IT sind für alle Bereiche zuständig – kein fester Bereich
@@ -337,9 +339,9 @@ function areaBoost(area){
   let b=1;
   for(const w of S.workers){
     if(w.skill==="lead"){ b+=0.05*w.level; continue; } // Lümmer brüllt überall
-    if(ROAM(w.skill)){ if(!w.job) b+=0.03*w.level; continue; } // Fachleute helfen überall ein bisschen mit
+    if(ROAM(w.skill)){ if(!w.job) b+=0.03*w.level*eff(w); continue; } // Fachleute helfen überall ein bisschen mit
     if(w.area!==area||w.job) continue;
-    b+=(w.skill==="prod"?0.15:w.skill==="admin"?0.10:0.05)*w.level;
+    b+=(w.skill==="prod"?0.15:w.skill==="admin"?0.10:0.05)*w.level*eff(w);
   }
   return b;
 }
@@ -353,7 +355,30 @@ function cycleTime(m){
   if(S.ev) t/=S.ev.mult;
   return t;
 }
-const repairRate=(w,kind)=>(w.skill===kind?14:4)*(1+0.35*(w.level-1));
+// ---- Energie & Pausenraum ----
+// Je mehr gearbeitet wird, desto schneller sinkt die Energie. Erholung gibt's nur im Pausenraum.
+const DRAIN={prod:0.0014,admin:0.0008,mech:0.0004,elek:0.0004,it:0.0004}; // pro Sekunde im Dienst (Bediener: 100 % → 0 in ca. 12 Min.)
+const DRAIN_REPAIR=0.004;   // Reparieren ist Knochenarbeit: 10× so anstrengend wie Bereitschaft
+const BREAK_ITEMS=["Kaffeemaschine (meistens kaputt)","Durchgesessenes Sofa","Kicker","Massagesessel","Eismaschine","Hängematte"];
+const roomSeats=()=>1+S.room;                                   // Stufe 1: 2 Plätze
+const roomRegen=()=>0.006*(1+0.3*(S.room-1))*(S.ev&&S.ev.coffee?0.5:1); // pro Sekunde (Stufe 1: 0 → 100 % in ca. 3 Min.)
+const roomCost=()=>Math.round(250*Math.pow(1.8,S.room-1));
+const resting=()=>S.workers.filter(w=>w.rest);
+const eff=w=>w.rest?0:(w.en<0.2?0.3:0.4+0.6*w.en);              // wie viel der Bonus gerade bringt
+const repairRate=(w,kind)=>(w.skill===kind?14:4)*(1+0.35*(w.level-1))*(0.5+0.5*w.en);
+function workerStep(dt){
+  for(const w of S.workers){
+    if(w.en===undefined){ w.en=1; w.rest=false; }
+    if(offline){ w.en=Math.min(1,w.en+0.002*dt); w.rest=false; continue; } // App zu = Feierabend, alle erholen sich
+    if(w.rest){
+      w.en=Math.min(1,w.en+roomRegen()*dt);
+      if(w.en>=1){ w.rest=false; w.tired=false; log(`☕ ${w.name} ist ausgeruht und geht zurück an die Arbeit.`); }
+      continue;
+    }
+    w.en=Math.max(0,w.en-(w.job?DRAIN_REPAIR:(DRAIN[w.skill]||0.0008))*dt);
+    if(w.en<0.2&&!w.tired){ w.tired=true; log(`😮‍💨 ${w.name} ist fix und fertig und schafft nur noch ein Drittel. Ab in den Pausenraum!`); }
+  }
+}
 
 /* ---------- Simulation ---------- */
 function log(msg){ if(offline) return; S.log.unshift(msg); S.log.length=Math.min(S.log.length,6); dirty=true; }
@@ -365,6 +390,7 @@ function reserve(k){ let n=0; for(const m of S.machines){ const need=TYPES[m.typ
 const surplus=k=>Math.max(0,S.stock[k]-reserve(k));
 function step(dt){
   S.t+=dt;
+  workerStep(dt);
   const L=lead();
   for(const m of S.machines){
     const T=TYPES[m.type];
@@ -462,7 +488,7 @@ function eventStep(dt){
 
 /* ---------- Aktionen ---------- */
 function bestWorker(kind,taken){
-  const free=S.workers.filter(w=>!w.job&&w.skill!=="lead"&&w.skill!=="admin"&&!(taken&&taken.has(w.id)));
+  const free=S.workers.filter(w=>!w.job&&!w.rest&&w.skill!=="lead"&&w.skill!=="admin"&&!(taken&&taken.has(w.id)));
   free.sort((a,b)=>repairRate(b,kind)-repairRate(a,kind));
   return free[0]||null;
 }
@@ -477,8 +503,11 @@ const ACT={
   maint(id){ const m=byId(id); const c=maintCost(m); if(S.money<c||m.fault||m.cond>0.99) return; const before=Math.round(m.cond*100); S.money-=c; m.cond=1;
     toast(`Gewartet, geölt und gut zugeredet: ${before} % → 100 %`); },
   buy(type){ const c=buyCost(type); if(S.money<c||!admins(TYPES[type].area).length) return; S.money-=c; S.machines.push(mk(type)); log(`Neue Anlage: ${TYPES[type].name}. Die Folie ist noch drauf.`); },
-  send(id){ const [mid,wid]=String(id).split(":"); const m=byId(mid), w=wById(wid); if(!m||!m.fault||m.fault.worker||!w||w.job) return;
+  send(id){ const [mid,wid]=String(id).split(":"); const m=byId(mid), w=wById(wid); if(!m||!m.fault||m.fault.worker||!w||w.job||w.rest) return;
     assign(m,w); log(`${S.boss}: ${w.name.toUpperCase()}! Ab zum ${TYPES[m.type].name}, aber zackig!`); },
+  rest(id){ const w=wById(id); if(!w||w.job||w.rest||resting().length>=roomSeats()) return; w.rest=true; log(`☕ ${w.name} geht in den Pausenraum. ${pick(["Mit Zeitung.","Mit drei Keksen.","Ohne sich abzumelden.","Und nimmt das gute Kissen."])}`); },
+  work(id){ const w=wById(id); if(!w||!w.rest) return; w.rest=false; w.tired=w.en<0.2; log(`${S.boss}: ${w.name}, Pause ist vorbei!`); },
+  room(){ const c=roomCost(); if(S.money<c||S.room>=BREAK_ITEMS.length) return; S.money-=c; S.room++; log(`🛋 Pausenraum ausgebaut: ${BREAK_ITEMS[S.room-1]}. Jetzt ${roomSeats()} Plätze.`); },
   goto(a){ S.tab=a; window.scrollTo(0,0); },
   ext(id){ const m=byId(id); if(!m.fault) return; const c=extCost(m); if(S.money<c) return; S.money-=c;
     const w=m.fault.worker&&S.workers.find(x=>x.id===m.fault.worker); if(w) w.job=null;
@@ -638,7 +667,7 @@ function machineCard(m){
   let fault="";
   if(m.fault){
     const f=m.fault, w=f.worker&&S.workers.find(x=>x.id===f.worker);
-    const free=w?[]:S.workers.filter(x=>!x.job&&x.skill!=="admin").sort((a,b)=>repairRate(b,f.kind)-repairRate(a,f.kind));
+    const free=w?[]:S.workers.filter(x=>!x.job&&!x.rest&&x.skill!=="admin").sort((a,b)=>repairRate(b,f.kind)-repairRate(a,f.kind));
     const miniLabel={mech:"🔨 Selbst ran",elek:"🔌 Selbst verkabeln",it:"⏻ Selbst neu starten"}[f.kind];
     fault=`<div class="faultbox">
       <div class="ft"><span class="tag ${f.kind}">${SKILLS[f.kind]}</span> ${esc(f.txt)}</div>
@@ -646,7 +675,7 @@ function machineCard(m){
          :`<div class="sub">Wen schickst du, ${esc(S.boss)}?</div>`}
       <div class="actions">
         ${w?`<button class="btn danger" data-act="tap" data-id="${m.id}">Mit anpacken!</button>`
-           :free.length?free.map(x=>`<button class="btn ${x.skill===f.kind?"danger":""}" data-act="send" data-id="${m.id}:${x.id}">${esc(x.name)}${x.skill===f.kind?" ✔":" (fachfremd)"}</button>`).join("")
+           :free.length?free.map(x=>`<button class="btn ${x.skill===f.kind?"danger":""}" data-act="send" data-id="${m.id}:${x.id}">${esc(x.name)} <span class="num">${Math.round(x.en*100)}%</span>${x.skill===f.kind?" ✔":" (fachfremd)"}</button>`).join("")
            :`<button class="btn" disabled>Alle beschäftigt</button>`}
         ${w?"":`<button class="btn" data-act="mini" data-id="${m.id}">${miniLabel}</button>`}
         ${costBtn("Fremdfirma",extCost(m),"ext",m.id)}
@@ -771,14 +800,17 @@ function teamView(){
     const bg=isLead?"var(--accent)":`var(--${w.skill})`;
     return `<div class="card worker"><div class="mhead">
       <div class="icon" style="background:${bg};color:${fg}">${esc(initials(w.name))}</div>
-      <div class="mtitle"><input class="wname" id="wn${w.id}" data-wname="${w.id}" value="${esc(w.name)}" aria-label="Name" maxlength="24"><span><span class="tag ${w.skill}">${SKILLS[w.skill]}</span> · ${isLead?"verteilt Störungen":job?`repariert ${TYPES[job.type].name}`:"bereit"}</span></div>
+      <div class="mtitle"><input class="wname" id="wn${w.id}" data-wname="${w.id}" value="${esc(w.name)}" aria-label="Name" maxlength="24"><span><span class="tag ${w.skill}">${SKILLS[w.skill]}</span> · ${isLead?"verteilt Störungen":job?`repariert ${TYPES[job.type].name}`:w.rest?"☕ im Pausenraum":w.en<0.2?"erschöpft":"bereit"}</span></div>
       <span class="lvl">St. ${w.level}</span></div>
       ${isLead?`<div class="swrap"><label><input type="checkbox" id="autodisp" data-autodisp="1" ${S.autoDispatch?"checked":""}> Lümmer schlägt Fachkräfte vor (du gibst frei)</label><span>Vorschlag nach <b class="num">${dispatchDelay(w).toFixed(1)} s</b> · +${5*w.level} % Tempo überall (Gebrüll)</span></div>`
         :ROAM(w.skill)?`<div class="wrow">Einsatz: <b>alle Bereiche</b> · repariert überall · +${3*w.level} % Tempo überall</div>`
         :`<div class="wrow">Bereich <select id="wa${w.id}" data-warea="${w.id}">${opts(areasOpen,w.area)}</select></div>`}
-      <div class="actions">${costBtn("Schulung",trainCost(w),"train",w.id,"primary")}</div></div>`;
+      <div class="barrow"><span>Energie</span><div class="bar"><i data-en="${w.id}"></i></div><span class="num" data-enn="${w.id}"></span></div>
+      <div class="actions">${costBtn("Schulung",trainCost(w),"train",w.id,"primary")}
+        ${w.rest?`<button class="btn" data-act="work" data-id="${w.id}">Zurück an die Arbeit</button>`
+          :`<button class="btn" data-act="rest" data-id="${w.id}" ${w.job||resting().length>=roomSeats()?"disabled":""}>☕ In die Pause</button>`}</div></div>`;
   }).join("");
-  return `<div class="grid">${cards}</div>
+  return `${roomCard()}<div class="section-t">Leute</div><div class="grid">${cards}</div>
     ${recruitView()}
     <div class="section-t">Sonst noch jemand einstellen</div>
     <div class="card form">
@@ -790,6 +822,7 @@ function teamView(){
     <div class="help">
       <b>So läuft's</b>
       <span>Labor: Mischer → Paste, Laminator → Folie. Prüffeld: 1 Paste + 2 Folien → Stack → Prüfstand. Funktionslabor: geprüfte Stacks vermessen bringt am meisten.</span>
+      <span>Pausenraum (Team-Tab): Arbeit kostet Energie, müde Leute bringen weniger. Schick sie in die Pause – Plätze und Erholungstempo steigen mit dem Ausbau. Ist die App zu, haben alle Feierabend und erholen sich.</span>
       <span>Sachbearbeiter (Gottschmolk, Kerner, Schmier, Willig, Mohnkalb) managen ihren Bereich: Nur mit ihnen kann man neue Anlagen kaufen. Je Stufe −10 % auf Anlagen und Upgrades, −15 % Verschleiß, +10 % Ausstoß. Oben in jedem Bereich melden sie Engpässe.</span>
       <span>Verkaufen (auch „auto“) nimmt nur den Überschuss: Für jede Anlage, die das Material braucht, bleiben 3 Zyklen als Rücklage im Lager liegen.</span>
       <span>Anlagen verschleißen mit der Zeit (100 % → 50 % in ca. 14 Min.). Schlechter Zustand macht sie bis zu 30 % langsamer und Störungen viel häufiger: bei 100 % etwa alle 28 Min., bei 50 % alle 5 Min., bei 0 % jede Minute. Wartung bringt den Zustand auf 100 % und kostet nur, was fehlt. Während die App zu ist, verschleißen die Anlagen nur ein Viertel so schnell.</span>
@@ -797,6 +830,16 @@ function teamView(){
       <span>Aufträge: Kunden rufen an. Annehmen, liefern, kassieren. Bisher <b class="num">${S.ordersDone}</b> erledigt, <b class="num">${S.ordersFailed}</b> vergeigt.</span>
       <div style="margin-top:8px"><button class="btn" id="resetbtn" data-act="reset" data-id="">Spiel zurücksetzen</button></div>
     </div>`;
+}
+function roomCard(){
+  const rs=resting(), next=BREAK_ITEMS[S.room];
+  return `<div class="prod"><h2>☕ Pausenraum</h2>
+    <div class="lead">Wer arbeitet, wird müde: Bediener nach ca. 12 Min., Sachbearbeiter nach ca. 20 Min., Fachleute in Bereitschaft nach ca. 40 Min. – Reparieren schlaucht 10× so sehr. Müde Leute bringen weniger, unter 20 % nur noch ein Drittel. Erholen geht nur hier. Wer voll ist, geht von selbst zurück.</div>
+    <div class="prow"><span>Ausstattung</span><span style="grid-column:2/-1">${BREAK_ITEMS.slice(0,S.room).join(", ")}</span></div>
+    <div class="prow"><span>Plätze</span><span class="num" style="grid-column:2/-1">${rs.length} / ${roomSeats()} belegt</span></div>
+    <div class="prow"><span>Erholung</span><span class="num" style="grid-column:2/-1">${n1(roomRegen()*6000)} % pro Minute${S.ev&&S.ev.coffee?" (Kaffeemaschine kaputt!)":""}</span></div>
+    ${rs.length?`<div class="sub">Gerade in der Pause: ${rs.map(w=>`${esc(w.name)} (<span data-enn="${w.id}"></span>)`).join(", ")}</div>`:""}
+    <div class="actions" style="margin-top:6px">${next?costBtn(`Ausbauen: ${next}`,roomCost(),"room","","primary"):`<span class="sub">Voll ausgebaut. Luxus pur.</span>`}</div></div>`;
 }
 function recruitView(){
   const open=RECRUITS.filter(R=>!S.hired.includes(R.name)); if(!open.length) return "";
@@ -831,7 +874,7 @@ function renderEvent(){
 function renderNav(){
   const tabs=[["labor","Labor"],["pruef","Prüffeld"],["funk","Funktion"],["team","Team"]];
   document.getElementById("nav").innerHTML=tabs.map(([k,l])=>{
-    const alarm=k!=="team"&&S.machines.some(m=>m.fault&&TYPES[m.type].area===k);
+    const alarm=k==="team"?S.workers.some(w=>!w.rest&&w.en<0.2):S.machines.some(m=>m.fault&&TYPES[m.type].area===k);
     return `<button data-act="tab" data-id="${k}" aria-current="${S.tab===k}">${alarm?'<span class="dot"></span>':""}${NAVICONS[k]}${l}</button>`;
   }).join("");
 }
@@ -852,6 +895,8 @@ function update(){
   document.querySelectorAll("[data-cost]").forEach(el=>el.disabled=S.money<+el.dataset.cost||(el.dataset.maint&&byId(el.dataset.maint).cond>0.99));
   document.querySelectorAll("[data-rate]").forEach(el=>{ const m=byId(el.dataset.rate); if(!m) return; const [k,v]=Object.entries(TYPES[m.type].out)[0]; const pm=v*60/cycleTime(m);
     el.textContent=`${pm.toFixed(1).replace(".",",")} ${GOODS[k].name}/min · Warenwert ${fmt(pm*GOODS[k].price)}/min`; });
+  document.querySelectorAll("[data-en]").forEach(el=>{ const w=wById(el.dataset.en); if(!w) return; el.style.width=(w.en*100)+"%"; el.style.background=w.en>.5?"var(--ok)":w.en>.2?"var(--warn)":"var(--bad)"; });
+  document.querySelectorAll("[data-enn]").forEach(el=>{ const w=wById(el.dataset.enn); if(w) el.textContent=Math.round(w.en*100)+"%"; });
   document.querySelectorAll("[data-eff]").forEach(el=>{ const m=byId(el.dataset.eff); if(m) el.innerHTML=condInfo(m); });
   for(const m of S.machines){
     const p=document.querySelector(`[data-prog="${m.id}"]`); if(!p) continue;
@@ -919,6 +964,7 @@ function start(data){
   if(data&&data.S&&data.S.v===2){ S=data.S; uid=data.uid||uid; }
   else { S=load(); if(S) fromStore=true; else S=newGame(); }
   // Ältere Spielstände: Lümmer war dort noch ein Mitarbeiter – jetzt bist du Lümmer
+  S.room=S.room||1; for(const w of S.workers){ if(w.en===undefined) w.en=1; if(w.rest===undefined) w.rest=false; }
   S.hired=S.hired||[]; for(const w of S.workers) if(w.name==="Möhre") w.name="Hörlein";
   S.boss=S.boss||"Lümmer"; S.workers=S.workers.filter(w=>w.skill!=="lead");
   for(const m of S.machines) if(m.fault) delete m.fault.prop;
