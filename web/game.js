@@ -1,0 +1,922 @@
+
+(function(){
+"use strict";
+const SAVE_KEY="ecr-chaos-v2";
+const OFFLINE_MAX=4*3600; // höchstens 4 Stunden Offline-Fortschritt
+
+/* ---------- Spieldaten ---------- */
+const AREAS={
+  labor:{name:"Labor",sub:"Pasten mischen · Folien laminieren",unlock:0},
+  pruef:{name:"Prüffeld",sub:"Stacks zusammenbauen · Stacks prüfen",unlock:300},
+  funk:{name:"Funktionslabor",sub:"Messungen · IT-Abteilung (Hörleins Reich)",unlock:1500}
+};
+const GOODS={
+  paste:{name:"Paste",price:5,src:"mischer"},
+  folie:{name:"Folie",price:3,src:"laminator"},
+  stack:{name:"Stack",price:22,src:"montage"},
+  gepr:{name:"Geprüft",price:45,src:"pruefstand"},
+  verm:{name:"Vermessen",price:110,src:"messplatz"}
+};
+const TYPES={
+  mischer:{name:"Pastenmischer",desc:"Rührt Pulver, Binder und Lösemittel zu einer glatten Paste.",area:"labor",time:4,inp:{},out:{paste:1},faults:{mech:.6,elek:.3,it:.1},cost:120},
+  laminator:{name:"Laminator",desc:"Laminiert dünne Folien – heiß, unter Druck und mit viel Gefühl.",area:"labor",time:3.5,inp:{},out:{folie:1},faults:{mech:.45,elek:.4,it:.15},cost:150},
+  montage:{name:"Stack-Montage",desc:"Stapelt Folie und Paste Schicht für Schicht zu einem Stack.",area:"pruef",time:6,inp:{paste:1,folie:2},out:{stack:1},faults:{mech:.6,elek:.25,it:.15},cost:400},
+  pruefstand:{name:"Prüfstand",desc:"Prüft jeden Stack auf Dichtheit, Spannung und Kurzschluss.",area:"pruef",time:5,inp:{stack:1},out:{gepr:1},faults:{mech:.15,elek:.5,it:.35},cost:500},
+  messplatz:{name:"Messplatz",desc:"Vermisst geprüfte Stacks ganz genau – das bringt den Höchstpreis.",area:"funk",time:7,inp:{gepr:1},out:{verm:1},faults:{mech:.1,elek:.4,it:.5},cost:900},
+  server:{name:"IT-Server",desc:"Hält Netzwerk, Messdaten und Anlagensteuerung am Laufen. Fällt er aus, läuft alles halb so schnell.",area:"funk",time:12,inp:{},out:{},faults:{mech:0,elek:.3,it:.7},cost:1200,unique:true}
+};
+const SKILLS={prod:"Bediener",mech:"Mechanik",elek:"Elektrik",it:"IT",admin:"Sachbearbeitung",lead:"Schichtmeister"};
+const FAULTTEXT={
+  mech:["Schraube hat sich selbstständig gemacht","Rührwerk rührt nur noch sich selbst","Irgendwas klappert. Laut.","Keilriemen hat gekündigt","Jemand hat ein Pausenbrot in die Walze gelegt","Lager quietscht wie ein Meerschweinchen"],
+  elek:["Sicherung fliegt bei jedem Blick","Es riecht nach verbranntem Kabel… und Frikadelle","Stecker steckt, aber nur emotional","Not-Aus mit dem Ellbogen erwischt","Motor brummt beleidigt","Sensor sieht Gespenster"],
+  it:["SPS zeigt nur noch Smileys","Windows will JETZT updaten","Der Drucker hat das Netzwerk übernommen","Passwort abgelaufen – das neue darf keins der letzten 400 sein","Messsoftware fragt „Sind Sie sicher?“ in Endlosschleife","Excel-Tabelle hat sich selbst gelöscht"]
+};
+const QUOTES={
+  mech:["Mit genug Gewalt passt alles.","Hab noch drei Schrauben übrig. Läuft trotzdem.","Kabelbinder und Panzertape. Hält ewig.","Das war nur ein bisschen festgerostet. Und ein bisschen kaputt."],
+  elek:["Rot an Rot, dann gibt's kein Tod.","Hat nur kurz gebritzelt.","Die Haare stehen wieder normal. Fast.","Wer hat da bitte eine Mehrfachsteckdose an die Mehrfachsteckdose gesteckt?"],
+  it:["Aus- und wieder eingeschaltet. Bitte, gern geschehen.","Das Problem saß vor dem Bildschirm.","Hab das Passwort auf „Passwort1“ gesetzt. Sicher ist sicher.","Bei mir hat's funktioniert."],
+  prod:["Läuft wieder. Fragt nicht wie.","Ich hab einfach alle Knöpfe gedrückt.","Keine Ahnung, was ich gemacht hab, aber es geht."]
+};
+const CUSTOMERS=["Fa. Wackelkontakt GmbH","Dr. Kurzschluss","Stadtwerke Hintertupfing","Oma Hildes Akku-Laden","Raketen-Rüdiger e.K.","Institut für angewandtes Rumprobieren","Bäckerei Knusper & Söhne","Spannungs-Sepp","Volt & Söhne KG","Elektro-Elfriede"];
+const ASKS=["Brauch ich bis Schichtende. Am besten gestern.","Ist für einen ganz wichtigen Kunden. Also mich.","Bitte nicht wieder mit Kaffeeflecken liefern.","Wenn's schneller geht, gibt's Kekse.","Meine Oma wartet schon."];
+const EVENTS=[
+  {txt:"Kaffeemaschine kaputt! Alle arbeiten im Energiesparmodus – und im Pausenraum erholt sich keiner richtig.",mult:.7,dur:40,coffee:true},
+  {txt:"Lümmer hat Geburtstag – es gibt Kuchen!",mult:1.3,dur:40,good:true},
+  {txt:"Freitag, 13 Uhr. Gedanklich sind alle schon im Wochenende.",mult:.8,dur:30},
+  {txt:"Der Chef kommt durch die Halle. Alle tun SEHR beschäftigt.",mult:1.5,dur:20,good:true},
+  {txt:"Feueralarm-Probe. Alle stehen draußen und frieren.",mult:.15,dur:15},
+  {txt:"Jemand hat Brezeln mitgebracht.",mult:1.2,dur:35,good:true},
+  {txt:"Hörlein hat das WLAN-Passwort geändert und es niemandem gesagt.",mult:.75,dur:30}
+];
+const ICONS={
+  mischer:'<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 10h18l-2 16H9z"/><path d="M16 3v15M11 18l5-3 5 3"/></svg>',
+  laminator:'<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="5"/><circle cx="21" cy="21" r="5"/><path d="M2 16h28" stroke-dasharray="3 2"/></svg>',
+  montage:'<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="20" width="20" height="5"/><rect x="6" y="13" width="20" height="5"/><rect x="6" y="6" width="20" height="5"/></svg>',
+  pruefstand:'<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="6" width="24" height="16" rx="2"/><path d="M8 17l4-5 3 3 5-6 4 4M12 26h8"/></svg>',
+  messplatz:'<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 22a12 12 0 0 1 24 0"/><path d="M16 22l6-8"/><circle cx="16" cy="22" r="2"/></svg>',
+  server:'<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="20" height="7" rx="1"/><rect x="6" y="13" width="20" height="7" rx="1"/><rect x="6" y="22" width="20" height="6" rx="1"/><path d="M10 7.5h.1M10 16.5h.1M10 25h.1" stroke-width="3"/></svg>'
+};
+const NAVICONS={
+  labor:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 3h6M10 3v6l-5 10a1.5 1.5 0 0 0 1.3 2h11.4a1.5 1.5 0 0 0 1.3-2l-5-10V3"/></svg>',
+  pruef:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="15" width="16" height="4"/><rect x="4" y="9" width="16" height="4"/><path d="M8 5l2 2 4-4"/></svg>',
+  funk:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17a9 9 0 0 1 18 0"/><path d="M12 17l4-6"/></svg>',
+  team:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.5a5 5 0 0 1 6 5"/></svg>'
+};
+// Bewerber, die man freischalten und einstellen kann
+const RECRUITS=[
+  {name:"Flick",skill:"prod",area:"labor",cost:200,req:()=>true,reqTxt:"",
+   bio:"Mischt Paste nach Gefühl. Das Gefühl stimmt meistens.",hi:"Flick ist da und hat schon die Rührstäbe nach Farben sortiert."},
+  {name:"Schleckes",skill:"prod",area:"labor",cost:350,req:()=>S.unlocked.pruef,reqTxt:"ab Prüffeld",
+   bio:"Probiert jede neue Paste. Wirklich jede. Schmeckt angeblich nach Batterie.",hi:"Schleckes ist da. Die erste Paste wurde schon „verkostet“."},
+  {name:"Gelbhardt",skill:"mech",area:"pruef",cost:450,req:()=>S.unlocked.pruef,reqTxt:"ab Prüffeld",
+   bio:"Hat für jede Lebenslage einen Schraubenschlüssel. Und für den Rest einen Hammer.",hi:"Gelbhardt ist da und hat Miller direkt den besten Werkzeugwagen geklaut."},
+  {name:"Köpfler",skill:"elek",area:"labor",cost:350,req:()=>true,reqTxt:"",
+   bio:"Prüft Spannung mit dem Finger. Sagt, so spürt man's besser.",hi:"Köpfler ist da. Die Neonröhre über ihm flackert seitdem im Takt."},
+  {name:"Gottschmolk",skill:"admin",area:"labor",cost:300,req:()=>true,reqTxt:"",
+   bio:"Hat für jede Paste ein Formular. Und für jedes Formular eine Paste.",hi:"Gottschmolk hat sein Büro bezogen. Erste Amtshandlung: ein Ordner für die Ordner."},
+  {name:"Kerner",skill:"admin",area:"pruef",cost:500,req:()=>S.unlocked.pruef,reqTxt:"ab Prüffeld",
+   bio:"Kennt jeden Lieferanten persönlich. Die meisten haben ihn blockiert.",hi:"Kerner ist da und telefoniert schon mit drei Lieferanten gleichzeitig."},
+  {name:"Schmier",skill:"admin",area:"pruef",cost:600,req:()=>S.unlocked.pruef,reqTxt:"ab Prüffeld",
+   bio:"Führt die Prüfprotokolle. Handschriftlich. Niemand kann sie lesen, aber sie sind vollständig.",hi:"Schmier ist da und hat das Prüffeld einmal komplett durchnummeriert."},
+  {name:"Willig",skill:"admin",area:"funk",cost:1200,req:()=>S.unlocked.funk,reqTxt:"ab Funktionslabor",
+   bio:"Sagt zu allem Ja. Macht dann aber trotzdem, was er für richtig hält.",hi:"Willig ist da. Er hat zu allem Ja gesagt, sogar zum Kaffee aus dem Automaten."},
+  {name:"Brillhelm",skill:"admin",area:"funk",cost:1400,req:()=>S.unlocked.funk,reqTxt:"ab Funktionslabor",
+   bio:"Plant alles drei Wochen im Voraus. Auch die spontanen Sachen.",hi:"Brillhelm ist da und hat schon die Weihnachtsfeier für 2031 geplant."}
+];
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+const shuffle=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;};
+
+/* ---------- Zustand ---------- */
+let S, uid=1, offline=null;
+function newGame(){
+  return {
+    v:2, money:150, t:0, tab:"labor", earned:[],
+    stock:{paste:0,folie:0,stack:0,gepr:0,verm:0},
+    auto:{paste:false,folie:false,stack:false,gepr:true,verm:true},
+    unlocked:{labor:true,pruef:false,funk:false},
+    machines:[mk("mischer"),mk("laminator")],
+    boss:"Lümmer",
+    workers:[wk("Miller","mech","labor"),wk("Priegel","elek","labor"),wk("Hörlein","it","labor")],
+    order:null, orderCd:25, ordersDone:0, ordersFailed:0,
+    ev:null, evCd:70,
+    log:["Morgen, Schichtmeister Lümmer! Die Anlagen laufen, die Kaffeemaschine nicht. Du entscheidest, wer was repariert."],
+    savedAt:Date.now(), nextId:uid
+  };
+}
+function mk(type){return {id:uid++,type,level:1,prog:0,cond:1,fault:null,state:"run"};}
+function wk(name,skill,area){return {id:uid++,name,skill,area,level:1,job:null,en:1,rest:false};}
+
+function load(){
+  try{const raw=localStorage.getItem(SAVE_KEY); if(raw){const s=JSON.parse(raw); if(s.v===2){uid=s.nextId||999; return s;}}}catch(e){}
+  return null;
+}
+let canSave=true;
+function save(){S.nextId=uid; S.savedAt=Date.now(); try{localStorage.setItem(SAVE_KEY,JSON.stringify(S)); canSave=true;}catch(e){ canSave=false; }}
+function storageWorks(){ try{ localStorage.setItem("ecr-test","1"); const ok=localStorage.getItem("ecr-test")==="1"; localStorage.removeItem("ecr-test"); return ok; }catch(e){ return false; } }
+
+/* ---------- Formeln ---------- */
+const fmt=n=>Math.floor(n).toLocaleString("de-DE")+" €";
+const upCost=m=>Math.round(TYPES[m.type].cost*0.6*Math.pow(1.55,m.level-1)*(1-adminDiscount(TYPES[m.type].area)));
+// Verschleiß und Wartung
+const WEAR=0.0006;            // Zustand −0,06 %/s im Betrieb → von 100 % auf 50 % in ca. 14 Min.
+const condSpeed=m=>0.7+0.3*m.cond;   // bei 0 % Zustand läuft die Anlage 30 % langsamer
+const faultRate=m=>0.0006+Math.pow(1-m.cond,2)*0.012; // Störungen pro Sekunde
+const maintCost=m=>Math.max(3,Math.round((10+TYPES[m.type].cost*0.06*m.level)*(1-m.cond)));
+const extCost=m=>Math.round(40+TYPES[m.type].cost*0.12*m.level);
+const hireCost=()=>Math.round(120*Math.pow(1.45,Math.max(0,S.workers.length-3)));
+const trainCost=w=>Math.round((w.skill==="lead"?140:90)*Math.pow(1.7,w.level-1));
+function buyCost(type){const n=S.machines.filter(m=>m.type===type).length;return Math.round(TYPES[type].cost*Math.pow(1.8,n)*(1-adminDiscount(TYPES[type].area)));}
+const lead=()=>S.workers.find(w=>w.skill==="lead");
+const dispatchDelay=w=>Math.max(1,8-1.5*(w.level-1));
+function serverDown(){return S.machines.some(m=>m.type==="server"&&m.fault);}
+function serverLvl(){const s=S.machines.find(m=>m.type==="server");return s?s.level:0;}
+// Sachbearbeiter: Stufen-Summe der Sachbearbeiter eines Bereichs
+const admins=a=>S.workers.filter(w=>w.skill==="admin"&&w.area===a);
+const adminLvl=a=>admins(a).reduce((n,w)=>n+w.level*eff(w),0);
+const adminDiscount=a=>Math.min(0.4,0.1*adminLvl(a));     // −10 % je Stufe auf Anlagen und Upgrades, max. −40 %
+const adminWear=a=>1-Math.min(0.5,0.15*adminLvl(a));      // −15 % Verschleiß je Stufe, max. −50 %
+// Mechanik, Elektrik und IT sind für alle Bereiche zuständig – kein fester Bereich
+const ROAM=k=>k==="mech"||k==="elek"||k==="it";
+function areaBoost(area){
+  let b=1;
+  for(const w of S.workers){
+    if(w.skill==="lead"){ b+=0.05*w.level; continue; } // Lümmer brüllt überall
+    if(ROAM(w.skill)){ if(!w.job) b+=0.03*w.level*eff(w); continue; } // Fachleute helfen überall ein bisschen mit
+    if(w.area!==area||w.job) continue;
+    b+=(w.skill==="prod"?0.15:w.skill==="admin"?0.10:0.05)*w.level*eff(w);
+  }
+  return b;
+}
+const FAULT_SPEED=0.4; // gestörte Anlagen laufen mit 40 %
+function cycleTime(m){
+  const T=TYPES[m.type];
+  let t=T.time/(1+0.3*(m.level-1))/areaBoost(T.area);
+  if(serverDown()&&m.type!=="server") t*=2;
+  if(m.fault) t/=FAULT_SPEED;
+  t/=condSpeed(m);
+  if(S.ev) t/=S.ev.mult;
+  return t;
+}
+// ---- Energie & Pausenraum ----
+// Je mehr gearbeitet wird, desto schneller sinkt die Energie. Erholung gibt's nur im Pausenraum.
+const DRAIN={prod:0.0014,admin:0.0008,mech:0.0004,elek:0.0004,it:0.0004}; // pro Sekunde im Dienst (Bediener: 100 % → 0 in ca. 12 Min.)
+const DRAIN_REPAIR=0.004;   // Reparieren ist Knochenarbeit: 10× so anstrengend wie Bereitschaft
+const BREAK_ITEMS=["Kaffeemaschine (meistens kaputt)","Durchgesessenes Sofa","Kicker","Massagesessel","Eismaschine","Hängematte"];
+const roomSeats=()=>1+S.room;                                   // Stufe 1: 2 Plätze
+const roomRegen=()=>0.006*(1+0.3*(S.room-1))*(S.ev&&S.ev.coffee?0.5:1); // pro Sekunde (Stufe 1: 0 → 100 % in ca. 3 Min.)
+const roomCost=()=>Math.round(250*Math.pow(1.8,S.room-1));
+const resting=()=>S.workers.filter(w=>w.rest);
+const eff=w=>w.rest?0:(w.en<0.2?0.3:0.4+0.6*w.en);              // wie viel der Bonus gerade bringt
+const repairRate=(w,kind)=>(w.skill===kind?14:4)*(1+0.35*(w.level-1))*(0.5+0.5*w.en);
+function workerStep(dt){
+  for(const w of S.workers){
+    if(w.en===undefined){ w.en=1; w.rest=false; }
+    if(offline){ w.en=Math.min(1,w.en+0.002*dt); w.rest=false; continue; } // App zu = Feierabend, alle erholen sich
+    if(w.rest){
+      w.en=Math.min(1,w.en+roomRegen()*dt);
+      if(w.en>=1){ w.rest=false; w.tired=false; log(`☕ ${w.name} ist ausgeruht und geht zurück an die Arbeit.`); }
+      continue;
+    }
+    w.en=Math.max(0,w.en-(w.job?DRAIN_REPAIR:(DRAIN[w.skill]||0.0008))*dt);
+    if(w.en<0.2&&!w.tired){ w.tired=true; log(`😮‍💨 ${w.name} ist fix und fertig und schafft nur noch ein Drittel. Ab in den Pausenraum!`); }
+  }
+}
+
+/* ---------- Simulation ---------- */
+function log(msg){ if(offline) return; S.log.unshift(msg); S.log.length=Math.min(S.log.length,6); dirty=true; }
+function hasInputs(m){const inp=TYPES[m.type].inp; for(const k in inp) if(S.stock[k]<inp[k]) return false; return true;}
+function earn(v){S.money+=v; if(!offline) S.earned.push([S.t,v]);}
+
+// Rücklage: so viel bleibt für nachgelagerte Anlagen liegen (3 Zyklen je Anlage, die das Material braucht)
+function reserve(k){ let n=0; for(const m of S.machines){ const need=TYPES[m.type].inp[k]; if(need) n+=need*3; } return n; }
+const surplus=k=>Math.max(0,S.stock[k]-reserve(k));
+function step(dt){
+  S.t+=dt;
+  workerStep(dt);
+  const L=lead();
+  for(const m of S.machines){
+    const T=TYPES[m.type];
+    if(m.fault){
+      const f=m.fault;
+      if(f.worker){
+        const w=S.workers.find(x=>x.id===f.worker);
+        if(w) f.prog+=repairRate(w,f.kind)*dt;
+        if(f.prog>=100) finishRepair(m);
+      }
+    }
+    if(!isFinite(m.prog)) m.prog=0;
+    if(!isFinite(m.cond)) m.cond=1;
+    if(m.prog===0){
+      if(!hasInputs(m)){ if(m.state!=="wait"){m.state="wait";dirty=true;} continue; }
+      for(const k in T.inp) S.stock[k]-=T.inp[k];
+      if(m.state!=="run"){m.state="run";dirty=true;}
+    }
+    m.prog+=dt/cycleTime(m);
+    // Verschleiß läuft nach Betriebszeit, nicht nach Stückzahl – schnellere Anlagen nutzen sich nicht schneller ab
+    m.cond=Math.max(0,m.cond-WEAR*dt*(offline?0.25:1)*adminWear(T.area));
+    maybeFault(m,dt);
+    if(m.prog>=1){
+      m.prog=0;
+      for(const k in T.out) S.stock[k]+=T.out[k];
+    }
+  }
+  if(!offline){ orderStep(dt); eventStep(dt); photoStep(dt); }
+  // Auto-Verkauf nimmt nur den Überschuss – die Rücklage für die nächste Anlage bleibt im Lager
+  for(const k in S.auto){ const n=surplus(k); if(S.auto[k]&&n>0){ earn(n*GOODS[k].price); S.stock[k]-=n; } }
+  while(S.earned.length&&S.earned[0][0]<S.t-60) S.earned.shift();
+}
+
+function maybeFault(m,dt){
+  const T=TYPES[m.type];
+  if(m.fault||S.t<(m.safe||0)) return;
+  if(Math.random()>faultRate(m)*dt) return;
+  const fw={...T.faults};
+  const sl=serverLvl(); if(sl&&m.type!=="server") fw.it/=(1+0.5*sl);
+  let r=Math.random()*(fw.mech+fw.elek+fw.it), kind;
+  if(r<fw.mech) kind="mech"; else if(r<fw.mech+fw.elek) kind="elek"; else kind="it";
+  m.fault={kind,txt:pick(FAULTTEXT[kind]),prog:0,worker:null,t0:S.t};
+  m.state="fault";
+  if(offline) offline.faults++;
+  log(`⚠ ${T.name}: ${m.fault.txt}`);
+  if(m.type==="server") log(`IT-Server ist down! Alles läuft nur noch halb so schnell. ${who("it")}!!!`);
+  dirty=true;
+}
+function assign(m,w){ w.job=m.id; m.fault.worker=w.id; dirty=true; }
+function finishRepair(m,how){
+  const f=m.fault;
+  const w=f&&S.workers.find(x=>x.id===f.worker);
+  if(w){ w.job=null; if(!how) log(`✔ ${w.name}: ${pick(QUOTES[w.skill]||QUOTES.prod)}`); }
+  m.fault=null; m.state="run"; m.safe=S.t+90; m.cond=Math.max(m.cond,how==="self"?0.75:0.55);
+  dirty=true;
+}
+
+/* ---------- Aufträge ---------- */
+function newOrder(){
+  const goods=["paste","folie"].concat(S.unlocked.pruef?["stack","gepr","gepr"]:[]).concat(S.unlocked.funk?["verm","verm"]:[]);
+  const g=pick(goods);
+  const producers=S.machines.filter(m=>m.type===GOODS[g].src);
+  const time=150+Math.floor(Math.random()*4)*30;
+  const rate=producers.reduce((a,m)=>a+1/cycleTime(m),0);
+  const need=Math.max(3,Math.round(rate*time*0.5));
+  const reward=Math.round(need*GOODS[g].price*2.5/10)*10;
+  S.order={cust:pick(CUSTOMERS),ask:pick(ASKS),good:g,need,got:0,time,left:time,reward,state:"offer",offerLeft:45};
+  S.orderPopup=true;
+  log(`📞 Neuer Auftrag von ${S.order.cust}!`);
+}
+function orderStep(dt){
+  const o=S.order;
+  if(!o){ S.orderCd-=dt; if(S.orderCd<=0) newOrder(); return; }
+  if(o.state==="offer"){
+    o.offerLeft-=dt;
+    if(o.offerLeft<=0){ log(`${o.cust} hat aufgelegt. War wohl nicht so dringend.`); S.order=null; S.orderCd=30; }
+    return;
+  }
+  const k=o.good, give=Math.min(surplus(k),o.need-o.got);
+  if(give>0){ S.stock[k]-=give; o.got+=give; }
+  o.left-=dt;
+  if(o.got>=o.need){
+    earn(o.reward); S.ordersDone++;
+    log(`🎉 Auftrag erledigt! ${o.cust} zahlt ${fmt(o.reward)} und schickt Kekse.`);
+    S.order=null; S.orderCd=40;
+  } else if(o.left<=0){
+    S.ordersFailed++;
+    log(`😤 Zu spät! ${o.cust} hat angerufen. Zweimal. Lümmer hat aufgelegt. Dreimal.`);
+    S.order=null; S.orderCd=45;
+  }
+}
+function eventStep(dt){
+  if(S.ev&&S.t>S.ev.until){ log(S.ev.good?"Die gute Stimmung ist wieder vorbei.":"Alles wieder normal. Also so normal wie hier eben."); S.ev=null; dirty=true; }
+  if(!S.ev){ S.evCd-=dt; if(S.evCd<=0){ const e=pick(EVENTS); S.ev={...e,until:S.t+e.dur}; S.evCd=90+Math.random()*90; log((e.good?"🎈 ":"🙈 ")+e.txt); } }
+}
+
+/* ---------- Aktionen ---------- */
+function bestWorker(kind,taken){
+  const free=S.workers.filter(w=>!w.job&&!w.rest&&w.skill!=="lead"&&w.skill!=="admin"&&!(taken&&taken.has(w.id)));
+  free.sort((a,b)=>repairRate(b,kind)-repairRate(a,kind));
+  return free[0]||null;
+}
+const ACT={
+  tab(v){S.tab=v; dirty=true; window.scrollTo(0,0);},
+  sell(k){ const n=surplus(k); if(n>0){ const v=n*GOODS[k].price; earn(v); S.stock[k]-=n; toast(`${n}× ${GOODS[k].name} verkauft: +${fmt(v)}`+(reserve(k)?` · ${reserve(k)} bleiben als Rücklage`:""));} },
+  unlock(a){ const c=AREAS[a].unlock; if(S.money<c) return; S.money-=c; S.unlocked[a]=true;
+    if(a==="pruef"){S.machines.push(mk("montage"),mk("pruefstand"));}
+    if(a==="funk"){S.machines.push(mk("messplatz"),mk("server")); S.auto.gepr=false;}
+    log(a==="funk"?`🏗 Funktionslabor steht! ${who("it")} zieht mit drei Monitoren und einem Kaktus um. Willig und Brillhelm haben sich beworben.`:(a==="pruef"?"🏗 Prüffeld aufgebaut! Schleckes, Gelbhardt, Kerner und Schmier haben sich beworben – schau im Team-Tab.":`🏗 ${AREAS[a].name} aufgebaut!`)); },
+  up(id){ const m=byId(id); const c=upCost(m); if(S.money<c) return; S.money-=c; m.level++; toast(`${TYPES[m.type].name} auf Stufe ${m.level}`); },
+  maint(id){ const m=byId(id); const c=maintCost(m); if(S.money<c||m.fault||m.cond>0.99) return; const before=Math.round(m.cond*100); S.money-=c; m.cond=1;
+    toast(`Gewartet, geölt und gut zugeredet: ${before} % → 100 %`); },
+  buy(type){ const c=buyCost(type); if(S.money<c||!admins(TYPES[type].area).length) return; S.money-=c; S.machines.push(mk(type)); log(`Neue Anlage: ${TYPES[type].name}. Die Folie ist noch drauf.`); },
+  send(id){ const [mid,wid]=String(id).split(":"); const m=byId(mid), w=wById(wid); if(!m||!m.fault||m.fault.worker||!w||w.job||w.rest) return;
+    assign(m,w); log(`${S.boss}: ${w.name.toUpperCase()}! Ab zum ${TYPES[m.type].name}, aber zackig!`); },
+  rest(id){ const w=wById(id); if(!w||w.job||w.rest||resting().length>=roomSeats()) return; w.rest=true; log(`☕ ${w.name} geht in den Pausenraum. ${pick(["Mit Zeitung.","Mit drei Keksen.","Ohne sich abzumelden.","Und nimmt das gute Kissen."])}`); },
+  work(id){ const w=wById(id); if(!w||!w.rest) return; w.rest=false; w.tired=w.en<0.2; log(`${S.boss}: ${w.name}, Pause ist vorbei!`); },
+  room(){ const c=roomCost(); if(S.money<c||S.room>=BREAK_ITEMS.length) return; S.money-=c; S.room++; log(`🛋 Pausenraum ausgebaut: ${BREAK_ITEMS[S.room-1]}. Jetzt ${roomSeats()} Plätze.`); },
+  photo(){ if(S.photo) openPhoto(); },
+  photoNo(){ if(mini&&mini.kind==="offer") closeModal(); if(S.photo){ log(`Schleckes packt die Kamera wieder weg. ${STAR} atmet auf.`); S.photo=null; S.photoCd=240; } },
+  goto(a){ S.tab=a; window.scrollTo(0,0); },
+  ext(id){ const m=byId(id); if(!m.fault) return; const c=extCost(m); if(S.money<c) return; S.money-=c;
+    const w=m.fault.worker&&S.workers.find(x=>x.id===m.fault.worker); if(w) w.job=null;
+    m.fault=null; m.state="run"; m.safe=S.t+90; m.cond=Math.max(m.cond,0.7); log(`Fremdfirma kam, guckte, schrieb eine Rechnung über ${fmt(c)}. Läuft.`); },
+  tap(id){ const m=byId(id); if(m.fault){ m.fault.prog+=7; if(m.fault.prog>=100) finishRepair(m);} },
+  mini(id){ openMini(+id); },
+  accept(){ if(mini&&mini.kind==="orderOffer") closeModal(); if(S.order&&S.order.state==="offer"){ S.order.state="active"; const g=S.order.good; if(S.auto[g]) toast("Auto-Verkauf läuft weiter – Lieferungen gehen aber zuerst an den Auftrag"); log(`${S.boss}: Auftrag angenommen. Leute, Tempo!`);} },
+  decline(){ if(mini&&mini.kind==="orderOffer") closeModal(); if(S.order){ log(`${S.boss} murmelt: „Dann halt nicht.“`); S.order=null; S.orderCd=30; } },
+  recruit(name){ const R=RECRUITS.find(x=>x.name===name); if(!R||S.hired.includes(name)||!R.req()||S.money<R.cost) return;
+    S.money-=R.cost; S.hired.push(name); S.workers.push(wk(R.name,R.skill,S.unlocked[R.area]?R.area:"labor")); log(`👋 ${R.hi}`); },
+  hire(){ const c=hireCost(); if(S.money<c) return; const n=document.getElementById("hname"); const sk=document.getElementById("hskill").value; const ar=document.getElementById("harea").value;
+    const name=(n.value||"").trim()||`${SKILLS[sk]} ${S.workers.length+1}`; S.money-=c; S.workers.push(wk(name,sk,ar)); n.value=""; log(`👋 ${name} (${SKILLS[sk]}) ist neu. Hat schon nach dem Kaffee gefragt.`); },
+  train(id){ const w=wById(id); const c=trainCost(w); if(S.money<c) return; S.money-=c; w.level++; toast(`${w.name}: Schulung bestanden (Stufe ${w.level})`); },
+  reset(){ const b=document.getElementById("resetbtn"); if(b.dataset.armed){ S=newGame(); save(); toast("Neues Spiel gestartet"); } else { b.dataset.armed="1"; b.textContent="Wirklich? Nochmal tippen"; setTimeout(()=>{b.removeAttribute("data-armed"); b.textContent="Spiel zurücksetzen";},3000);} },
+  close(){ closeModal(); }
+};
+const byId=id=>S.machines.find(m=>m.id===+id);
+const wById=id=>S.workers.find(w=>w.id===+id);
+
+/* ---------- Minispiele ---------- */
+const $modal=document.getElementById("modal"), $mbox=document.getElementById("mbox");
+let mini=null, raf=0;
+function showModal(html){ $mbox.innerHTML=html; $modal.hidden=false; }
+function closeModal(){ $modal.hidden=true; $mbox.innerHTML=""; mini=null; cancelAnimationFrame(raf); }
+function stat(txt,cls=""){ const s=$mbox.querySelector(".stat"); if(s){ s.textContent=txt; s.className="stat "+cls; } }
+function zap(){ $mbox.classList.remove("zap"); void $mbox.offsetWidth; $mbox.classList.add("zap"); }
+function who(kind){ const w=S.workers.find(x=>x.skill===kind); return w?w.name:SKILLS[kind]; }
+function miniEnd(ok,msg){
+  const m=mini&&byId(mini.mid);
+  if(m&&m.fault){
+    if(ok){ finishRepair(m,"self"); log(`✔ Selbst repariert: ${TYPES[m.type].name}. ${msg}`); }
+    else { m.fault.prog=0; m.cond=Math.max(0,m.cond-0.1); log(`💥 ${msg}`); }
+  }
+  if(mini&&mini.kind==="photo") log(ok?`📸 Foto im Kasten! ${STAR} ist auf der Titelseite.`:`📸 Kein Foto. ${STAR} hat gewonnen.`);
+  cancelAnimationFrame(raf);
+  mini.over=true;
+  $mbox.innerHTML=`<h2>${mini.kind==="photo"?(ok?"Titelseite!":"Daneben."):(ok?"Läuft wieder!":"Ups.")}</h2><p class="says">${esc(msg)}</p><button class="btn primary bigbtn" data-act="close" data-id="">Weiter</button>`;
+  dirty=true;
+}
+function openMini(mid){
+  const m=byId(mid); if(!m||!m.fault) return;
+  mini={mid,kind:m.fault.kind,err:0};
+  const T=TYPES[m.type];
+  const head=`<h2>${T.name}: ${esc(m.fault.txt)}</h2>`;
+  if(mini.kind==="elek") return miniWires(head);
+  if(mini.kind==="it") return miniReboot(head);
+  return miniHammer(head);
+}
+function miniWires(head){
+  const C=[["Rot","#d6362b"],["Blau","#2a6fdb"],["Gelb","#e3b100"],["Grün","#2f9a4e"],["Braun","#8a5a2b"]].slice(0,4);
+  const L=shuffle(C.map((c,i)=>i)), R=shuffle(C.map((c,i)=>i));
+  showModal(`${head}<p class="says">${esc(who("elek"))}: „Gleiche Farbe an gleiche Farbe. Und nicht an den Draht fassen. Also… schon, aber nicht so.“</p>
+    <div class="wires" id="wires"><svg id="wsvg"></svg>
+      <div class="wcol">${L.map(i=>`<button class="wbtn" data-wl="${i}"><i style="background:${C[i][1]}"></i>${C[i][0]}</button>`).join("")}</div>
+      <div class="wcol r">${R.map(i=>`<button class="wbtn" data-wr="${i}"><i style="background:${C[i][1]}"></i>${C[i][0]}</button>`).join("")}</div>
+    </div><div class="stat">Linkes Kabel antippen, dann die passende Klemme rechts.</div>
+    <button class="btn" data-act="close" data-id="">Abbrechen</button>`);
+  mini.sel=null; mini.done=0; mini.C=C;
+}
+function wireClick(b){
+  if(b.dataset.wl!==undefined){ if(b.classList.contains("done")) return; $mbox.querySelectorAll("[data-wl]").forEach(x=>x.classList.remove("sel")); b.classList.add("sel"); mini.sel=+b.dataset.wl; return; }
+  if(b.dataset.wr===undefined||mini.sel===null||b.classList.contains("done")) return;
+  const r=+b.dataset.wr;
+  if(r===mini.sel){
+    const lb=$mbox.querySelector(`[data-wl="${r}"]`), box=document.getElementById("wires").getBoundingClientRect();
+    const a=lb.getBoundingClientRect(), c=b.getBoundingClientRect();
+    const svg=document.getElementById("wsvg");
+    svg.insertAdjacentHTML("beforeend",`<path d="M${a.right-box.left} ${a.top+a.height/2-box.top} C ${a.right-box.left+40} ${a.top+a.height/2-box.top}, ${c.left-box.left-40} ${c.top+c.height/2-box.top}, ${c.left-box.left} ${c.top+c.height/2-box.top}" stroke="${mini.C[r][1]}" stroke-width="5" fill="none" stroke-linecap="round"/>`);
+    lb.classList.add("done"); lb.classList.remove("sel"); b.classList.add("done"); mini.sel=null; mini.done++;
+    stat(`${mini.done}/4 verbunden`,"good");
+    if(mini.done===4) setTimeout(()=>miniEnd(true,`${who("elek")}: „Sauber verdrahtet. Fast so gut wie ich.“`),350);
+  } else {
+    mini.err++; zap();
+    if(mini.err>=2) return miniEnd(false,`BZZZT! Deine Frisur ist jetzt sehr modern. ${who("elek")} lacht immer noch.`);
+    stat(`Bzzzt! Falsche Klemme. Noch ein Fehler und es knallt.`,"bad");
+  }
+}
+function miniHammer(head){
+  showModal(`${head}<p class="says">${esc(who("mech"))}: „Mit Gefühl draufhauen. Also genau dann, wenn der Zeiger im grünen Bereich ist.“</p>
+    <div class="hitbar"><div class="zone" id="zone"></div><div class="needle" id="needle"></div></div>
+    <div class="stat">Treffer: 0/3</div>
+    <button class="btn danger bigbtn" id="hit">🔨 Draufhauen!</button>
+    <button class="btn" data-act="close" data-id="">Abbrechen</button>`);
+  mini.hits=0; mini.speed=0.9; newZone();
+  let p=0, dir=1, last=performance.now();
+  const needle=document.getElementById("needle");
+  const loop=now=>{ const dt=(now-last)/1000; last=now; p+=dir*mini.speed*dt; if(p>1){p=1;dir=-1;} if(p<0){p=0;dir=1;} mini.pos=p; needle.style.left=(p*100)+"%"; raf=requestAnimationFrame(loop); };
+  raf=requestAnimationFrame(loop);
+}
+function newZone(){ const w=0.2-0.03*mini.hits; mini.z0=0.08+Math.random()*(0.84-w); mini.z1=mini.z0+w; const z=document.getElementById("zone"); z.style.left=(mini.z0*100)+"%"; z.style.width=(w*100)+"%"; }
+function hammerHit(){
+  if(mini.pos>=mini.z0&&mini.pos<=mini.z1){
+    mini.hits++; mini.speed+=0.35; stat(`Treffer: ${mini.hits}/3 – KLONK!`,"good");
+    if(mini.hits>=3) return miniEnd(true,`${who("mech")}: „Siehste. Mit Gefühl. Und Gewalt.“`);
+    newZone();
+  } else {
+    mini.err++; zap();
+    if(mini.err>=2) return miniEnd(false,`Daneben gehauen. Jetzt ist die Anlage zusätzlich verbeult. ${who("mech")} hat's fotografiert.`);
+    stat(`Daneben! Das gab eine Delle. Noch ein Fehlschlag und es wird teuer.`,"bad");
+  }
+}
+function miniReboot(head){
+  mini.stage=0;
+  showModal(`${head}<p class="says">${esc(who("it"))}: „Habt ihr's schon mal aus- und wieder eingeschaltet? Nein? Dann los.“</p>
+    <div id="rstage"></div><div class="stat"></div>
+    <button class="btn" data-act="close" data-id="">Abbrechen</button>`);
+  rebootStage();
+}
+function rebootStage(){
+  const el=document.getElementById("rstage"); if(!el) return;
+  const opts=(arr)=>`<div class="mopts">${shuffle(arr).map(([t,ok])=>`<button class="btn bigbtn" data-rb="${ok?1:0}">${t}</button>`).join("")}</div>`;
+  if(mini.stage===0) el.innerHTML=`<p>Schritt 1: Was machst du zuerst?</p>`+opts([["⏻ Ausschalten",1],["🔨 Draufhauen",0],["🧽 Monitor abstauben",0]]);
+  if(mini.stage===1){ el.innerHTML=`<p>Schritt 2: Strom weg lassen, bis ${esc(who("it"))} bis 10 gezählt hat.</p><button class="btn bigbtn" id="hold">Gedrückt halten…</button><div class="boot"><i id="holdbar" style="transition:none"></i></div>`; }
+  if(mini.stage===2) el.innerHTML=`<p>Schritt 3:</p>`+opts([["⏻ Einschalten",1],["Nochmal ausschalten",0],["Kaffee holen",0]]);
+  if(mini.stage===3){ el.innerHTML=`<p>Fährt hoch…</p><div class="boot"><i id="bootbar"></i></div>`; requestAnimationFrame(()=>{const b=document.getElementById("bootbar"); if(b) b.style.width="100%";}); setTimeout(()=>{ if(mini&&!mini.over){ mini.stage=4; rebootStage(); } },1300); }
+  if(mini.stage===4) el.innerHTML=`<p><b>Es sind 47 Updates verfügbar.</b> Jetzt installieren?</p>`+opts([["Jetzt installieren",0],["Später erinnern",1],["Ja, alle!",0]]);
+}
+function rebootPick(ok){
+  if(ok){ mini.stage++; stat(""); if(mini.stage>4) return miniEnd(true,`${who("it")}: „Und schon läuft's. Ich nehm das als IT-Ticket auf. Mit Priorität ‚Hab ich doch gesagt‘.“`); rebootStage(); }
+  else rebootFail(mini.stage===4?"Update 1 von 47… Herzlichen Glückwunsch, das dauert jetzt.":"Das war nicht der richtige Schritt.");
+}
+function rebootFail(msg){
+  mini.err++; zap();
+  if(mini.err>=2) return miniEnd(false,`${msg} ${who("it")} seufzt tief und macht ein Ticket auf: „Benutzerfehler“.`);
+  stat(msg+` Noch ein Fehler und ${who("it")} übernimmt.`,"bad");
+}
+/* ---------- Minispiel: Foto für die Firmenzeitung ---------- */
+// Frau Hastig ist Mitarbeiterin des Monats und weiß vom Foto – sie hasst Fotos aber und flitzt davon.
+const STAR="Frau Hastig";
+function photoStep(dt){
+  if(!S.hired.includes("Schleckes")) return;
+  if(S.photo){ S.photo.left-=dt; if(S.photo.left<=0){ log(`${STAR} hat sich im Archiv versteckt. Die Firmenzeitung erscheint ohne Foto.`); S.photo=null; S.photoCd=240; } return; }
+  S.photoCd=(S.photoCd??90)-dt;
+  if(S.photoCd<=0){ S.photo={left:60}; S.photoPopup=true; log(`📸 Die Firmenzeitung braucht ein Foto von ${STAR}, Mitarbeiterin des Monats. Sie hasst Fotos!`); }
+}
+function photoCard(){
+  if(!S.photo) return "";
+  return `<div class="order offer"><div class="ohead"><b>📸 Foto für die Firmenzeitung</b><span class="sub">noch <span class="num">${mmss(S.photo.left)}</span></span></div>
+    <div class="sub">${STAR} ist Mitarbeiterin des Monats und soll in die Firmenzeitung. Sie hasst Fotos und rennt weg, sobald jemand mit Kamera kommt. Schleckes soll es versuchen. Gelingt's, gibt's Honorar – und alle lachen sich im Pausenraum wieder fit.</div>
+    <div class="actions"><button class="btn primary" data-act="photo" data-id="">Los, Schleckes!</button><button class="btn" data-act="photoNo" data-id="">Keine Zeit</button></div></div>`;
+}
+// Kundenauftrag als Pop-up
+function orderOffer(){
+  const o=S.order;
+  if(!o||o.state!=="offer"||!S.orderPopup||!$modal.hidden) return;
+  S.orderPopup=false;
+  mini={kind:"orderOffer",over:true};
+  showModal(`<h2>📞 ${esc(o.cust)} ist dran!</h2>
+    <p class="says">„${esc(o.ask)}“</p>
+    <div class="prow"><span>Bestellung</span><b class="num" style="grid-column:2/-1">${o.need}× ${GOODS[o.good].name}</b></div>
+    <div class="prow"><span>Lieferzeit</span><b class="num" style="grid-column:2/-1">${mmss(o.time)} Min.</b></div>
+    <div class="prow"><span>Lohn</span><b class="num" style="grid-column:2/-1">${fmt(o.reward)}</b></div>
+    <p class="sub">Neue Ware geht zuerst an den Auftrag, die Rücklage für die eigenen Anlagen bleibt liegen. Zu spät geliefert gibt's nichts – nur Ärger am Telefon. Der Kunde wartet ${mmss(o.offerLeft)} Min. auf Antwort.</p>
+    <button class="btn primary bigbtn" data-act="accept" data-id="">Annehmen</button>
+    <button class="btn" data-act="decline" data-id="">Ablehnen</button>
+    <button class="btn" data-act="close" data-id="">Später (Angebot bleibt oben stehen)</button>`);
+}
+// Angebot als Pop-up – wartet, falls gerade ein anderes Fenster offen ist
+function photoOffer(){
+  if(!S.photo||!S.photoPopup||!$modal.hidden) return;
+  S.photoPopup=false;
+  mini={kind:"offer",over:true};
+  showModal(`<h2>📸 Foto für die Firmenzeitung!</h2>
+    <p>${STAR} ist Mitarbeiterin des Monats und soll auf die Titelseite. Sie hasst Fotos und rennt weg, sobald jemand mit Kamera kommt.</p>
+    <p class="says">Schleckes: „Gib mir die Kamera, Chef. Die krieg ich!“</p>
+    <p>Gelingt's, gibt's <b class="num">${fmt(photoReward())}</b> Honorar und <b>+25 % Energie für alle</b>. Das Angebot gilt <b class="num">${mmss(S.photo.left)}</b> Min.</p>
+    <button class="btn primary bigbtn" data-act="photo" data-id="">Los, Schleckes!</button>
+    <button class="btn" data-act="photoNo" data-id="">Keine Zeit</button>
+    <button class="btn" data-act="close" data-id="">Später (Angebot bleibt oben stehen)</button>`);
+}
+const photoReward=()=>100+150*Object.values(S.unlocked).filter(Boolean).length;
+function openPhoto(){
+  S.photo=null; S.photoCd=240+Math.random()*120;
+  mini={kind:"photo",over:false};
+  showModal(`<h2>📸 Schnappschuss!</h2>
+    <p class="says">Schleckes: „Nur ein Foto, Frau Hastig! Für die Zeitung! Bitte lächeln!“</p>
+    <div class="photohud"><span>Zeit: <span class="num" id="ptime">25</span> s</span><span>Film: <span class="num" id="pfilm">5</span> Bilder</span></div>
+    <div class="photo"><canvas id="pcv" width="720" height="520"></canvas></div>
+    <div class="stat">Pfeiltasten oder WASD zum Laufen, Leertaste zum Knipsen. Nah ran, und nicht knipsen, wenn sie den Ordner vors Gesicht hält!</div>
+    <div class="photoctl">
+      <div class="pad"><span></span><button data-dir="up" aria-label="hoch">▲</button><span></span><button data-dir="left" aria-label="links">◀</button><button data-dir="down" aria-label="runter">▼</button><button data-dir="right" aria-label="rechts">▶</button></div>
+      <button class="shoot" id="pshoot" aria-label="Foto machen">📷</button>
+    </div>
+    <button class="btn" data-act="close" data-id="">Aufgeben</button>`);
+  const W=360,H=260;
+  const P=mini.p={W,H,keys:{},me:{x:40,y:H-40},her:{x:W-60,y:60,vx:-60,vy:40},time:25,film:5,cool:0,cover:0,coverCd:2.5,flash:0,
+    walls:[{x:110,y:70,w:60,h:40},{x:220,y:150,w:70,h:40},{x:60,y:170,w:40,h:50},{x:250,y:40,w:40,h:40}]};
+  const cv=document.getElementById("pcv"), ctx=cv.getContext("2d");
+  const hit=(x,y,r)=>x<r||y<r||x>W-r||y>H-r||P.walls.some(o=>x>o.x-r&&x<o.x+o.w+r&&y>o.y-r&&y<o.y+o.h+r);
+  const move=(o,dx,dy,r)=>{ if(!hit(o.x+dx,o.y,r)) o.x+=dx; else if(o.vx!==undefined) o.vx*=-1; if(!hit(o.x,o.y+dy,r)) o.y+=dy; else if(o.vy!==undefined) o.vy*=-1; };
+  let last=performance.now();
+  const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const loop=now=>{
+    if(!mini||mini.over) return;
+    const dt=Math.min(.05,(now-last)/1000); last=now;
+    P.time-=dt; P.cool-=dt; P.flash=Math.max(0,P.flash-dt);
+    // Schleckes laufen lassen
+    const k=P.keys; let dx=(k.right?1:0)-(k.left?1:0), dy=(k.down?1:0)-(k.up?1:0);
+    if(dx&&dy){dx*=.707;dy*=.707;}
+    move(P.me,dx*125*dt,dy*125*dt,10);
+    // Frau Hastig: flieht, wenn er nah ist, sonst schlendert sie
+    const h=P.her, ddx=h.x-P.me.x, ddy=h.y-P.me.y, d=Math.hypot(ddx,ddy)||1;
+    if(d<120){ h.vx+=(ddx/d)*260*dt+(Math.random()-.5)*120*dt; h.vy+=(ddy/d)*260*dt+(Math.random()-.5)*120*dt; }
+    else { h.vx+=(Math.random()-.5)*80*dt; h.vy+=(Math.random()-.5)*80*dt; }
+    const sp=Math.hypot(h.vx,h.vy), max=d<120?112:55; if(sp>max){h.vx*=max/sp;h.vy*=max/sp;}
+    move(h,h.vx*dt,h.vy*dt,11);
+    // Ordner vors Gesicht
+    if(P.cover>0) P.cover-=dt; else { P.coverCd-=dt; if(P.coverCd<=0&&d<140){ P.cover=1.1; P.coverCd=2+Math.random()*2.5; } }
+    // Zeichnen
+    ctx.setTransform(cv.width/W,0,0,cv.height/H,0,0);
+    ctx.fillStyle=css("--bg"); ctx.fillRect(0,0,W,H);
+    ctx.strokeStyle=css("--line"); ctx.lineWidth=1; for(let x=0;x<W;x+=20){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();}
+    ctx.fillStyle=css("--line"); for(const o of P.walls) ctx.fillRect(o.x,o.y,o.w,o.h);
+    ctx.font="22px system-ui, sans-serif"; ctx.textAlign="center"; ctx.textBaseline="middle";
+    ctx.fillStyle=css("--muted"); ctx.font="9px system-ui, sans-serif";
+    ctx.fillText("Laminator",140,90); ctx.fillText("Prüfstand",255,170); ctx.fillText("Regal",80,195); ctx.fillText("Server",270,60);
+    ctx.globalAlpha=.18; ctx.fillStyle=css("--ok"); ctx.beginPath(); ctx.arc(P.me.x,P.me.y,70,0,7); ctx.fill(); ctx.globalAlpha=1;
+    ctx.font="22px system-ui, sans-serif";
+    ctx.fillText("🏃‍♀️",h.x,h.y); if(P.cover>0) ctx.fillText("📁",h.x+8,h.y-6);
+    ctx.fillText("🧑‍🔧",P.me.x,P.me.y); ctx.font="12px system-ui, sans-serif"; ctx.fillText("📷",P.me.x+12,P.me.y-10);
+    if(P.flash>0){ ctx.globalAlpha=P.flash*2; ctx.fillStyle="#fff"; ctx.fillRect(0,0,W,H); ctx.globalAlpha=1; }
+    const te=document.getElementById("ptime"); if(te) te.textContent=Math.max(0,Math.ceil(P.time));
+    if(P.time<=0) return miniEnd(false,`Zeit um. ${STAR} ist in der Kantine verschwunden. Schleckes hat nur ein Foto vom Kaffeeautomaten.`);
+    raf=requestAnimationFrame(loop);
+  };
+  raf=requestAnimationFrame(loop);
+}
+function photoShoot(){
+  const P=mini&&mini.p; if(!P||mini.over||P.cool>0||P.film<=0) return;
+  P.cool=.6; P.film--; P.flash=.25;
+  const d=Math.hypot(P.her.x-P.me.x,P.her.y-P.me.y);
+  document.getElementById("pfilm").textContent=P.film;
+  if(d<70&&P.cover<=0){
+    const v=photoReward(); earn(v); for(const w of S.workers) w.en=Math.min(1,w.en+0.25);
+    return miniEnd(true,`KLICK! Perfekt getroffen. ${STAR} schaut genervt, aber das Foto ist super. Honorar: ${fmt(v)} – und im Pausenraum lachen alle (+25 % Energie für alle).`);
+  }
+  if(d<70) stat("Klick… nur der Ordner ist drauf. Abwarten, bis sie ihn runternimmt!","bad");
+  else stat("Klick… zu weit weg, sie ist nur ein Punkt im Hintergrund. Näher ran (grüner Kreis)!","bad");
+  if(P.film<=0) miniEnd(false,`Film voll, aber kein brauchbares Foto. Die Firmenzeitung druckt stattdessen ein Bild vom Kaffeeautomaten.`);
+}
+const DIRKEY={ArrowUp:"up",ArrowDown:"down",ArrowLeft:"left",ArrowRight:"right",w:"up",s:"down",a:"left",d:"right",W:"up",S:"down",A:"left",D:"right"};
+document.addEventListener("keydown",e=>{ if(!mini||mini.kind!=="photo"||mini.over) return;
+  if(DIRKEY[e.key]){ mini.p.keys[DIRKEY[e.key]]=true; e.preventDefault(); }
+  if(e.key===" "||e.key==="Enter"){ photoShoot(); e.preventDefault(); } });
+document.addEventListener("keyup",e=>{ if(mini&&mini.kind==="photo"&&DIRKEY[e.key]) mini.p.keys[DIRKEY[e.key]]=false; });
+$mbox.addEventListener("pointerdown",e=>{ if(!mini||mini.kind!=="photo") return;
+  const b=e.target.closest("[data-dir]"); if(b){ e.preventDefault(); mini.p.keys[b.dataset.dir]=true; try{ b.setPointerCapture(e.pointerId); }catch(_){} }
+  if(e.target.closest("#pshoot")){ e.preventDefault(); photoShoot(); } });
+const padUp=e=>{ if(!mini||mini.kind!=="photo") return; const b=e.target.closest&&e.target.closest("[data-dir]"); if(b) mini.p.keys[b.dataset.dir]=false; };
+$mbox.addEventListener("pointerup",padUp); $mbox.addEventListener("pointercancel",padUp);
+let holdT=0, holdRaf=0;
+$mbox.addEventListener("pointerdown",e=>{
+  if(e.target.id!=="hold"||!mini) return;
+  e.preventDefault(); holdT=performance.now(); const bar=document.getElementById("holdbar");
+  const loop=now=>{ const p=Math.min(1,(now-holdT)/1800); if(bar) bar.style.width=(p*100)+"%"; if(p>=1){ holdT=0; mini.stage=2; stat(`${who("it")}: „…9, 10. Gut.“`,"good"); rebootStage(); return;} holdRaf=requestAnimationFrame(loop); };
+  holdRaf=requestAnimationFrame(loop);
+});
+const holdStop=()=>{ if(!holdT||!mini) return; cancelAnimationFrame(holdRaf); const n=Math.floor((performance.now()-holdT)/180); holdT=0; const b=document.getElementById("holdbar"); if(b) b.style.width="0"; rebootFail(`Zu früh losgelassen! ${who("it")} war erst bei ${Math.max(1,n)}.`); };
+$mbox.addEventListener("pointerup",holdStop); $mbox.addEventListener("pointerleave",holdStop); $mbox.addEventListener("pointercancel",holdStop);
+$mbox.addEventListener("click",e=>{
+  if(!mini||mini.over) return;
+  const w=e.target.closest(".wbtn"); if(w) return wireClick(w);
+  if(e.target.closest("#hit")) return hammerHit();
+  const r=e.target.closest("[data-rb]"); if(r) return rebootPick(r.dataset.rb==="1");
+});
+
+/* ---------- Darstellung ---------- */
+let dirty=true;
+const $main=document.getElementById("main");
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
+function costBtn(label,cost,act,id,cls=""){return `<button class="btn ${cls}" data-act="${act}" data-id="${id}" data-cost="${cost}">${label} <span class="num">${fmt(cost)}</span></button>`;}
+const mmss=s=>{s=Math.max(0,Math.ceil(s));return Math.floor(s/60)+":"+String(s%60).padStart(2,"0");};
+
+function machineCard(m){
+  const T=TYPES[m.type];
+  const io=Object.keys(T.inp).length? Object.entries(T.inp).map(([k,v])=>`${v}× ${GOODS[k].name}`).join(" + ")+" → " : "";
+  const out=Object.keys(T.out).length? Object.entries(T.out).map(([k,v])=>`${v}× ${GOODS[k].name}`).join(", ") : "Netzwerk & Daten für alle Anlagen";
+  let chip;
+  if(m.fault) chip=`<span class="chip bad">Störung – läuft nur mit ${Math.round(FAULT_SPEED*100)} %</span>`;
+  else if(m.state==="wait") chip=`<span class="chip wait">Wartet auf ${Object.entries(T.inp).filter(([k,v])=>S.stock[k]<v).map(([k,v])=>`${v}× ${GOODS[k].name}`).join(" + ")||"Material"}</span>`;
+  else chip=`<span class="chip run">Läuft</span>`;
+  let fault="";
+  if(m.fault){
+    const f=m.fault, w=f.worker&&S.workers.find(x=>x.id===f.worker);
+    const free=w?[]:S.workers.filter(x=>!x.job&&!x.rest&&x.skill!=="admin").sort((a,b)=>repairRate(b,f.kind)-repairRate(a,f.kind));
+    const miniLabel={mech:"🔨 Selbst ran",elek:"🔌 Selbst verkabeln",it:"⏻ Selbst neu starten"}[f.kind];
+    fault=`<div class="faultbox">
+      <div class="ft"><span class="tag ${f.kind}">${SKILLS[f.kind]}</span> ${esc(f.txt)}</div>
+      ${w?`<div class="barrow"><span>${esc(w.name)}</span><div class="bar rep"><i data-rep="${m.id}"></i></div><span class="num" data-repn="${m.id}"></span></div>`
+         :`<div class="sub">Wen schickst du, ${esc(S.boss)}?</div>`}
+      <div class="actions">
+        ${w?`<button class="btn danger" data-act="tap" data-id="${m.id}">Mit anpacken!</button>`
+           :free.length?free.map(x=>`<button class="btn ${x.skill===f.kind?"danger":""}" data-act="send" data-id="${m.id}:${x.id}">${esc(x.name)} <span class="num">${Math.round(x.en*100)}%</span>${x.skill===f.kind?" ✔":" (fachfremd)"}</button>`).join("")
+           :`<button class="btn" disabled>Alle beschäftigt</button>`}
+        ${w?"":`<button class="btn" data-act="mini" data-id="${m.id}">${miniLabel}</button>`}
+        ${costBtn("Fremdfirma",extCost(m),"ext",m.id)}
+      </div></div>`;
+  }
+  return `<div class="card ${m.fault?"fault":""}">
+    <div class="mhead"><div class="icon">${ICONS[m.type]}</div>
+      <div class="mtitle"><b>${T.name}</b></div>
+      <span class="lvl">St. ${m.level}</span></div>
+    <div class="flowbox">
+      <div class="flow">${Object.keys(T.inp).length?Object.entries(T.inp).map(([k,v])=>`<span class="gchip">${v}× ${GOODS[k].name}</span>`).join('<span class="arrow">+</span>')+'<span class="arrow">→</span>':""}${Object.keys(T.out).length?Object.entries(T.out).map(([k,v])=>`<span class="gchip out">${v}× ${GOODS[k].name}</span>`).join(""):'<span class="gchip out">Netzwerk & Daten</span>'}</div>
+      <div class="desc">${T.desc}</div>
+      ${Object.keys(T.out).length?`<div class="rate">Ausstoß: <b class="num" data-rate="${m.id}"></b></div>`:""}
+    </div>
+    <div>${chip}</div>
+    <div class="bars">
+      <div class="barrow"><span>Zyklus</span><div class="bar"><i data-prog="${m.id}"></i></div><span class="num" data-ct="${m.id}"></span></div>
+      <div class="barrow"><span>Zustand</span><div class="bar cond"><i data-cond="${m.id}"></i></div><span class="num" data-condn="${m.id}"></span></div>
+    </div>
+    <div class="sub" data-eff="${m.id}"></div>
+    ${fault}
+    <div class="actions">
+      ${costBtn("Upgrade",upCost(m),"up",m.id,"primary")}
+      ${m.fault?"":`<button class="btn" data-act="maint" data-id="${m.id}" data-maint="${m.id}" data-cost="${maintCost(m)}"></button>`}
+    </div>
+  </div>`;
+}
+
+function pendingCard(){
+  const ps=S.machines.filter(m=>m.fault&&!m.fault.worker&&(S.tab==="team"||TYPES[m.type].area!==S.tab)); if(!ps.length) return "";
+  return `<div class="order offer"><div class="ohead"><b>🚨 Störung woanders – niemand ist unterwegs</b></div>
+    <div class="actions">${ps.map(m=>`<button class="btn" data-act="goto" data-id="${TYPES[m.type].area}">${TYPES[m.type].name} (${AREAS[TYPES[m.type].area].name}) →</button>`).join("")}</div></div>`;
+}
+// Produktionsübersicht eines Bereichs: was wird gemacht, wie viel, reicht es für die nächste Station?
+function rates(){
+  const out={}, need={};
+  for(const m of S.machines){ const T=TYPES[m.type], pm=60/cycleTime(m);
+    for(const k in T.out) out[k]=(out[k]||0)+T.out[k]*pm;
+    for(const k in T.inp) need[k]=(need[k]||0)+T.inp[k]*pm; }
+  return {out,need};
+}
+const n1=x=>x.toFixed(1).replace(".",",");
+function prodPanel(a){
+  const {out,need}=rates();
+  const made=[...new Set(S.machines.filter(m=>TYPES[m.type].area===a).flatMap(m=>Object.keys(TYPES[m.type].out)))];
+  const used=[...new Set(S.machines.filter(m=>TYPES[m.type].area===a).flatMap(m=>Object.keys(TYPES[m.type].inp)))].filter(k=>!made.includes(k));
+  const consumer=k=>[...new Set(S.machines.filter(m=>TYPES[m.type].inp[k]).map(m=>TYPES[m.type].name))].join(", ");
+  const row=(k,isIn)=>{
+    const o=out[k]||0, n=need[k]||0;
+    let st;
+    if(!n) st=`<span class="st sale">→ Verkauf, ${GOODS[k].price} € je Stück</span>`;
+    else if(o>=n*0.98) st=`<span class="st ok">✔ reicht für ${esc(consumer(k))}</span>`;
+    else st=`<span class="st low">✖ zu wenig für ${esc(consumer(k))} (−${n1(n-o)}/min)</span>`;
+    return `<div class="prow"><span><b>${GOODS[k].name}</b>${isIn?' <span class="sub">(kommt von vorne)</span>':""}</span><span class="num">${n1(o)}/min</span><span class="num">${n?n1(n)+"/min":"–"}</span><span class="num">${S.stock[k]}</span></div><div class="prow" style="border-top:0;padding-top:0">${st}</div>`;
+  };
+  // Engpass für den Bericht des Sachbearbeiters
+  let worst=null;
+  for(const k of made.concat(used)){ const o=out[k]||0, n=need[k]||0; if(n&&o<n*0.98&&(!worst||(n-o)/n>worst.gap)) worst={k,gap:(n-o)/n,o,n}; }
+  const ad=admins(a), who=ad[0];
+  const src=k=>TYPES[GOODS[k].src].name;
+  let advice;
+  if(!who) advice=`Kein Sachbearbeiter im ${AREAS[a].name} – niemand behält hier den Überblick. Im Team-Tab unter „Bewerber“ einstellen.`;
+  else if(worst) advice=`<b>${esc(who.name)}:</b> „${GOODS[worst.k].name} wird knapp: gebraucht ${n1(worst.n)}/min, gemacht ${n1(worst.o)}/min. ${src(worst.k)} upgraden oder einen zweiten kaufen!“`;
+  else if(S.machines.some(m=>TYPES[m.type].area===a&&m.fault)) advice=`<b>${esc(who.name)}:</b> „Eine Anlage ist gestört und läuft nur mit 40 %. Bitte jemanden hinschicken, ich hab das schon dreifach notiert.“`;
+  else if(S.machines.some(m=>TYPES[m.type].area===a&&m.cond<0.5)) advice=`<b>${esc(who.name)}:</b> „Der Zustand ist unter 50 %. Eine Wartung wäre jetzt billiger als die Störung nachher.“`;
+  else advice=`<b>${esc(who.name)}:</b> „Läuft alles nach Plan. Ich hab den Plan aber auch selbst geschrieben.“`;
+  return `<div class="prod"><h2>Was hier produziert wird</h2>
+    <div class="lead">${{labor:"Das Labor macht die Grundstoffe: Paste und Folie. Daraus baut das Prüffeld die Stacks.",pruef:"Das Prüffeld baut aus Paste und Folie Stacks und prüft sie. Geprüfte Stacks gehen ins Funktionslabor oder in den Verkauf.",funk:"Das Funktionslabor vermisst geprüfte Stacks. Vermessene Stacks bringen den höchsten Preis."}[a]}</div>
+    <div class="prow h"><span>Ware</span><span>gemacht</span><span>gebraucht</span><span>im Lager</span></div>
+    ${made.map(k=>row(k,false)).join("")}${used.map(k=>row(k,true)).join("")}
+    <div class="advice">${advice}</div></div>`;
+}
+function condInfo(m){
+  if(S.t<(m.safe||0)&&!m.fault) return `Frisch repariert: noch ${Math.ceil(m.safe-S.t)} s garantiert störungsfrei`;
+  const loss=Math.round((1-condSpeed(m))*100), rate=faultRate(m), min=1/rate/60;
+  const lvl=rate<0.001?["niedrig","var(--ok)"]:rate<0.004?["mittel","var(--warn)"]:["hoch","var(--bad)"];
+  return `Verschleiß: Tempo ${loss?`−${loss} %`:"voll"} · Störungsrisiko <b style="color:${lvl[1]}">${lvl[0]}</b> (≈ alle ${min>=10?Math.round(min):min.toFixed(1)} Min.)`;
+}
+function orderCard(){
+  const o=S.order; if(!o) return "";
+  if(o.state==="offer") return `<div class="order offer"><div class="ohead"><b>📞 ${esc(o.cust)}</b><span class="sub">legt auf in <span class="num" data-offer>${mmss(o.offerLeft)}</span></span></div>
+    <div><b class="num">${o.need}× ${GOODS[o.good].name}</b> in <span class="num">${mmss(o.time)}</span> · Lohn <b class="num">${fmt(o.reward)}</b></div>
+    <q>${esc(o.ask)}</q>
+    <div class="actions"><button class="btn primary" data-act="accept" data-id="">Annehmen</button><button class="btn" data-act="decline" data-id="">Ablehnen</button></div></div>`;
+  return `<div class="order"><div class="ohead"><b>Auftrag: ${esc(o.cust)}</b><span class="sub">noch <span class="num" data-oleft>${mmss(o.left)}</span></span></div>
+    <div class="barrow" style="grid-template-columns:90px 1fr 60px"><span>${GOODS[o.good].name}</span><div class="bar"><i data-ogot></i></div><span class="num" data-ogotn></span></div>
+    <div class="sub">Lohn ${fmt(o.reward)} · Neue Ware geht zuerst an diesen Auftrag – die Rücklage für die eigenen Anlagen bleibt aber liegen.</div></div>`;
+}
+
+function areaView(a){
+  const A=AREAS[a];
+  if(!S.unlocked[a]){
+    return `<div class="locked"><div class="icon" style="width:56px;height:56px">${NAVICONS[a]}</div>
+      <h2>${A.name} aufbauen</h2><p>${a==="pruef"?"Hier werden aus Paste und Folie Stacks zusammengebaut und geprüft. Geprüfte Stacks bringen deutlich mehr Geld – und deutlich mehr Chaos.":"Messplätze vermessen geprüfte Stacks für Höchstpreise. Hier zieht auch die IT ein: Der Server senkt IT-Störungen in der ganzen Firma. Fällt er aus, läuft alles halb so schnell und alle rufen nach Hörlein."}</p>
+      ${costBtn("Bauen",A.unlock,"unlock",a,"primary")}</div>`;
+  }
+  const ms=S.machines.filter(m=>TYPES[m.type].area===a);
+  const types=Object.keys(TYPES).filter(t=>TYPES[t].area===a&&!TYPES[t].unique);
+  const staff=S.workers.filter(w=>w.area===a&&w.skill!=="lead"&&!ROAM(w.skill));
+  const roam=S.workers.filter(w=>ROAM(w.skill));
+  const ad=admins(a);
+  return `<div id="prodpanel">${prodPanel(a)}</div>
+    <div class="grid">${ms.map(machineCard).join("")}</div>
+    <div class="section-t">Anlage dazukaufen</div>
+    ${ad.length?`<div class="sub">${esc(ad.map(w=>w.name).join(" und "))} ${ad.length>1?"besorgen":"besorgt"} neue Anlagen${adminDiscount(a)?` und ${ad.length>1?"handeln":"handelt"} <b>${Math.round(adminDiscount(a)*100)} % Rabatt</b> raus (auch auf Upgrades)`:""}.</div>
+    <div class="buyrow" style="margin-top:8px">${types.map(t=>costBtn(`+ ${TYPES[t].name}`,buyCost(t),"buy",t)).join("")}</div>`
+    :`<div class="sub">🔒 Neue Anlagen besorgt der Sachbearbeiter dieses Bereichs. Stell ihn im Team-Tab unter „Bewerber“ ein.</div>`}
+    <div class="section-t">Personal hier (${staff.length})</div>
+    <div class="sub">${staff.length?staff.map(w=>`${esc(w.name)} <span class="tag ${w.skill}">${SKILLS[w.skill]}</span>`).join(" &nbsp; "):"Niemand. Im Team-Tab kannst du Leute hierher versetzen."}
+    ${roam.length?`<br>Für alle Bereiche da: ${roam.map(w=>`${esc(w.name)} <span class="tag ${w.skill}">${SKILLS[w.skill]}</span>`).join(" &nbsp; ")}`:""}
+    <br>Tempo-Bonus durch Personal: <b class="num">+${Math.round((areaBoost(a)-1)*100)} %</b></div>`;
+}
+
+function teamView(){
+  const opts=(o,sel)=>Object.entries(o).map(([k,v])=>`<option value="${k}" ${k===sel?"selected":""}>${typeof v==="string"?v:v.name}</option>`).join("");
+  const areasOpen=Object.fromEntries(Object.entries(AREAS).filter(([k])=>S.unlocked[k]));
+  const hireSkills={prod:"Bediener",mech:"Mechanik",elek:"Elektrik",it:"IT"};
+  const cards=S.workers.map(w=>{
+    const job=w.job&&byId(w.job);
+    const isLead=w.skill==="lead";
+    const fg=w.skill==="elek"?"#231a00":(isLead?"var(--accent-fg)":"#fff");
+    const bg=isLead?"var(--accent)":`var(--${w.skill})`;
+    return `<div class="card worker"><div class="mhead">
+      <div class="icon" style="background:${bg};color:${fg}">${esc(initials(w.name))}</div>
+      <div class="mtitle"><input class="wname" id="wn${w.id}" data-wname="${w.id}" value="${esc(w.name)}" aria-label="Name" maxlength="24"><span><span class="tag ${w.skill}">${SKILLS[w.skill]}</span> · ${isLead?"verteilt Störungen":job?`repariert ${TYPES[job.type].name}`:w.rest?"☕ im Pausenraum":w.en<0.2?"erschöpft":"bereit"}</span></div>
+      <span class="lvl">St. ${w.level}</span></div>
+      ${isLead?`<div class="swrap"><label><input type="checkbox" id="autodisp" data-autodisp="1" ${S.autoDispatch?"checked":""}> Lümmer schlägt Fachkräfte vor (du gibst frei)</label><span>Vorschlag nach <b class="num">${dispatchDelay(w).toFixed(1)} s</b> · +${5*w.level} % Tempo überall (Gebrüll)</span></div>`
+        :ROAM(w.skill)?`<div class="wrow">Einsatz: <b>alle Bereiche</b> · repariert überall · +${3*w.level} % Tempo überall</div>`
+        :`<div class="wrow">Bereich <select id="wa${w.id}" data-warea="${w.id}">${opts(areasOpen,w.area)}</select></div>`}
+      <div class="barrow"><span>Energie</span><div class="bar"><i data-en="${w.id}"></i></div><span class="num" data-enn="${w.id}"></span></div>
+      <div class="actions">${costBtn("Schulung",trainCost(w),"train",w.id,"primary")}
+        ${w.rest?`<button class="btn" data-act="work" data-id="${w.id}">Zurück an die Arbeit</button>`
+          :`<button class="btn" data-act="rest" data-id="${w.id}" ${w.job||resting().length>=roomSeats()?"disabled":""}>☕ In die Pause</button>`}</div></div>`;
+  }).join("");
+  return `${roomCard()}<div class="section-t">Leute</div><div class="grid">${cards}</div>
+    ${recruitView()}
+    <div class="section-t">Sonst noch jemand einstellen</div>
+    <div class="card form">
+      <div class="fr"><input type="text" id="hname" placeholder="Name eingeben" maxlength="24" aria-label="Name"></div>
+      <div class="fr"><select id="hskill" aria-label="Fachrichtung">${opts(hireSkills,"prod")}</select><select id="harea" aria-label="Bereich">${opts(areasOpen,"labor")}</select>
+      ${costBtn("Einstellen",hireCost(),"hire","","primary")}</div>
+      <div class="sub">Bediener machen ihren Bereich schneller (+15 % je Stufe). Mechaniker, Elektriker und IT-ler sind für alle Bereiche zuständig: Sie reparieren ihre Störungen überall 3,5× schneller als Fachfremde und machen jeden Bereich etwas schneller (+3 % je Stufe).</div>
+    </div>
+    <div class="help">
+      <b>So läuft's</b>
+      <span>Labor: Mischer → Paste, Laminator → Folie. Prüffeld: 1 Paste + 2 Folien → Stack → Prüfstand. Funktionslabor: geprüfte Stacks vermessen bringt am meisten.</span>
+      <span>Pausenraum (Team-Tab): Arbeit kostet Energie, müde Leute bringen weniger. Schick sie in die Pause – Plätze und Erholungstempo steigen mit dem Ausbau. Ist die App zu, haben alle Feierabend und erholen sich.</span>
+      <span>Sachbearbeiter (Gottschmolk, Kerner, Schmier, Willig, Brillhelm) managen ihren Bereich: Nur mit ihnen kann man neue Anlagen kaufen. Je Stufe −10 % auf Anlagen und Upgrades, −15 % Verschleiß, +10 % Ausstoß. Oben in jedem Bereich melden sie Engpässe.</span>
+      <span>Verkaufen (auch „auto“) nimmt nur den Überschuss: Für jede Anlage, die das Material braucht, bleiben 3 Zyklen als Rücklage im Lager liegen.</span>
+      <span>Anlagen verschleißen mit der Zeit (100 % → 50 % in ca. 14 Min.). Schlechter Zustand macht sie bis zu 30 % langsamer und Störungen viel häufiger: bei 100 % etwa alle 28 Min., bei 50 % alle 5 Min., bei 0 % jede Minute. Wartung bringt den Zustand auf 100 % und kostet nur, was fehlt. Während die App zu ist, verschleißen die Anlagen nur ein Viertel so schnell.</span>
+      <span>Bei Störungen: Fachkraft schicken, selbst ran (Minispiel) oder teuer die Fremdfirma rufen. Gestörte Anlagen laufen langsamer weiter. Du bist Schichtmeister Lümmer und entscheidest, wer welche Störung behebt.</span>
+      <span>Aufträge: Kunden rufen an. Annehmen, liefern, kassieren. Bisher <b class="num">${S.ordersDone}</b> erledigt, <b class="num">${S.ordersFailed}</b> vergeigt.</span>
+      <div style="margin-top:8px"><button class="btn" id="resetbtn" data-act="reset" data-id="">Spiel zurücksetzen</button></div>
+    </div>`;
+}
+function roomCard(){
+  const rs=resting(), next=BREAK_ITEMS[S.room];
+  return `<div class="prod"><h2>☕ Pausenraum</h2>
+    <div class="lead">Wer arbeitet, wird müde: Bediener nach ca. 12 Min., Sachbearbeiter nach ca. 20 Min., Fachleute in Bereitschaft nach ca. 40 Min. – Reparieren schlaucht 10× so sehr. Müde Leute bringen weniger, unter 20 % nur noch ein Drittel. Erholen geht nur hier. Wer voll ist, geht von selbst zurück.</div>
+    <div class="prow"><span>Ausstattung</span><span style="grid-column:2/-1">${BREAK_ITEMS.slice(0,S.room).join(", ")}</span></div>
+    <div class="prow"><span>Plätze</span><span class="num" style="grid-column:2/-1">${rs.length} / ${roomSeats()} belegt</span></div>
+    <div class="prow"><span>Erholung</span><span class="num" style="grid-column:2/-1">${n1(roomRegen()*6000)} % pro Minute${S.ev&&S.ev.coffee?" (Kaffeemaschine kaputt!)":""}</span></div>
+    ${rs.length?`<div class="sub">Gerade in der Pause: ${rs.map(w=>`${esc(w.name)} (<span data-enn="${w.id}"></span>)`).join(", ")}</div>`:""}
+    <div class="actions" style="margin-top:6px">${next?costBtn(`Ausbauen: ${next}`,roomCost(),"room","","primary"):`<span class="sub">Voll ausgebaut. Luxus pur.</span>`}</div></div>`;
+}
+function recruitView(){
+  const open=RECRUITS.filter(R=>!S.hired.includes(R.name)); if(!open.length) return "";
+  const effect=R=>R.skill==="prod"?`+15 % Ausstoß im ${AREAS[R.area].name}`:R.skill==="admin"?`besorgt neue Anlagen · −10 % Preise · −15 % Verschleiß · +10 % Ausstoß · meldet Engpässe`:`repariert ${SKILLS[R.skill]} in allen Bereichen 3,5× schneller · +3 % Ausstoß überall`;
+  return `<div class="section-t">Bewerber</div><div class="grid">${open.map(R=>{
+    const ok=R.req();
+    return `<div class="card worker" style="${ok?"":"opacity:.6"}"><div class="mhead">
+      <div class="icon" style="background:var(--${R.skill});color:${R.skill==="elek"?"#231a00":"#fff"}">${ok?esc(initials(R.name)):"?"}</div>
+      <div class="mtitle"><b>${esc(R.name)}</b><span><span class="tag ${R.skill}">${SKILLS[R.skill]}</span> · ${ROAM(R.skill)?"alle Bereiche":AREAS[R.area].name}</span></div></div>
+      <div class="sub">${esc(R.bio)}</div>
+      <div class="sub"><b>${effect(R)}</b></div>
+      <div class="actions">${ok?costBtn("Einstellen",R.cost,"recruit",R.name,"primary"):`<button class="btn" disabled>🔒 ${esc(R.reqTxt)}</button>`}</div></div>`;}).join("")}</div>`;
+}
+const initials=n=>n.split(/\s+/).filter(Boolean).slice(0,2).map(s=>s[0].toUpperCase()).join("")||"?";
+
+function render(){
+  const ae=document.activeElement;
+  if(ae&&(ae.tagName==="INPUT"&&ae.type==="text"||ae.tagName==="SELECT")&&$main.contains(ae)){ update(); return; }
+  dirty=false;
+  const t=S.tab;
+  const head= t==="team"
+    ? `<div class="areahead"><div><h1>Team</h1><div class="sub">Schichtmeister: ${esc(S.boss)} (du) · ${S.workers.length} Leute · Namen antippen zum Ändern</div></div></div>`
+    : `<div class="areahead"><div><h1>${AREAS[t].name}</h1><div class="sub">${AREAS[t].sub}</div></div></div>`;
+  const tick=(canSave?"":`<div class="order offer"><b>⚠ Hier kann der Spielstand nicht gespeichert werden.</b><div class="sub">Dieser Browser oder diese Ansicht blockiert den Speicher (z. B. privates Fenster oder App-Vorschau). Öffne das Spiel unter exilrainer-a11y.github.io/ecr-chaos in Safari oder Chrome.</div></div>`)
+    +`<div class="ticker" id="ticker">${esc(S.log[0]||"")}</div>`;
+  $main.innerHTML=head+tick+pendingCard()+photoCard()+orderCard()+(t==="team"?teamView():areaView(t));
+  renderNav(); renderStock(); renderEvent(); update();
+}
+function renderEvent(){
+  document.getElementById("eventbar").innerHTML=S.ev?`<div class="event ${S.ev.good?"good":""}">${esc(S.ev.txt)} <span class="num">${S.ev.mult>1?"+":"−"}${Math.round(Math.abs(S.ev.mult-1)*100)} % · <span data-evleft></span></span></div>`:"";
+}
+function renderNav(){
+  const tabs=[["labor","Labor"],["pruef","Prüffeld"],["funk","Funktion"],["team","Team"]];
+  document.getElementById("nav").innerHTML=tabs.map(([k,l])=>{
+    const alarm=k==="team"?S.workers.some(w=>!w.rest&&w.en<0.2):S.machines.some(m=>m.fault&&TYPES[m.type].area===k);
+    return `<button data-act="tab" data-id="${k}" aria-current="${S.tab===k}">${alarm?'<span class="dot"></span>':""}${NAVICONS[k]}${l}</button>`;
+  }).join("");
+}
+function renderStock(){
+  const keys=["paste","folie"].concat(S.unlocked.pruef?["stack","gepr"]:[]).concat(S.unlocked.funk?["verm"]:[]);
+  document.getElementById("stock").innerHTML=keys.map(k=>`<div class="sitem">${GOODS[k].name} <b data-stock="${k}">0</b>
+    <button class="sell" data-act="sell" data-id="${k}" data-sell="${k}">${GOODS[k].price} €</button>
+    <label><input type="checkbox" data-auto="${k}" ${S.auto[k]?"checked":""}>auto</label></div>`).join("");
+}
+function update(){
+  document.getElementById("money").textContent=fmt(S.money);
+  const per=S.earned.reduce((a,b)=>a+b[1],0)*(60/Math.max(20,Math.min(60,S.t)));
+  document.getElementById("rate").textContent=`+${fmt(per)}/min`;
+  document.querySelectorAll("[data-stock]").forEach(el=>el.textContent=S.stock[el.dataset.stock]);
+  document.querySelectorAll("[data-sell]").forEach(el=>el.disabled=surplus(el.dataset.sell)<=0);
+  document.querySelectorAll("[data-maint]").forEach(el=>{ const m=byId(el.dataset.maint); if(!m) return; const c=maintCost(m), gain=Math.round((1-m.cond)*100);
+    el.dataset.cost=c; el.innerHTML=gain<1?"Top gewartet":`Wartung +${gain} % <span class="num">${fmt(c)}</span>`; });
+  document.querySelectorAll("[data-cost]").forEach(el=>el.disabled=S.money<+el.dataset.cost||(el.dataset.maint&&byId(el.dataset.maint).cond>0.99));
+  document.querySelectorAll("[data-rate]").forEach(el=>{ const m=byId(el.dataset.rate); if(!m) return; const [k,v]=Object.entries(TYPES[m.type].out)[0]; const pm=v*60/cycleTime(m);
+    el.textContent=`${pm.toFixed(1).replace(".",",")} ${GOODS[k].name}/min · Warenwert ${fmt(pm*GOODS[k].price)}/min`; });
+  document.querySelectorAll("[data-en]").forEach(el=>{ const w=wById(el.dataset.en); if(!w) return; el.style.width=(w.en*100)+"%"; el.style.background=w.en>.5?"var(--ok)":w.en>.2?"var(--warn)":"var(--bad)"; });
+  document.querySelectorAll("[data-enn]").forEach(el=>{ const w=wById(el.dataset.enn); if(w) el.textContent=Math.round(w.en*100)+"%"; });
+  document.querySelectorAll("[data-eff]").forEach(el=>{ const m=byId(el.dataset.eff); if(m) el.innerHTML=condInfo(m); });
+  for(const m of S.machines){
+    const p=document.querySelector(`[data-prog="${m.id}"]`); if(!p) continue;
+    p.style.width=(m.prog*100)+"%";
+    document.querySelector(`[data-ct="${m.id}"]`).textContent=cycleTime(m).toFixed(1)+"s";
+    const c=document.querySelector(`[data-cond="${m.id}"]`);
+    c.style.width=(m.cond*100)+"%";
+    c.style.background=m.cond>.6?"var(--ok)":m.cond>.3?"var(--warn)":"var(--bad)";
+    document.querySelector(`[data-condn="${m.id}"]`).textContent=Math.round(m.cond*100)+"%";
+    const r=document.querySelector(`[data-rep="${m.id}"]`);
+    if(r&&m.fault){ r.style.width=Math.min(100,m.fault.prog)+"%"; document.querySelector(`[data-repn="${m.id}"]`).textContent=Math.floor(m.fault.prog)+"%"; }
+  }
+  const o=S.order;
+  if(o){
+    const q=s=>document.querySelector(s);
+    if(q("[data-offer]")) q("[data-offer]").textContent=mmss(o.offerLeft);
+    if(q("[data-oleft]")) q("[data-oleft]").textContent=mmss(o.left);
+    if(q("[data-ogot]")){ q("[data-ogot]").style.width=(o.got/o.need*100)+"%"; q("[data-ogotn]").textContent=`${o.got}/${o.need}`; }
+  }
+  const ev=document.querySelector("[data-evleft]"); if(ev&&S.ev) ev.textContent=mmss(S.ev.until-S.t);
+  const tk=document.getElementById("ticker"); if(tk) tk.textContent=S.log[0]||"";
+}
+
+/* ---------- Eingaben ---------- */
+document.addEventListener("click",e=>{
+  const b=e.target.closest("[data-act]"); if(!b||b.disabled) return;
+  const f=ACT[b.dataset.act]; if(!f) return;
+  f(b.dataset.id); if(b.dataset.act!=="tap"){ dirty=true; save(); } update();
+});
+document.addEventListener("change",e=>{
+  const t=e.target;
+  if(t.dataset.auto){ S.auto[t.dataset.auto]=t.checked; }
+  if(t.dataset.autodisp){ S.autoDispatch=t.checked; dirty=true; }
+  if(t.dataset.wname){ const w=wById(t.dataset.wname); const v=t.value.trim(); if(v){w.name=v; toast(`Umbenannt in ${v}`);} else t.value=w.name; t.blur(); dirty=true; }
+  if(t.dataset.auto||t.dataset.wname||t.dataset.warea) setTimeout(save,0);
+  if(t.dataset.warea){ const w=wById(t.dataset.warea); w.area=t.value; toast(`${w.name} → ${AREAS[t.value].name}`); t.blur(); dirty=true; }
+});
+document.addEventListener("keydown",e=>{ if(e.key==="Enter"&&e.target.dataset&&e.target.dataset.wname) e.target.blur(); if(e.key==="Escape"&&!$modal.hidden&&(!mini||mini.over)) closeModal(); });
+
+let toastT;
+function toast(msg){const t=document.getElementById("toast"); t.textContent=msg; t.classList.add("on"); clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove("on"),1800);}
+
+/* ---------- Offline-Fortschritt ---------- */
+function catchUp(sec){
+  sec=Math.min(sec,OFFLINE_MAX);
+  if(sec<30) return;
+  offline={faults:0,dispatched:0,money0:S.money};
+  let left=sec; while(left>0){ const d=Math.min(.25,left); step(d); left-=d; }
+  const res=offline; offline=null;
+  const h=Math.floor(sec/3600), mi=Math.floor(sec%3600/60);
+  const dur=(h?`${h} Std. `:"")+`${mi} Min.`;
+  const stuck=S.machines.filter(m=>m.fault).length;
+  showModal(`<h2>Willkommen zurück, ${esc(S.boss)}!</h2>
+    <p>Du warst ${dur} weg${sec>=OFFLINE_MAX?" (mehr als 4 Std. zählen nicht – auch ein Schichtmeister braucht mal Schlaf)":""}.</p>
+    <p>Verdient: <b class="num">${fmt(S.money-res.money0)}</b><br>Störungen: <b class="num">${res.faults}</b><br>${stuck?`Gestört und wartet auf deine Entscheidung: <b class="num">${stuck}</b> Anlage(n)`:"Alles läuft."}</p>
+    <p class="says">${esc(S.workers[0]?S.workers[0].name:"Team")}: „${res.faults>3?`War 'ne wilde Schicht. Wo warst du, ${S.boss}?`:"Ruhige Schicht. Fast schon verdächtig."}“</p>
+    <button class="btn primary bigbtn" data-act="close" data-id="">Weiter</button>`);
+  mini=null;
+  S.log.unshift(`Willkommen zurück! In ${dur} wurden ${fmt(S.money-res.money0)} verdient.`);
+}
+
+/* ---------- Start ---------- */
+function start(data){
+  let fromStore=false;
+  if(data&&data.S&&data.S.v===2){ S=data.S; uid=data.uid||uid; }
+  else { S=load(); if(S) fromStore=true; else S=newGame(); }
+  // Ältere Spielstände: Lümmer war dort noch ein Mitarbeiter – jetzt bist du Lümmer
+  S.room=S.room||1; for(const w of S.workers){ if(w.en===undefined) w.en=1; if(w.rest===undefined) w.rest=false; }
+  S.hired=S.hired||[];
+  // Mohnkalb wurde durch Brillhelm ersetzt
+  S.hired=S.hired.map(n=>n==="Mohnkalb"?"Brillhelm":n); for(const w of S.workers) if(w.name==="Mohnkalb") w.name="Brillhelm"; for(const w of S.workers) if(w.name==="Möhre") w.name="Hörlein";
+  S.boss=S.boss||"Lümmer"; S.workers=S.workers.filter(w=>w.skill!=="lead");
+  for(const m of S.machines) if(m.fault) delete m.fault.prop;
+  canSave=storageWorks();
+  window.claude?.hot?.snapshot?.(()=>({S,uid}));
+  if(fromStore&&S.savedAt) catchUp((Date.now()-S.savedAt)/1000);
+  let last=performance.now(), saveT=0, n=0;
+  setInterval(()=>{
+    const now=performance.now(); let dt=(now-last)/1000; last=now; if(dt>30) dt=0; // lange Pausen übernimmt der Offline-Fortschritt
+    while(dt>0){const d=Math.min(.1,dt); step(d); dt-=d;}
+    if(dirty) render(); else update();
+    photoOffer(); orderOffer();
+    if(++n%10===0){ renderNav(); const pp=document.getElementById("prodpanel"); if(pp&&AREAS[S.tab]) pp.innerHTML=prodPanel(S.tab); }
+    saveT+=.1; if(saveT>5){saveT=0; save();}
+  },100);
+  render();
+}
+document.addEventListener("visibilitychange",()=>{ if(!S) return; if(document.hidden) save(); else if(S.savedAt){ const gap=(Date.now()-S.savedAt)/1000; if(gap>60){ catchUp(gap); save(); dirty=true; } } });
+window.addEventListener("pagehide",()=>{ if(S) save(); });
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+})();
+
+if("serviceWorker" in navigator){navigator.serviceWorker.register("sw.js").catch(()=>{});}

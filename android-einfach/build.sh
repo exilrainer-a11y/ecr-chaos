@@ -5,7 +5,10 @@ set -e
 cd "$(dirname "$0")"
 AJ=/usr/lib/android-sdk/platforms/android-23/android.jar
 rm -rf build && mkdir -p build/obj build/bin build/assets build/res/drawable build/gen
-cp ../web/index.html ../web/icon.svg build/assets/
+cp ../web/game.js ../web/icon.svg build/assets/
+cp -r ../web/fonts build/assets/
+# In der App (file://) die Sicherheitsregel weglassen: Android-WebView erkennt 'self' bei lokalen Dateien nicht zuverlässig
+grep -v 'http-equiv="Content-Security-Policy"' ../web/index.html > build/assets/index.html
 cp ../web/icon-192.png build/res/drawable/icon.png
 cp -r src/* build/gen/
 aapt package -f -m -J build/gen -M AndroidManifest.xml -S build/res -I $AJ
