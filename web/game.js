@@ -25,7 +25,7 @@ const TYPES={
   messplatz:{name:"Messplatz",desc:"Vermisst geprüfte Stacks ganz genau – das bringt den Höchstpreis.",area:"funk",time:7,inp:{gepr:1},out:{verm:1},faults:{mech:.1,elek:.4,it:.5},cost:900},
   server:{name:"IT-Server",desc:"Hält Netzwerk, Messdaten und Anlagensteuerung am Laufen. Fällt er aus, läuft alles halb so schnell.",area:"funk",time:12,inp:{},out:{},faults:{mech:0,elek:.3,it:.7},cost:1200,unique:true}
 };
-const SKILLS={prod:"Bediener",mech:"Mechanik",elek:"Elektrik",it:"IT",admin:"Sachbearbeitung",lead:"Schichtmeister"};
+const SKILLS={prod:"Bediener",mech:"Mechanik",elek:"Elektrik",it:"IT",admin:"Sachbearbeitung",gl:"Gruppenleitung"};
 const FAULTTEXT={
   mech:["Schraube hat sich selbstständig gemacht","Rührwerk rührt nur noch sich selbst","Irgendwas klappert. Laut.","Keilriemen hat gekündigt","Jemand hat ein Pausenbrot in die Walze gelegt","Lager quietscht wie ein Meerschweinchen"],
   elek:["Sicherung fliegt bei jedem Blick","Es riecht nach verbranntem Kabel… und Frikadelle","Stecker steckt, aber nur emotional","Not-Aus mit dem Ellbogen erwischt","Motor brummt beleidigt","Sensor sieht Gespenster"],
@@ -41,7 +41,7 @@ const CUSTOMERS=["Fa. Wackelkontakt GmbH","Dr. Kurzschluss","Stadtwerke Hintertu
 const ASKS=["Brauch ich bis Schichtende. Am besten gestern.","Ist für einen ganz wichtigen Kunden. Also mich.","Bitte nicht wieder mit Kaffeeflecken liefern.","Wenn's schneller geht, gibt's Kekse.","Meine Oma wartet schon."];
 const EVENTS=[
   {txt:"Kaffeemaschine kaputt! Alle arbeiten im Energiesparmodus – und im Pausenraum erholt sich keiner richtig.",mult:.7,dur:40,coffee:true},
-  {txt:"Lümmer hat Geburtstag – es gibt Kuchen!",mult:1.3,dur:40,good:true},
+  {txt:"Limmer hat Geburtstag – es gibt Kuchen!",mult:1.3,dur:40,good:true},
   {txt:"Freitag, 13 Uhr. Gedanklich sind alle schon im Wochenende.",mult:.8,dur:30},
   {txt:"Der Chef kommt durch die Halle. Alle tun SEHR beschäftigt.",mult:1.5,dur:20,good:true},
   {txt:"Feueralarm-Probe. Alle stehen draußen und frieren.",mult:.15,dur:15},
@@ -81,8 +81,16 @@ const RECRUITS=[
   {name:"Willig",skill:"admin",area:"funk",cost:1200,req:()=>S.unlocked.funk,reqTxt:"ab Funktionslabor",
    bio:"Sagt zu allem Ja. Macht dann aber trotzdem, was er für richtig hält.",hi:"Willig ist da. Er hat zu allem Ja gesagt, sogar zum Kaffee aus dem Automaten."},
   {name:"Brillhelm",skill:"admin",area:"funk",cost:1400,req:()=>S.unlocked.funk,reqTxt:"ab Funktionslabor",
-   bio:"Plant alles drei Wochen im Voraus. Auch die spontanen Sachen.",hi:"Brillhelm ist da und hat schon die Weihnachtsfeier für 2031 geplant."}
+   bio:"Plant alles drei Wochen im Voraus. Auch die spontanen Sachen.",hi:"Brillhelm ist da und hat schon die Weihnachtsfeier für 2031 geplant."},
+  // Gruppenleiter: je einer pro Bereich
+  {name:"Limmer",skill:"gl",area:"labor",cost:400,req:()=>true,reqTxt:"",
+   bio:"Leitet das Labor mit Klemmbrett und Trillerpfeife. Die Pfeife benutzt er öfter.",hi:"Limmer übernimmt das Labor. Erste Ansage: „Wer rührt, der führt!“"},
+  {name:"Krimmer",skill:"gl",area:"pruef",cost:800,req:()=>S.unlocked.pruef,reqTxt:"ab Prüffeld",
+   bio:"Hat einen Schichtplan, einen Notfallplan und einen Plan für den Fall, dass beide Pläne nicht klappen.",hi:"Krimmer übernimmt das Prüffeld und hat schon drei Whiteboards vollgeschrieben."},
+  {name:"Fromme",skill:"gl",area:"funk",cost:1800,req:()=>S.unlocked.funk,reqTxt:"ab Funktionslabor",
+   bio:"Bleibt immer ruhig. Selbst als der Server gebrannt hat. Vor allem da.",hi:"Fromme übernimmt das Funktionslabor. Es ist sofort spürbar ruhiger geworden."}
 ];
+const GL_SAY=["Hab das schon mal geregelt.","Keine Panik, ich mach das.","Steht doch auf dem Whiteboard!","Ich hab da jemanden.","Das hätte man kommen sehen können. Hab ich."];
 const pick=a=>a[Math.floor(Math.random()*a.length)];
 const shuffle=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;};
 
@@ -95,11 +103,11 @@ function newGame(){
     auto:{paste:false,folie:false,stack:false,gepr:true,verm:true},
     unlocked:{labor:true,pruef:false,funk:false},
     machines:[mk("mischer"),mk("laminator")],
-    boss:"Lümmer",
+    boss:"",
     workers:[wk("Miller","mech","labor"),wk("Priegel","elek","labor"),wk("Hörlein","it","labor")],
     order:null, orderCd:25, ordersDone:0, ordersFailed:0,
     ev:null, evCd:70,
-    log:["Morgen, Schichtmeister Lümmer! Die Anlagen laufen, die Kaffeemaschine nicht. Du entscheidest, wer was repariert."],
+    log:["Morgen, Schichtleitung! Die Anlagen laufen, die Kaffeemaschine nicht. Du entscheidest, wer was repariert."],
     savedAt:Date.now(), nextId:uid
   };
 }
@@ -124,10 +132,12 @@ const faultRate=m=>0.0006+Math.pow(1-m.cond,2)*0.012; // Störungen pro Sekunde
 const maintCost=m=>Math.max(3,Math.round((10+TYPES[m.type].cost*0.06*m.level)*(1-m.cond)));
 const extCost=m=>Math.round(40+TYPES[m.type].cost*0.12*m.level);
 const hireCost=()=>Math.round(120*Math.pow(1.45,Math.max(0,S.workers.length-3)));
-const trainCost=w=>Math.round((w.skill==="lead"?140:90)*Math.pow(1.7,w.level-1));
+const trainCost=w=>Math.round((w.skill==="gl"?140:90)*Math.pow(1.7,w.level-1));
 function buyCost(type){const n=S.machines.filter(m=>m.type===type).length;return Math.round(TYPES[type].cost*Math.pow(1.8,n)*(1-adminDiscount(TYPES[type].area)));}
-const lead=()=>S.workers.find(w=>w.skill==="lead");
-const dispatchDelay=w=>Math.max(1,8-1.5*(w.level-1));
+// Gruppenleiter eines Bereichs
+const glOf=a=>S.workers.find(w=>w.skill==="gl"&&w.area===a);
+const glDelay=w=>Math.max(2,8-1.5*(w.level-1));            // so lange wartet er, bevor er selbst jemanden schickt
+const glCalm=a=>{const g=glOf(a); return g?1-Math.min(0.6,0.2*g.level*Math.max(0.5,eff(g))):1;}; // Team im Bereich ermüdet langsamer
 function serverDown(){return S.machines.some(m=>m.type==="server"&&m.fault);}
 function serverLvl(){const s=S.machines.find(m=>m.type==="server");return s?s.level:0;}
 // Sachbearbeiter: Stufen-Summe der Sachbearbeiter eines Bereichs
@@ -140,10 +150,9 @@ const ROAM=k=>k==="mech"||k==="elek"||k==="it";
 function areaBoost(area){
   let b=1;
   for(const w of S.workers){
-    if(w.skill==="lead"){ b+=0.05*w.level; continue; } // Lümmer brüllt überall
     if(ROAM(w.skill)){ if(!w.job) b+=0.03*w.level*eff(w); continue; } // Fachleute helfen überall ein bisschen mit
     if(w.area!==area||w.job) continue;
-    b+=(w.skill==="prod"?0.15:w.skill==="admin"?0.10:0.05)*w.level*eff(w);
+    b+=(w.skill==="prod"?0.15:w.skill==="admin"?0.10:w.skill==="gl"?0.08:0.05)*w.level*eff(w);
   }
   return b;
 }
@@ -159,7 +168,7 @@ function cycleTime(m){
 }
 // ---- Energie & Pausenraum ----
 // Je mehr gearbeitet wird, desto schneller sinkt die Energie. Erholung gibt's nur im Pausenraum.
-const DRAIN={prod:0.0014,admin:0.0008,mech:0.0004,elek:0.0004,it:0.0004}; // pro Sekunde im Dienst (Bediener: 100 % → 0 in ca. 12 Min.)
+const DRAIN={prod:0.0014,admin:0.0008,gl:0.0008,mech:0.0004,elek:0.0004,it:0.0004}; // pro Sekunde im Dienst (Bediener: 100 % → 0 in ca. 12 Min.)
 const DRAIN_REPAIR=0.004;   // Reparieren ist Knochenarbeit: 10× so anstrengend wie Bereitschaft
 const BREAK_ITEMS=["Kaffeemaschine (meistens kaputt)","Durchgesessenes Sofa","Kicker","Massagesessel","Eismaschine","Hängematte"];
 const roomSeats=()=>1+S.room;                                   // Stufe 1: 2 Plätze
@@ -177,7 +186,8 @@ function workerStep(dt){
       if(w.en>=1){ w.rest=false; w.tired=false; log(`☕ ${w.name} ist ausgeruht und geht zurück an die Arbeit.`); }
       continue;
     }
-    w.en=Math.max(0,w.en-(w.job?DRAIN_REPAIR:(DRAIN[w.skill]||0.0008))*dt);
+    const calm=(w.skill==="prod"||w.skill==="admin")?glCalm(w.area):1;
+    w.en=Math.max(0,w.en-(w.job?DRAIN_REPAIR:(DRAIN[w.skill]||0.0008)*calm)*dt);
     if(w.en<0.2&&!w.tired){ w.tired=true; log(`😮‍💨 ${w.name} ist fix und fertig und schafft nur noch ein Drittel. Ab in den Pausenraum!`); }
   }
 }
@@ -193,11 +203,11 @@ const surplus=k=>Math.max(0,S.stock[k]-reserve(k));
 function step(dt){
   S.t+=dt;
   workerStep(dt);
-  const L=lead();
   for(const m of S.machines){
     const T=TYPES[m.type];
     if(m.fault){
       const f=m.fault;
+      if(!f.worker) glDispatch(m);
       if(f.worker){
         const w=S.workers.find(x=>x.id===f.worker);
         if(w) f.prog+=repairRate(w,f.kind)*dt;
@@ -220,7 +230,7 @@ function step(dt){
       for(const k in T.out) S.stock[k]+=T.out[k];
     }
   }
-  if(!offline){ orderStep(dt); eventStep(dt); photoStep(dt); }
+  if(!offline){ orderStep(dt); eventStep(dt); photoStep(dt); glBreaks(); }
   // Auto-Verkauf nimmt nur den Überschuss – die Rücklage für die nächste Anlage bleibt im Lager
   for(const k in S.auto){ const n=surplus(k); if(S.auto[k]&&n>0){ earn(n*GOODS[k].price); S.stock[k]-=n; } }
   while(S.earned.length&&S.earned[0][0]<S.t-60) S.earned.shift();
@@ -242,6 +252,21 @@ function maybeFault(m,dt){
   dirty=true;
 }
 function assign(m,w){ w.job=m.id; m.fault.worker=w.id; dirty=true; }
+// Gruppenleiter verteilt Störungen in seinem Bereich – nur wenn du es ihm erlaubst
+function glDispatch(m){
+  const g=glOf(TYPES[m.type].area); if(!g||!g.auto||g.rest||S.t-m.fault.t0<glDelay(g)) return;
+  const w=bestWorker(m.fault.kind,null,true); if(!w) return;
+  assign(m,w); if(offline) offline.dispatched++;
+  log(`📋 ${g.name}: ${w.name}, ${TYPES[m.type].name}! ${pick(GL_SAY)}`);
+}
+// Gruppenleiter schickt Erschöpfte aus seinem Bereich in die Pause
+function glBreaks(){
+  for(const g of S.workers){ if(g.skill!=="gl"||!g.breaks||g.rest) continue;
+    for(const w of S.workers){ if(w.area!==g.area||ROAM(w.skill)||w.job||w.rest||w.en>=0.2||resting().length>=roomSeats()) continue;
+      w.rest=true; w.tired=false; log(`📋 ${g.name}: ${w.name}, ab in die Pause. Das ist eine Anweisung.`); }
+    if(g.en<0.2&&resting().length<roomSeats()){ g.rest=true; g.tired=false; log(`📋 ${g.name} geht selbst kurz in die Pause. Vorbildlich.`); }
+  }
+}
 function finishRepair(m,how){
   const f=m.fault;
   const w=f&&S.workers.find(x=>x.id===f.worker);
@@ -280,7 +305,7 @@ function orderStep(dt){
     S.order=null; S.orderCd=40;
   } else if(o.left<=0){
     S.ordersFailed++;
-    log(`😤 Zu spät! ${o.cust} hat angerufen. Zweimal. Lümmer hat aufgelegt. Dreimal.`);
+    log(`😤 Zu spät! ${o.cust} hat angerufen. Zweimal. ${S.boss} hat aufgelegt. Dreimal.`);
     S.order=null; S.orderCd=45;
   }
 }
@@ -290,8 +315,8 @@ function eventStep(dt){
 }
 
 /* ---------- Aktionen ---------- */
-function bestWorker(kind,taken){
-  const free=S.workers.filter(w=>!w.job&&!w.rest&&w.skill!=="lead"&&w.skill!=="admin"&&!(taken&&taken.has(w.id)));
+function bestWorker(kind,taken,fit){
+  const free=S.workers.filter(w=>!w.job&&!w.rest&&w.skill!=="gl"&&w.skill!=="admin"&&!(taken&&taken.has(w.id))&&(!fit||(w.skill===kind&&w.en>=0.2)));
   free.sort((a,b)=>repairRate(b,kind)-repairRate(a,kind));
   return free[0]||null;
 }
@@ -327,7 +352,9 @@ const ACT={
     const name=(n.value||"").trim()||`${SKILLS[sk]} ${S.workers.length+1}`; S.money-=c; S.workers.push(wk(name,sk,ar)); n.value=""; log(`👋 ${name} (${SKILLS[sk]}) ist neu. Hat schon nach dem Kaffee gefragt.`); },
   train(id){ const w=wById(id); const c=trainCost(w); if(S.money<c) return; S.money-=c; w.level++; toast(`${w.name}: Schulung bestanden (Stufe ${w.level})`); },
   reset(){ const b=document.getElementById("resetbtn"); if(b.dataset.armed){ S=newGame(); save(); toast("Neues Spiel gestartet"); } else { b.dataset.armed="1"; b.textContent="Wirklich? Nochmal tippen"; setTimeout(()=>{b.removeAttribute("data-armed"); b.textContent="Spiel zurücksetzen";},3000);} },
-  close(){ closeModal(); }
+  close(){ closeModal(); },
+  bossok(){ const i=document.getElementById("bossin"); const v=(i&&i.value||"").trim(); if(!v){ if(i) i.focus(); return; }
+    S.boss=v; closeModal(); log(`Morgen, ${v}! Die Anlagen laufen, die Kaffeemaschine nicht. Du entscheidest, wer was repariert.`); }
 };
 const byId=id=>S.machines.find(m=>m.id===+id);
 const wById=id=>S.workers.find(w=>w.id===+id);
@@ -453,6 +480,17 @@ function photoCard(){
   return `<div class="order offer"><div class="ohead"><b>📸 Foto für die Firmenzeitung</b><span class="sub">noch <span class="num">${mmss(S.photo.left)}</span></span></div>
     <div class="sub">${STAR} ist Mitarbeiterin des Monats und soll in die Firmenzeitung. Sie hasst Fotos und rennt weg, sobald jemand mit Kamera kommt. Schleckes soll es versuchen. Gelingt's, gibt's Honorar – und alle lachen sich im Pausenraum wieder fit.</div>
     <div class="actions"><button class="btn primary" data-act="photo" data-id="">Los, Schleckes!</button><button class="btn" data-act="photoNo" data-id="">Keine Zeit</button></div></div>`;
+}
+// Beim ersten Start: Wie heißt du?
+function nameAsk(){
+  if(S.boss||!$modal.hidden) return;
+  mini={kind:"name",over:false};
+  showModal(`<h2>Willkommen bei ECR!</h2>
+    <p>Experten für Chaos und Rambazamba. Du übernimmst ab heute die Schichtleitung: Du entscheidest, wer welche Störung repariert, wen du einstellst und was gebaut wird.</p>
+    <p><label for="bossin"><b>Wie heißt du?</b></label></p>
+    <div class="fr"><input type="text" id="bossin" maxlength="24" placeholder="Dein Name" aria-label="Dein Name"></div>
+    <button class="btn primary bigbtn" data-act="bossok" data-id="">Schicht anfangen</button>`);
+  setTimeout(()=>{ const i=document.getElementById("bossin"); if(i) i.focus(); },50);
 }
 // Kundenauftrag als Pop-up
 function orderOffer(){
@@ -597,7 +635,7 @@ function machineCard(m){
   let fault="";
   if(m.fault){
     const f=m.fault, w=f.worker&&S.workers.find(x=>x.id===f.worker);
-    const free=w?[]:S.workers.filter(x=>!x.job&&!x.rest&&x.skill!=="admin").sort((a,b)=>repairRate(b,f.kind)-repairRate(a,f.kind));
+    const free=w?[]:S.workers.filter(x=>!x.job&&!x.rest&&x.skill!=="admin"&&x.skill!=="gl").sort((a,b)=>repairRate(b,f.kind)-repairRate(a,f.kind));
     const miniLabel={mech:"🔨 Selbst ran",elek:"🔌 Selbst verkabeln",it:"⏻ Selbst neu starten"}[f.kind];
     fault=`<div class="faultbox">
       <div class="ft"><span class="tag ${f.kind}">${SKILLS[f.kind]}</span> ${esc(f.txt)}</div>
@@ -704,7 +742,8 @@ function areaView(a){
   }
   const ms=S.machines.filter(m=>TYPES[m.type].area===a);
   const types=Object.keys(TYPES).filter(t=>TYPES[t].area===a&&!TYPES[t].unique);
-  const staff=S.workers.filter(w=>w.area===a&&w.skill!=="lead"&&!ROAM(w.skill));
+  const staff=S.workers.filter(w=>w.area===a&&w.skill!=="gl"&&!ROAM(w.skill));
+  const g=glOf(a), glR=RECRUITS.find(R=>R.skill==="gl"&&R.area===a);
   const roam=S.workers.filter(w=>ROAM(w.skill));
   const ad=admins(a);
   return `<div id="prodpanel">${prodPanel(a)}</div>
@@ -713,6 +752,10 @@ function areaView(a){
     ${ad.length?`<div class="sub">${esc(ad.map(w=>w.name).join(" und "))} ${ad.length>1?"besorgen":"besorgt"} neue Anlagen${adminDiscount(a)?` und ${ad.length>1?"handeln":"handelt"} <b>${Math.round(adminDiscount(a)*100)} % Rabatt</b> raus (auch auf Upgrades)`:""}.</div>
     <div class="buyrow" style="margin-top:8px">${types.map(t=>costBtn(`+ ${TYPES[t].name}`,buyCost(t),"buy",t)).join("")}</div>`
     :`<div class="sub">🔒 Neue Anlagen besorgt der Sachbearbeiter dieses Bereichs. Stell ihn im Team-Tab unter „Bewerber“ ein.</div>`}
+    <div class="section-t">Gruppenleitung</div>
+    <div class="sub">${g?`<b>${esc(g.name)}</b> <span class="tag gl">Gruppenleitung</span> leitet diesen Bereich: +${8*g.level} % Ausstoß, Team hier ermüdet ${Math.round((1-glCalm(a))*100)} % langsamer.
+      ${g.auto?"Verteilt Störungen selbst.":"Störungen verteilst du."} ${g.breaks?"Schickt Erschöpfte in die Pause.":""} Einstellen im Team-Tab.`
+      :`Noch niemand. ${glR?`${esc(glR.name)} kann diesen Bereich leiten – im Team-Tab unter „Bewerber“.`:""}`}</div>
     <div class="section-t">Personal hier (${staff.length})</div>
     <div class="sub">${staff.length?staff.map(w=>`${esc(w.name)} <span class="tag ${w.skill}">${SKILLS[w.skill]}</span>`).join(" &nbsp; "):"Niemand. Im Team-Tab kannst du Leute hierher versetzen."}
     ${roam.length?`<br>Für alle Bereiche da: ${roam.map(w=>`${esc(w.name)} <span class="tag ${w.skill}">${SKILLS[w.skill]}</span>`).join(" &nbsp; ")}`:""}
@@ -725,14 +768,16 @@ function teamView(){
   const hireSkills={prod:"Bediener",mech:"Mechanik",elek:"Elektrik",it:"IT"};
   const cards=S.workers.map(w=>{
     const job=w.job&&byId(w.job);
-    const isLead=w.skill==="lead";
+    const isLead=w.skill==="gl";
     const fg=w.skill==="elek"?"#231a00":(isLead?"var(--accent-fg)":"#fff");
     const bg=isLead?"var(--accent)":`var(--${w.skill})`;
     return `<div class="card worker"><div class="mhead">
       <div class="icon" style="background:${bg};color:${fg}">${esc(initials(w.name))}</div>
-      <div class="mtitle"><input class="wname" id="wn${w.id}" data-wname="${w.id}" value="${esc(w.name)}" aria-label="Name" maxlength="24"><span><span class="tag ${w.skill}">${SKILLS[w.skill]}</span> · ${isLead?"verteilt Störungen":job?`repariert ${TYPES[job.type].name}`:w.rest?"☕ im Pausenraum":w.en<0.2?"erschöpft":"bereit"}</span></div>
+      <div class="mtitle"><input class="wname" id="wn${w.id}" data-wname="${w.id}" value="${esc(w.name)}" aria-label="Name" maxlength="24"><span><span class="tag ${w.skill}">${SKILLS[w.skill]}</span> · ${isLead?(w.rest?"☕ im Pausenraum":`leitet ${AREAS[w.area].name}`):job?`repariert ${TYPES[job.type].name}`:w.rest?"☕ im Pausenraum":w.en<0.2?"erschöpft":"bereit"}</span></div>
       <span class="lvl">St. ${w.level}</span></div>
-      ${isLead?`<div class="swrap"><label><input type="checkbox" id="autodisp" data-autodisp="1" ${S.autoDispatch?"checked":""}> Lümmer schlägt Fachkräfte vor (du gibst frei)</label><span>Vorschlag nach <b class="num">${dispatchDelay(w).toFixed(1)} s</b> · +${5*w.level} % Tempo überall (Gebrüll)</span></div>`
+      ${isLead?`<div class="wrow">Leitet <b>${AREAS[w.area].name}</b> · +${8*w.level} % Ausstoß · Team dort ermüdet bis zu ${Math.round(Math.min(0.6,0.2*w.level)*100)} % langsamer</div>
+        <div class="swrap"><label><input type="checkbox" id="gla${w.id}" data-glauto="${w.id}" ${w.auto?"checked":""}> Darf Störungen selbst verteilen</label><span>schickt nach <b class="num">${glDelay(w).toFixed(1).replace(".",",")} s</b> die passende Fachkraft (nur wenn sie frei und fit ist)</span></div>
+        <div class="swrap"><label><input type="checkbox" id="glb${w.id}" data-glbreak="${w.id}" ${w.breaks?"checked":""}> Darf Pausen einteilen</label><span>schickt Erschöpfte (unter 20 %) aus seinem Bereich in den Pausenraum</span></div>`
         :ROAM(w.skill)?`<div class="wrow">Einsatz: <b>alle Bereiche</b> · repariert überall · +${3*w.level} % Tempo überall</div>`
         :`<div class="wrow">Bereich <select id="wa${w.id}" data-warea="${w.id}">${opts(areasOpen,w.area)}</select></div>`}
       <div class="barrow"><span>Energie</span><div class="bar"><i data-en="${w.id}"></i></div><span class="num" data-enn="${w.id}"></span></div>
@@ -756,7 +801,8 @@ function teamView(){
       <span>Sachbearbeiter (Gottschmolk, Kerner, Schmier, Willig, Brillhelm) managen ihren Bereich: Nur mit ihnen kann man neue Anlagen kaufen. Je Stufe −10 % auf Anlagen und Upgrades, −15 % Verschleiß, +10 % Ausstoß. Oben in jedem Bereich melden sie Engpässe.</span>
       <span>Verkaufen (auch „auto“) nimmt nur den Überschuss: Für jede Anlage, die das Material braucht, bleiben 3 Zyklen als Rücklage im Lager liegen.</span>
       <span>Anlagen verschleißen mit der Zeit (100 % → 50 % in ca. 14 Min.). Schlechter Zustand macht sie bis zu 30 % langsamer und Störungen viel häufiger: bei 100 % etwa alle 28 Min., bei 50 % alle 5 Min., bei 0 % jede Minute. Wartung bringt den Zustand auf 100 % und kostet nur, was fehlt. Während die App zu ist, verschleißen die Anlagen nur ein Viertel so schnell.</span>
-      <span>Bei Störungen: Fachkraft schicken, selbst ran (Minispiel) oder teuer die Fremdfirma rufen. Gestörte Anlagen laufen langsamer weiter. Du bist Schichtmeister Lümmer und entscheidest, wer welche Störung behebt.</span>
+      <span>Bei Störungen: Fachkraft schicken, selbst ran (Minispiel) oder teuer die Fremdfirma rufen. Gestörte Anlagen laufen langsamer weiter. Du bist die Schichtleitung und entscheidest, wer welche Störung behebt.</span>
+      <span>Gruppenleiter (Limmer im Labor, Krimmer im Prüffeld, Fromme im Funktionslabor) leiten je einen Bereich: +8 % Ausstoß je Stufe, das Team dort ermüdet langsamer. Wenn du willst, verteilen sie Störungen in ihrem Bereich selbst und schicken Erschöpfte in die Pause – das schaltest du an ihrer Karte im Team-Tab ein oder aus.</span>
       <span>Aufträge: Kunden rufen an. Annehmen, liefern, kassieren. Bisher <b class="num">${S.ordersDone}</b> erledigt, <b class="num">${S.ordersFailed}</b> vergeigt.</span>
       <div style="margin-top:8px"><button class="btn" id="resetbtn" data-act="reset" data-id="">Spiel zurücksetzen</button></div>
     </div>`;
@@ -773,7 +819,7 @@ function roomCard(){
 }
 function recruitView(){
   const open=RECRUITS.filter(R=>!S.hired.includes(R.name)); if(!open.length) return "";
-  const effect=R=>R.skill==="prod"?`+15 % Ausstoß im ${AREAS[R.area].name}`:R.skill==="admin"?`besorgt neue Anlagen · −10 % Preise · −15 % Verschleiß · +10 % Ausstoß · meldet Engpässe`:`repariert ${SKILLS[R.skill]} in allen Bereichen 3,5× schneller · +3 % Ausstoß überall`;
+  const effect=R=>R.skill==="gl"?`leitet ${AREAS[R.area].name}: +8 % Ausstoß · Team ermüdet langsamer · verteilt auf Wunsch Störungen und Pausen`:R.skill==="prod"?`+15 % Ausstoß im ${AREAS[R.area].name}`:R.skill==="admin"?`besorgt neue Anlagen · −10 % Preise · −15 % Verschleiß · +10 % Ausstoß · meldet Engpässe`:`repariert ${SKILLS[R.skill]} in allen Bereichen 3,5× schneller · +3 % Ausstoß überall`;
   return `<div class="section-t">Bewerber</div><div class="grid">${open.map(R=>{
     const ok=R.req();
     return `<div class="card worker" style="${ok?"":"opacity:.6"}"><div class="mhead">
@@ -791,7 +837,7 @@ function render(){
   dirty=false;
   const t=S.tab;
   const head= t==="team"
-    ? `<div class="areahead"><div><h1>Team</h1><div class="sub">Schichtmeister: ${esc(S.boss)} (du) · ${S.workers.length} Leute · Namen antippen zum Ändern</div></div></div>`
+    ? `<div class="areahead"><div><h1>Team</h1><div class="sub">Schichtleitung: <input class="wname" style="display:inline;width:9em" id="bossname" data-boss="1" value="${esc(S.boss)}" aria-label="Dein Name" maxlength="24"> (du) · ${S.workers.length} Leute · Namen antippen zum Ändern</div></div></div>`
     : `<div class="areahead"><div><h1>${AREAS[t].name}</h1><div class="sub">${AREAS[t].sub}</div></div></div>`;
   const tick=(canSave?"":`<div class="order offer"><b>⚠ Hier kann der Spielstand nicht gespeichert werden.</b><div class="sub">Dieser Browser oder diese Ansicht blockiert den Speicher (z. B. privates Fenster oder App-Vorschau). Öffne das Spiel unter exilrainer-a11y.github.io/ecr-chaos in Safari oder Chrome.</div></div>`)
     +`<div class="ticker" id="ticker">${esc(S.log[0]||"")}</div>`;
@@ -859,12 +905,14 @@ document.addEventListener("click",e=>{
 document.addEventListener("change",e=>{
   const t=e.target;
   if(t.dataset.auto){ S.auto[t.dataset.auto]=t.checked; }
-  if(t.dataset.autodisp){ S.autoDispatch=t.checked; dirty=true; }
+  if(t.dataset.glauto){ const g=wById(t.dataset.glauto); g.auto=t.checked; toast(t.checked?`${g.name} verteilt jetzt Störungen im ${AREAS[g.area].name}`:`Du verteilst die Störungen im ${AREAS[g.area].name} wieder selbst`); setTimeout(save,0); }
+  if(t.dataset.glbreak){ const g=wById(t.dataset.glbreak); g.breaks=t.checked; setTimeout(save,0); }
+  if(t.dataset.boss){ const v=t.value.trim(); if(v){ S.boss=v; toast(`Hallo, ${v}!`); } t.blur(); dirty=true; setTimeout(save,0); }
   if(t.dataset.wname){ const w=wById(t.dataset.wname); const v=t.value.trim(); if(v){w.name=v; toast(`Umbenannt in ${v}`);} else t.value=w.name; t.blur(); dirty=true; }
   if(t.dataset.auto||t.dataset.wname||t.dataset.warea) setTimeout(save,0);
   if(t.dataset.warea){ const w=wById(t.dataset.warea); w.area=t.value; toast(`${w.name} → ${AREAS[t.value].name}`); t.blur(); dirty=true; }
 });
-document.addEventListener("keydown",e=>{ if(e.key==="Enter"&&e.target.dataset&&e.target.dataset.wname) e.target.blur(); if(e.key==="Escape"&&!$modal.hidden&&(!mini||mini.over)) closeModal(); });
+document.addEventListener("keydown",e=>{ if(e.key==="Enter"&&e.target.dataset&&(e.target.dataset.wname||e.target.dataset.boss)) e.target.blur(); if(e.key==="Enter"&&e.target.id==="bossin"){ ACT.bossok(); save(); dirty=true; } if(e.key==="Escape"&&!$modal.hidden&&(!mini||mini.over)) closeModal(); });
 
 let toastT;
 function toast(msg){const t=document.getElementById("toast"); t.textContent=msg; t.classList.add("on"); clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove("on"),1800);}
@@ -880,8 +928,8 @@ function catchUp(sec){
   const dur=(h?`${h} Std. `:"")+`${mi} Min.`;
   const stuck=S.machines.filter(m=>m.fault).length;
   showModal(`<h2>Willkommen zurück, ${esc(S.boss)}!</h2>
-    <p>Du warst ${dur} weg${sec>=OFFLINE_MAX?" (mehr als 4 Std. zählen nicht – auch ein Schichtmeister braucht mal Schlaf)":""}.</p>
-    <p>Verdient: <b class="num">${fmt(S.money-res.money0)}</b><br>Störungen: <b class="num">${res.faults}</b><br>${stuck?`Gestört und wartet auf deine Entscheidung: <b class="num">${stuck}</b> Anlage(n)`:"Alles läuft."}</p>
+    <p>Du warst ${dur} weg${sec>=OFFLINE_MAX?" (mehr als 4 Std. zählen nicht – auch die Schichtleitung braucht mal Schlaf)":""}.</p>
+    <p>Verdient: <b class="num">${fmt(S.money-res.money0)}</b><br>Störungen: <b class="num">${res.faults}</b>${res.dispatched?` (davon ${res.dispatched} von den Gruppenleitern verteilt)`:""}<br>${stuck?`Gestört und wartet auf deine Entscheidung: <b class="num">${stuck}</b> Anlage(n)`:"Alles läuft."}</p>
     <p class="says">${esc(S.workers[0]?S.workers[0].name:"Team")}: „${res.faults>3?`War 'ne wilde Schicht. Wo warst du, ${S.boss}?`:"Ruhige Schicht. Fast schon verdächtig."}“</p>
     <button class="btn primary bigbtn" data-act="close" data-id="">Weiter</button>`);
   mini=null;
@@ -893,12 +941,12 @@ function start(data){
   let fromStore=false;
   if(data&&data.S&&data.S.v===2){ S=data.S; uid=data.uid||uid; }
   else { S=load(); if(S) fromStore=true; else S=newGame(); }
-  // Ältere Spielstände: Lümmer war dort noch ein Mitarbeiter – jetzt bist du Lümmer
   S.room=S.room||1; for(const w of S.workers){ if(w.en===undefined) w.en=1; if(w.rest===undefined) w.rest=false; }
   S.hired=S.hired||[];
   // Mohnkalb wurde durch Brillhelm ersetzt
   S.hired=S.hired.map(n=>n==="Mohnkalb"?"Brillhelm":n); for(const w of S.workers) if(w.name==="Mohnkalb") w.name="Brillhelm"; for(const w of S.workers) if(w.name==="Möhre") w.name="Hörlein";
-  S.boss=S.boss||"Lümmer"; S.workers=S.workers.filter(w=>w.skill!=="lead");
+  // Früher war der Spieler fest „Lümmer“ – jetzt gibt jeder seinen eigenen Namen ein, Limmer ist Gruppenleiter
+  if(!S.boss||S.boss==="Lümmer") S.boss=""; S.workers=S.workers.filter(w=>w.skill!=="lead"); delete S.autoDispatch;
   for(const m of S.machines) if(m.fault) delete m.fault.prop;
   canSave=storageWorks();
   window.claude?.hot?.snapshot?.(()=>({S,uid}));
@@ -908,7 +956,7 @@ function start(data){
     const now=performance.now(); let dt=(now-last)/1000; last=now; if(dt>30) dt=0; // lange Pausen übernimmt der Offline-Fortschritt
     while(dt>0){const d=Math.min(.1,dt); step(d); dt-=d;}
     if(dirty) render(); else update();
-    photoOffer(); orderOffer();
+    nameAsk(); photoOffer(); orderOffer();
     if(++n%10===0){ renderNav(); const pp=document.getElementById("prodpanel"); if(pp&&AREAS[S.tab]) pp.innerHTML=prodPanel(S.tab); }
     saveT+=.1; if(saveT>5){saveT=0; save();}
   },100);
