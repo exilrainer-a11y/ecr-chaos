@@ -153,6 +153,10 @@ nav.bottom .dot{position:absolute;top:4px;right:calc(50% - 20px);width:9px;heigh
 .hitbar{position:relative;height:34px;background:var(--bar);border-radius:8px;overflow:hidden}
 .hitbar .zone{position:absolute;top:0;bottom:0;background:color-mix(in srgb,var(--ok) 55%,transparent)}
 .hitbar .needle{position:absolute;top:-2px;bottom:-2px;width:5px;margin-left:-2px;background:var(--fg);border-radius:2px}
+.vsec{border-top:1px solid var(--line);padding-top:8px;display:grid;gap:4px;font-size:14px}
+.vrow{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.vteam{color:var(--muted);font-size:13px;line-height:1.9}
+.bigbtn small{font-weight:500;opacity:.8;font-size:12px}
 .bigbtn{font-size:17px;padding:14px;justify-content:center;width:100%}
 .mopts{display:grid;gap:8px}
 .boot{height:10px;background:var(--bar);border-radius:5px;overflow:hidden}
@@ -192,7 +196,7 @@ nav.bottom .dot{position:absolute;top:4px;right:calc(50% - 20px);width:9px;heigh
 (function(){
 "use strict";
 const SAVE_KEY="ecr-chaos-v2";
-const VERSION="1.14";
+const VERSION="1.15";
 const OFFLINE_MAX=4*3600; // höchstens 4 Stunden Offline-Fortschritt
 
 /* ---------- Spieldaten ---------- */
@@ -559,6 +563,16 @@ const ACT={
   train(id){ const w=wById(id); const c=trainCost(w); if(S.money<c) return; S.money-=c; w.level++; toast(`${w.name}: Schulung bestanden (Stufe ${w.level})`); },
   reset(){ const b=document.getElementById("resetbtn"); if(b.dataset.armed){ S=newGame(); save(); toast("Neues Spiel gestartet"); } else { b.dataset.armed="1"; b.textContent="Wirklich? Nochmal tippen"; setTimeout(()=>{b.removeAttribute("data-armed"); b.textContent="Spiel zurücksetzen";},3000);} },
   close(){ closeModal(); },
+  showwerk(){ showLink("🏭 Werk zeigen","Schick diesen Link an andere Spieler. Sie sehen dein Werk, wie es jetzt gerade ist, und können dir einmal am Tag helfen.",linkBase()+"#besuch="+b64e(snapshot())); },
+  visitopen(){ const i=document.getElementById("visitin"); if(!openLink(i&&i.value)) toast("Das ist kein Besuchs- oder Dankeschön-Link."); else if(i) i.value=""; },
+  help(k){ if(!visit||!HELPS[k]||visit.p===S.pid) return; const gn=document.getElementById("guestname"); if(gn){ const v=gn.value.trim(); if(!v){ gn.focus(); toast("Bitte erst deinen Namen eintragen"); return; } S.boss=v; } S.helped=S.helped||{}; S.helped[visit.p]=today();
+    const x=Array.from(crypto.getRandomValues(new Uint8Array(6)),b=>b.toString(16).padStart(2,"0")).join("");
+    const url=linkBase()+"#dank="+b64e({k:"d",v:1,p:S.pid,n:S.boss||"Jemand",to:visit.p,h:k,d:today(),x});
+    log(`🤝 Du warst bei ${visit.n} zu Besuch.`);
+    showLink("🤝 Dankeschön-Link",`Schick diesen Link an <b>${esc(visit.n)}</b>. Öffnet ${esc(visit.n)} ihn (oder fügt ihn im Team-Tab ein), wirkt deine Hilfe: ${HELPS[k].d}.`,url); },
+  sharego(){ navigator.share({title:"ECR – Experten für Chaos und Rambazamba",url:shareTxt}).catch(()=>{}); },
+  copylink(){ const done=()=>toast("Link kopiert"); const fb=()=>{ const t=document.getElementById("linkbox"); if(t){ t.focus(); t.select(); try{ document.execCommand("copy"); done(); }catch(e){ toast("Bitte den Link markieren und kopieren"); } } };
+    if(navigator.clipboard) navigator.clipboard.writeText(shareTxt).then(done,fb); else fb(); },
   bossok(){ const i=document.getElementById("bossin"); const v=(i&&i.value||"").trim(); if(!v){ if(i) i.focus(); return; }
     S.boss=v; closeModal(); log(`Morgen, ${v}! Die Anlagen laufen, die Kaffeemaschine nicht. Du entscheidest, wer was repariert.`); }
 };
@@ -992,7 +1006,13 @@ function teamView(){
         ${w.rest?`<button class="btn" data-act="work" data-id="${w.id}">Zurück an die Arbeit</button>`
           :`<button class="btn" data-act="rest" data-id="${w.id}" ${w.job||resting().length>=roomSeats()?"disabled":""}>☕ In die Pause</button>`}</div></div>`;
   }).join("");
-  return `${roomCard()}<div class="section-t">Leute</div><div class="grid">${cards}</div>
+  const besuch=`<div class="section-t">Besuch</div>
+    <div class="card form">
+      <div class="sub">Zeig anderen Spielern dein Werk oder besuch ihres. Wer zu Besuch kommt, kann einmal am Tag helfen und schickt dir einen Dankeschön-Link zurück.</div>
+      <div class="fr">${`<button class="btn primary" data-act="showwerk" data-id="">🏭 Mein Werk zeigen (Link)</button>`}</div>
+      <div class="fr"><input type="text" id="visitin" placeholder="Besuchs- oder Dankeschön-Link einfügen" aria-label="Link einfügen"><button class="btn" data-act="visitopen" data-id="">Öffnen</button></div>
+    </div>`;
+  return `${roomCard()}${besuch}<div class="section-t">Leute</div><div class="grid">${cards}</div>
     ${recruitView()}
     <div class="section-t">Sonst noch jemand einstellen</div>
     <div class="card form">
@@ -1011,6 +1031,7 @@ function teamView(){
       <span>Verkaufen (auch „auto“) nimmt nur den Überschuss: Für jede Anlage, die das Material braucht, bleiben 3 Zyklen als Rücklage im Lager liegen.</span>
       <span>Anlagen verschleißen mit der Zeit (100 % → 50 % in ca. 14 Min.). Schlechter Zustand macht sie bis zu 30 % langsamer und Störungen viel häufiger: bei 100 % etwa alle 28 Min., bei 50 % alle 5 Min., bei 0 % jede Minute. Wartung bringt den Zustand auf 100 % und kostet nur, was fehlt. Während die App zu ist, verschleißen die Anlagen nur ein Viertel so schnell.</span>
       <span>Bei Störungen: Fachkraft schicken, selbst ran (Minispiel) oder teuer die Fremdfirma rufen. Gestörte Anlagen laufen langsamer weiter. Du bist die Schichtleitung und entscheidest, wer welche Störung behebt.</span>
+      <span>Besuch: Im Team-Tab „Mein Werk zeigen“ erzeugt einen Link mit einer Momentaufnahme deines Werks. Wer ihn öffnet, sieht dein Werk und kann einmal am Tag helfen (Kuchen, mit anpacken oder Kunden empfehlen). Den Dankeschön-Link, den du zurückbekommst, öffnest du oder fügst ihn im Team-Tab ein. Es geht nichts an einen Server.</span>
       <span>Gruppenleiter (Limmer im Labor, Krimmer im Prüffeld, Fromme im Funktionslabor) leiten je einen Bereich: +8 % Ausstoß je Stufe, das Team dort ermüdet langsamer. Wenn du willst, verteilen sie Störungen in ihrem Bereich selbst und schicken Erschöpfte in die Pause – das schaltest du an ihrer Karte im Team-Tab ein oder aus.</span>
       <span>Aufträge: Kunden rufen an. Annehmen, liefern, kassieren. Bisher <b class="num">${S.ordersDone}</b> erledigt, <b class="num">${S.ordersFailed}</b> vergeigt.</span>
       <span>Version ${VERSION}</span>
@@ -1146,6 +1167,98 @@ function catchUp(sec){
   S.log.unshift(`Willkommen zurück! In ${dur} wurden ${fmt(S.money-res.money0)} verdient.`);
 }
 
+/* ---------- Besuch per Link ---------- */
+// Kein Server: Ein Link enthält eine Momentaufnahme des Werks (im #-Teil, der nie an einen Server geht).
+const SITE="https://exilrainer-a11y.github.io/ecr-chaos/";
+const linkBase=()=>/github\.io$|^localhost$|^127\./.test(location.hostname)?location.origin+location.pathname:SITE;
+const today=()=>new Date().toISOString().slice(0,10);
+function b64e(obj){ const b=new TextEncoder().encode(JSON.stringify(obj)); let s=""; for(const c of b) s+=String.fromCharCode(c); return btoa(s).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,""); }
+function b64d(str){ try{ const s=atob(str.replace(/-/g,"+").replace(/_/g,"/")); const b=new Uint8Array(s.length); for(let i=0;i<s.length;i++) b[i]=s.charCodeAt(i); return JSON.parse(new TextDecoder().decode(b)); }catch(e){ return null; } }
+const txt=(v,n=24)=>String(v==null?"":v).slice(0,n);
+const num=(v,lo,hi)=>{ v=+v; return isFinite(v)?Math.max(lo,Math.min(hi,Math.round(v))):lo; };
+function snapshot(){
+  return {k:"b",v:1,p:S.pid,n:S.boss||"Unbekannt",t:Date.now(),u:Object.keys(AREAS).filter(a=>S.unlocked[a]),
+    m:S.machines.map(m=>[m.type,gen(m),m.level,Math.round(m.cond*100),m.fault?m.fault.kind:""]),
+    w:S.workers.map(w=>[w.name,w.skill,w.area,w.level,Math.round(w.en*100),w.rest?1:0]),r:S.room,o:S.ordersDone};
+}
+// Alles aus fremden Links wird geprüft und zurechtgestutzt
+function cleanVisit(d){
+  if(!d||d.k!=="b"||!Array.isArray(d.m)||!Array.isArray(d.w)) return null;
+  return {p:txt(d.p,16),n:txt(d.n)||"Unbekannt",t:num(d.t,0,8.64e15),u:(Array.isArray(d.u)?d.u:[]).filter(a=>AREAS[a]),
+    m:d.m.slice(0,12).filter(x=>Array.isArray(x)&&TYPES[x[0]]).map(x=>({type:x[0],gen:num(x[1],1,MODELS.length),level:num(x[2],1,999),cond:num(x[3],0,100),fault:SKILLS[x[4]]?x[4]:""})),
+    w:d.w.slice(0,60).filter(x=>Array.isArray(x)&&SKILLS[x[1]]&&AREAS[x[2]]).map(x=>({name:txt(x[0])||"?",skill:x[1],area:x[2],level:num(x[3],1,999),en:num(x[4],0,100),rest:!!x[5]})),
+    r:num(d.r,1,BREAK_ITEMS.length),o:num(d.o,0,1e6)};
+}
+const HELPS={
+  kuchen:{t:"🍰 Kuchen mitbringen",d:"+25 % Energie für das ganze Team"},
+  technik:{t:"🔧 Mit anpacken",d:"behebt eine Störung und bringt alle Anlagen +15 % Zustand"},
+  kunde:{t:"📞 Kunden empfehlen",d:"bringt einen Auftrag mit – Geld sofort"}
+};
+let visit=null, shareTxt="";
+const ago=t=>{ const m=Math.max(0,Math.round((Date.now()-t)/60000)); return m<1?"gerade eben":m<60?`vor ${m} Min.`:m<1440?`vor ${Math.round(m/60)} Std.`:`vor ${Math.round(m/1440)} Tagen`; };
+function showVisit(d){
+  visit=d; mini={kind:"visit",over:true};
+  const own=d.p===S.pid, done=(S.helped||{})[d.p]===today();
+  const sec=a=>{
+    const ms=d.m.filter(m=>TYPES[m.type].area===a), ws=d.w.filter(w=>w.area===a&&!ROAM(w.skill)), g=ws.find(w=>w.skill==="gl");
+    return `<div class="vsec"><div><b>${AREAS[a].name}</b>${g?` · Gruppenleitung: ${esc(g.name)} (St. ${g.level})`:""}</div>
+      ${ms.map(m=>`<div class="vrow"><span>${esc(TYPES[m.type].name)} ${MODELS[m.gen-1]}</span><span class="num">St. ${m.level} · ${m.cond} %${m.fault?` · <span class="tag ${m.fault}">Störung</span>`:""}</span></div>`).join("")}
+      <div class="vteam">${ws.filter(w=>w.skill!=="gl").map(w=>`${esc(w.name)} <span class="tag ${w.skill}">${SKILLS[w.skill]}</span> ${w.level}`).join(" &nbsp; ")||"Kein eigenes Personal"}</div></div>`;
+  };
+  const roam=d.w.filter(w=>ROAM(w.skill));
+  showModal(`<h2>🏭 Werk von ${esc(d.n)}</h2>
+    <p>Stand: ${ago(d.t)} · ${d.w.length} Leute · ${d.o} Aufträge erledigt · Pausenraum Stufe ${d.r}</p>
+    ${d.u.map(sec).join("")}
+    ${roam.length?`<div class="vsec"><b>Für alle Bereiche</b><div class="vteam">${roam.map(w=>`${esc(w.name)} <span class="tag ${w.skill}">${SKILLS[w.skill]}</span> ${w.level}`).join(" &nbsp; ")}</div></div>`:""}
+    ${own?`<p class="says">Das ist dein eigenes Werk. Schick den Link an andere, damit sie dich besuchen.</p>`
+      :done?`<p class="says">Du hast ${esc(d.n)} heute schon geholfen. Morgen wieder!</p>`
+      :`<p><b>Helfen?</b> Einmal am Tag. Du bekommst einen Dankeschön-Link, den schickst du ${esc(d.n)} zurück.</p>
+        ${S.boss?"":`<div class="form"><div class="fr"><input type="text" id="guestname" maxlength="24" placeholder="Dein Name (damit ${esc(d.n)} weiß, wer hilft)" aria-label="Dein Name"></div></div>`}
+        ${Object.entries(HELPS).map(([k,h])=>`<button class="btn bigbtn" style="flex-direction:column;gap:2px" data-act="help" data-id="${k}">${h.t}<small>${h.d}</small></button>`).join("")}`}
+    <button class="btn ${own||done?"primary bigbtn":""}" data-act="close" data-id="">Zurück ins eigene Werk</button>`);
+}
+function showLink(title,intro,url){
+  shareTxt=url; mini={kind:"link",over:true};
+  showModal(`<h2>${title}</h2><p>${intro}</p>
+    <textarea id="linkbox" readonly rows="4" style="width:100%;font:12px var(--f-mono);border-radius:7px;border:1px solid var(--line);background:var(--bg);color:var(--fg);padding:8px;word-break:break-all">${esc(url)}</textarea>
+    ${navigator.share?`<button class="btn primary bigbtn" data-act="sharego" data-id="">Teilen…</button>`:""}
+    <button class="btn ${navigator.share?"":"primary bigbtn"}" data-act="copylink" data-id="">Link kopieren</button>
+    <button class="btn" data-act="close" data-id="">Schließen</button>`);
+}
+function redeem(d){
+  if(!d||d.k!=="d"||!HELPS[d.h]) return toast("Der Link ist kaputt oder unvollständig.");
+  const from=txt(d.n)||"Jemand", fid=txt(d.p,16);
+  if(txt(d.to,16)!==S.pid) return toast("Dieses Dankeschön ist für ein anderes Werk.");
+  if(fid===S.pid) return toast("Selbst helfen zählt nicht. Netter Versuch.");
+  S.thx=S.thx||[]; S.thxDay=S.thxDay||{};
+  if(S.thx.includes(txt(d.x,16))) return toast("Dieses Dankeschön wurde schon eingelöst.");
+  if(S.thxDay[fid]===today()) return toast(`${from} hat dir heute schon geholfen.`);
+  S.thx.push(txt(d.x,16)); S.thx=S.thx.slice(-200); S.thxDay[fid]=today();
+  let what;
+  if(d.h==="kuchen"){ for(const w of S.workers) w.en=Math.min(1,w.en+0.25); what="hat Kuchen mitgebracht. +25 % Energie für alle!"; }
+  else if(d.h==="technik"){ const m=S.machines.find(x=>x.fault);
+    if(m){ const w=m.fault.worker&&wById(m.fault.worker); if(w) w.job=null; m.fault=null; m.state="run"; m.safe=S.t+90; }
+    for(const x of S.machines) x.cond=Math.min(1,x.cond+0.15);
+    what=`hat mit angepackt${m?` und den ${TYPES[m.type].name} repariert`:""}. Alle Anlagen +15 % Zustand!`; }
+  else { const v=100+150*Object.values(S.unlocked).filter(Boolean).length; earn(v); what=`hat einen Kunden empfohlen: +${fmt(v)}!`; }
+  log(`🤝 ${from} war zu Besuch und ${what}`); dirty=true; save();
+  mini={kind:"thx",over:true};
+  showModal(`<h2>🤝 Besuch von ${esc(from)}</h2><p class="says">${esc(from)} ${esc(what)}</p><button class="btn primary bigbtn" data-act="close" data-id="">Danke!</button>`);
+}
+// Link aus Adresse oder Einfügefeld auswerten
+function openLink(str){
+  const mt=String(str||"").match(/(besuch|dank)=([A-Za-z0-9_-]+)/); if(!mt) return false;
+  const d=b64d(mt[2]);
+  if(mt[1]==="besuch"){ const v=cleanVisit(d); if(!v){ toast("Der Besuchslink ist kaputt oder unvollständig."); return true; } showVisit(v); }
+  else redeem(d);
+  return true;
+}
+function linkFromAddress(){
+  if(!openLink(location.hash)) return;
+  try{ history.replaceState(null,"",location.pathname+location.search); }catch(e){}
+}
+window.addEventListener("hashchange",()=>{ if(S) linkFromAddress(); });
+
 /* ---------- Start ---------- */
 function start(data){
   let fromStore=false;
@@ -1165,6 +1278,8 @@ function start(data){
     if(gone.size){ S.machines=S.machines.filter(m=>!gone.has(m.id)); for(const w of S.workers) if(gone.has(w.job)) w.job=null;
       S.log.unshift(`🚚 Umbau: Doppelte Anlagen wurden gegen neuere Modelle getauscht. Jetzt 2 Anlagen pro Bereich – dafür schneller.`); } }
   document.getElementById("ver").textContent="v"+VERSION;
+  if(!S.pid) S.pid=Array.from(crypto.getRandomValues(new Uint8Array(6)),b=>b.toString(16).padStart(2,"0")).join("");
+  S.helped=S.helped||{};
   canSave=storageWorks();
   window.claude?.hot?.snapshot?.(()=>({S,uid}));
   if(fromStore&&S.savedAt) catchUp((Date.now()-S.savedAt)/1000);
@@ -1178,6 +1293,7 @@ function start(data){
     saveT+=.1; if(saveT>5){saveT=0; save();}
   },100);
   render();
+  linkFromAddress();
 }
 document.addEventListener("visibilitychange",()=>{ if(!S) return; if(document.hidden) save(); else if(S.savedAt){ const gap=(Date.now()-S.savedAt)/1000; if(gap>60){ catchUp(gap); save(); dirty=true; } } });
 window.addEventListener("pagehide",()=>{ if(S) save(); });
