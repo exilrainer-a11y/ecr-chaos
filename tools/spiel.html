@@ -192,7 +192,7 @@ nav.bottom .dot{position:absolute;top:4px;right:calc(50% - 20px);width:9px;heigh
 (function(){
 "use strict";
 const SAVE_KEY="ecr-chaos-v2";
-const VERSION="1.13";
+const VERSION="1.14";
 const OFFLINE_MAX=4*3600; // höchstens 4 Stunden Offline-Fortschritt
 
 /* ---------- Spieldaten ---------- */
@@ -315,7 +315,11 @@ function storageWorks(){ try{ localStorage.setItem("ecr-test","1"); const ok=loc
 
 /* ---------- Formeln ---------- */
 const fmt=n=>Math.floor(n).toLocaleString("de-DE")+" €";
-const upCost=m=>Math.round(TYPES[m.type].cost*0.6*Math.pow(1.55,m.level-1)*(1-adminDiscount(TYPES[m.type].area)));
+// Feste Preisstaffel: der Preis hängt nur von der Stufe ab und ändert sich nicht von allein
+const STAFFEL=[1,1.5,2,3,4,5,6.5,8,10,12];
+const staffel=l=>l<=STAFFEL.length?STAFFEL[l-1]:STAFFEL[STAFFEL.length-1]+2.5*(l-STAFFEL.length);
+const price=x=>Math.max(5,Math.round(x/5)*5);
+const upCost=m=>price(TYPES[m.type].cost*0.6*staffel(m.level)*(1-adminDiscount(TYPES[m.type].area)));
 // Verschleiß und Wartung
 const WEAR=0.0006;            // Zustand −0,06 %/s im Betrieb → von 100 % auf 50 % in ca. 14 Min.
 const condSpeed=m=>0.7+0.3*m.cond;   // bei 0 % Zustand läuft die Anlage 30 % langsamer
@@ -323,7 +327,7 @@ const faultRate=m=>(0.0006+Math.pow(1-m.cond,2)*0.012)*genFault(m); // Störunge
 const maintCost=m=>Math.max(3,Math.round((10+TYPES[m.type].cost*0.06*m.level)*(1-m.cond)));
 const extCost=m=>Math.round(40+TYPES[m.type].cost*0.12*m.level);
 const hireCost=()=>Math.round(120*Math.pow(1.45,Math.max(0,S.workers.length-3)));
-const trainCost=w=>Math.round((w.skill==="gl"?140:90)*Math.pow(1.7,w.level-1));
+const trainCost=w=>price((w.skill==="gl"?140:90)*staffel(w.level));
 // Pro Bereich nur 2 Anlagen – statt mehr Anlagen kauft man neue Modelle (Generationen)
 const MODELS=["Classic","Plus","Turbo","Pro","X-3000","Quantum"];
 const MODELTXT=["Original von 1987. Läuft, wenn man nett zu ihr ist.","Mit Getränkehalter und deutlich schneller.","Macht Geräusche wie ein Düsenjet. Und ist auch fast so schnell.","Mit Touchscreen. Den keiner bedienen kann. Läuft trotzdem super.","Aus dem Katalog mit den glänzenden Seiten. Störungen? Kennt sie kaum.","Niemand versteht genau, wie sie funktioniert. Auch der Hersteller nicht."];
@@ -331,7 +335,8 @@ const gen=m=>m.gen||1;
 const genSpeed=m=>1+0.7*(gen(m)-1);              // jedes neue Modell +70 % Grundtempo
 const genFault=m=>Math.pow(0.8,gen(m)-1);         // und 20 % weniger Störungen
 const modelName=m=>`${TYPES[m.type].name} ${MODELS[gen(m)-1]}`;
-const modelCost=m=>Math.round(TYPES[m.type].cost*2.5*Math.pow(2.2,gen(m)-1)*(1-adminDiscount(TYPES[m.type].area)));
+const MODELSTAFFEL=[2.5,5,9,15,24];
+const modelCost=m=>price(TYPES[m.type].cost*MODELSTAFFEL[Math.min(gen(m),MODELSTAFFEL.length)-1]*(1-adminDiscount(TYPES[m.type].area)));
 // Gruppenleiter eines Bereichs
 const glOf=a=>S.workers.find(w=>w.skill==="gl"&&w.area===a);
 const glDelay=w=>Math.max(2,8-1.5*(w.level-1));            // so lange wartet er, bevor er selbst jemanden schickt
@@ -341,7 +346,7 @@ function serverLvl(){const s=S.machines.find(m=>m.type==="server");return s?s.le
 // Sachbearbeiter: Stufen-Summe der Sachbearbeiter eines Bereichs
 const admins=a=>S.workers.filter(w=>w.skill==="admin"&&w.area===a);
 const adminLvl=a=>admins(a).reduce((n,w)=>n+w.level*eff(w),0);
-const adminDiscount=a=>Math.min(0.4,0.1*adminLvl(a));     // −10 % je Stufe auf Anlagen und Upgrades, max. −40 %
+const adminDiscount=a=>Math.min(0.4,0.1*admins(a).reduce((n,w)=>n+w.level,0)); // nur nach Stufe – Müdigkeit ändert keine Preise     // −10 % je Stufe auf Anlagen und Upgrades, max. −40 %
 const adminWear=a=>1-Math.min(0.5,0.15*adminLvl(a));      // −15 % Verschleiß je Stufe, max. −50 %
 // Mechanik, Elektrik und IT sind für alle Bereiche zuständig – kein fester Bereich
 const ROAM=k=>k==="mech"||k==="elek"||k==="it";
@@ -1000,6 +1005,7 @@ function teamView(){
       <b>So läuft's</b>
       <span>Labor: Mischer → Paste, Laminator → Folie. Prüffeld: 1 Paste + 2 Folien → Stack → Prüfstand. Funktionslabor: geprüfte Stacks vermessen bringt am meisten.</span>
       <span>Pausenraum (Team-Tab): Arbeit kostet Energie, müde Leute bringen weniger. Schick sie in die Pause – Plätze und Erholungstempo steigen mit dem Ausbau. Ist die App zu, haben alle Feierabend und erholen sich.</span>
+      <span>Preise sind fest gestaffelt und ändern sich nicht von allein: Upgrade und Schulung kosten je Stufe das 1 / 1,5 / 2 / 3 / 4 / 5 / 6,5 / 8 / 10 / 12-fache des Grundpreises, danach +2,5 je Stufe. Günstiger wird's nur durch Rabatt der Sachbearbeiter.</span>
       <span>Jeder Bereich hat genau zwei Anlagen. Schneller wird's durch Upgrades (+30 % je Stufe) und neue Modelle (Classic → Plus → Turbo → Pro → X-3000 → Quantum, je +70 % Tempo und −20 % Störungen).</span>
       <span>Sachbearbeiter (Gottschmolk, Kerner, Schmier, Willig, Brillhelm) managen ihren Bereich: Nur mit ihnen kann man neue Modelle kaufen. Je Stufe −10 % auf Anlagen und Upgrades, −15 % Verschleiß, +10 % Ausstoß. Oben in jedem Bereich melden sie Engpässe.</span>
       <span>Verkaufen (auch „auto“) nimmt nur den Überschuss: Für jede Anlage, die das Material braucht, bleiben 3 Zyklen als Rücklage im Lager liegen.</span>
