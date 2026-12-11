@@ -2,6 +2,7 @@
 (function(){
 "use strict";
 const SAVE_KEY="ecr-chaos-v2";
+const VERSION="1.13";
 const OFFLINE_MAX=4*3600; // höchstens 4 Stunden Offline-Fortschritt
 
 /* ---------- Spieldaten ---------- */
@@ -128,12 +129,19 @@ const upCost=m=>Math.round(TYPES[m.type].cost*0.6*Math.pow(1.55,m.level-1)*(1-ad
 // Verschleiß und Wartung
 const WEAR=0.0006;            // Zustand −0,06 %/s im Betrieb → von 100 % auf 50 % in ca. 14 Min.
 const condSpeed=m=>0.7+0.3*m.cond;   // bei 0 % Zustand läuft die Anlage 30 % langsamer
-const faultRate=m=>0.0006+Math.pow(1-m.cond,2)*0.012; // Störungen pro Sekunde
+const faultRate=m=>(0.0006+Math.pow(1-m.cond,2)*0.012)*genFault(m); // Störungen pro Sekunde
 const maintCost=m=>Math.max(3,Math.round((10+TYPES[m.type].cost*0.06*m.level)*(1-m.cond)));
 const extCost=m=>Math.round(40+TYPES[m.type].cost*0.12*m.level);
 const hireCost=()=>Math.round(120*Math.pow(1.45,Math.max(0,S.workers.length-3)));
 const trainCost=w=>Math.round((w.skill==="gl"?140:90)*Math.pow(1.7,w.level-1));
-function buyCost(type){const n=S.machines.filter(m=>m.type===type).length;return Math.round(TYPES[type].cost*Math.pow(1.8,n)*(1-adminDiscount(TYPES[type].area)));}
+// Pro Bereich nur 2 Anlagen – statt mehr Anlagen kauft man neue Modelle (Generationen)
+const MODELS=["Classic","Plus","Turbo","Pro","X-3000","Quantum"];
+const MODELTXT=["Original von 1987. Läuft, wenn man nett zu ihr ist.","Mit Getränkehalter und deutlich schneller.","Macht Geräusche wie ein Düsenjet. Und ist auch fast so schnell.","Mit Touchscreen. Den keiner bedienen kann. Läuft trotzdem super.","Aus dem Katalog mit den glänzenden Seiten. Störungen? Kennt sie kaum.","Niemand versteht genau, wie sie funktioniert. Auch der Hersteller nicht."];
+const gen=m=>m.gen||1;
+const genSpeed=m=>1+0.7*(gen(m)-1);              // jedes neue Modell +70 % Grundtempo
+const genFault=m=>Math.pow(0.8,gen(m)-1);         // und 20 % weniger Störungen
+const modelName=m=>`${TYPES[m.type].name} ${MODELS[gen(m)-1]}`;
+const modelCost=m=>Math.round(TYPES[m.type].cost*2.5*Math.pow(2.2,gen(m)-1)*(1-adminDiscount(TYPES[m.type].area)));
 // Gruppenleiter eines Bereichs
 const glOf=a=>S.workers.find(w=>w.skill==="gl"&&w.area===a);
 const glDelay=w=>Math.max(2,8-1.5*(w.level-1));            // so lange wartet er, bevor er selbst jemanden schickt
@@ -159,7 +167,7 @@ function areaBoost(area){
 const FAULT_SPEED=0.4; // gestörte Anlagen laufen mit 40 %
 function cycleTime(m){
   const T=TYPES[m.type];
-  let t=T.time/(1+0.3*(m.level-1))/areaBoost(T.area);
+  let t=T.time/(1+0.3*(m.level-1))/genSpeed(m)/areaBoost(T.area);
   if(serverDown()&&m.type!=="server") t*=2;
   if(m.fault) t/=FAULT_SPEED;
   t/=condSpeed(m);
@@ -330,7 +338,10 @@ const ACT={
   up(id){ const m=byId(id); const c=upCost(m); if(S.money<c) return; S.money-=c; m.level++; toast(`${TYPES[m.type].name} auf Stufe ${m.level}`); },
   maint(id){ const m=byId(id); const c=maintCost(m); if(S.money<c||m.fault||m.cond>0.99) return; const before=Math.round(m.cond*100); S.money-=c; m.cond=1;
     toast(`Gewartet, geölt und gut zugeredet: ${before} % → 100 %`); },
-  buy(type){ const c=buyCost(type); if(S.money<c||!admins(TYPES[type].area).length) return; S.money-=c; S.machines.push(mk(type)); log(`Neue Anlage: ${TYPES[type].name}. Die Folie ist noch drauf.`); },
+  model(id){ const m=byId(id); if(!m||gen(m)>=MODELS.length) return; const a=TYPES[m.type].area, ad=admins(a), c=modelCost(m); if(S.money<c||!ad.length) return;
+    S.money-=c; const w=m.fault&&m.fault.worker&&wById(m.fault.worker); if(w) w.job=null;
+    m.gen=gen(m)+1; m.cond=1; m.fault=null; m.state="run"; m.safe=S.t+90;
+    log(`🚚 ${pick(ad).name} hat geliefert: ${modelName(m)}! Die alte kommt in den Keller. Die Folie ist noch drauf.`); },
   send(id){ const [mid,wid]=String(id).split(":"); const m=byId(mid), w=wById(wid); if(!m||!m.fault||m.fault.worker||!w||w.job||w.rest) return;
     assign(m,w); log(`${S.boss}: ${w.name.toUpperCase()}! Ab zum ${TYPES[m.type].name}, aber zackig!`); },
   rest(id){ const w=wById(id); if(!w||w.job||w.rest||resting().length>=roomSeats()) return; w.rest=true; log(`☕ ${w.name} geht in den Pausenraum. ${pick(["Mit Zeitung.","Mit drei Keksen.","Ohne sich abzumelden.","Und nimmt das gute Kissen."])}`); },
@@ -651,7 +662,7 @@ function machineCard(m){
   }
   return `<div class="card ${m.fault?"fault":""}">
     <div class="mhead"><div class="icon">${ICONS[m.type]}</div>
-      <div class="mtitle"><b>${T.name}</b></div>
+      <div class="mtitle"><b>${esc(modelName(m))}</b><span>Modell ${gen(m)} von ${MODELS.length}</span></div>
       <span class="lvl">St. ${m.level}</span></div>
     <div class="flowbox">
       <div class="flow">${Object.keys(T.inp).length?Object.entries(T.inp).map(([k,v])=>`<span class="gchip">${v}× ${GOODS[k].name}</span>`).join('<span class="arrow">+</span>')+'<span class="arrow">→</span>':""}${Object.keys(T.out).length?Object.entries(T.out).map(([k,v])=>`<span class="gchip out">${v}× ${GOODS[k].name}</span>`).join(""):'<span class="gchip out">Netzwerk & Daten</span>'}</div>
@@ -667,6 +678,7 @@ function machineCard(m){
     ${fault}
     <div class="actions">
       ${costBtn("Upgrade",upCost(m),"up",m.id,"primary")}
+      ${gen(m)>=MODELS.length?"":admins(T.area).length?costBtn(`Neues Modell: ${MODELS[gen(m)]}`,modelCost(m),"model",m.id):`<button class="btn" disabled>🔒 Neues Modell: Sachbearbeiter nötig</button>`}
       ${m.fault?"":`<button class="btn" data-act="maint" data-id="${m.id}" data-maint="${m.id}" data-cost="${maintCost(m)}"></button>`}
     </div>
   </div>`;
@@ -741,17 +753,17 @@ function areaView(a){
       ${costBtn("Bauen",A.unlock,"unlock",a,"primary")}</div>`;
   }
   const ms=S.machines.filter(m=>TYPES[m.type].area===a);
-  const types=Object.keys(TYPES).filter(t=>TYPES[t].area===a&&!TYPES[t].unique);
   const staff=S.workers.filter(w=>w.area===a&&w.skill!=="gl"&&!ROAM(w.skill));
   const g=glOf(a), glR=RECRUITS.find(R=>R.skill==="gl"&&R.area===a);
   const roam=S.workers.filter(w=>ROAM(w.skill));
   const ad=admins(a);
   return `<div id="prodpanel">${prodPanel(a)}</div>
     <div class="grid">${ms.map(machineCard).join("")}</div>
-    <div class="section-t">Anlage dazukaufen</div>
-    ${ad.length?`<div class="sub">${esc(ad.map(w=>w.name).join(" und "))} ${ad.length>1?"besorgen":"besorgt"} neue Anlagen${adminDiscount(a)?` und ${ad.length>1?"handeln":"handelt"} <b>${Math.round(adminDiscount(a)*100)} % Rabatt</b> raus (auch auf Upgrades)`:""}.</div>
-    <div class="buyrow" style="margin-top:8px">${types.map(t=>costBtn(`+ ${TYPES[t].name}`,buyCost(t),"buy",t)).join("")}</div>`
-    :`<div class="sub">🔒 Neue Anlagen besorgt der Sachbearbeiter dieses Bereichs. Stell ihn im Team-Tab unter „Bewerber“ ein.</div>`}
+    <div class="section-t">Neue Anlagen-Modelle</div>
+    <div class="sub">Hier stehen nur zwei Anlagen. Mehr passt nicht in die Halle. Dafür kann man sie gegen ein neueres Modell tauschen: jedes Modell läuft <b>+70 % schneller</b>, hat <b>20 % weniger Störungen</b> und kommt mit 100 % Zustand. Die Upgrade-Stufe bleibt erhalten.
+    ${ad.length?`${esc(ad.map(w=>w.name).join(" und "))} ${ad.length>1?"besorgen":"besorgt"} die neuen Modelle${adminDiscount(a)?` und ${ad.length>1?"handeln":"handelt"} <b>${Math.round(adminDiscount(a)*100)} % Rabatt</b> raus (auch auf Upgrades)`:""}.`
+    :`🔒 Neue Modelle besorgt der Sachbearbeiter dieses Bereichs. Stell ihn im Team-Tab unter „Bewerber“ ein.`}</div>
+    <div class="modelrow">${ms.filter(m=>gen(m)<MODELS.length).map(m=>`<div class="sub">Nächstes Modell <b>${esc(TYPES[m.type].name)} ${MODELS[gen(m)]}</b>: ${MODELTXT[gen(m)]}</div>`).join("")}</div>
     <div class="section-t">Gruppenleitung</div>
     <div class="sub">${g?`<b>${esc(g.name)}</b> <span class="tag gl">Gruppenleitung</span> leitet diesen Bereich: +${8*g.level} % Ausstoß, Team hier ermüdet ${Math.round((1-glCalm(a))*100)} % langsamer.
       ${g.auto?"Verteilt Störungen selbst.":"Störungen verteilst du."} ${g.breaks?"Schickt Erschöpfte in die Pause.":""} Einstellen im Team-Tab.`
@@ -798,12 +810,14 @@ function teamView(){
       <b>So läuft's</b>
       <span>Labor: Mischer → Paste, Laminator → Folie. Prüffeld: 1 Paste + 2 Folien → Stack → Prüfstand. Funktionslabor: geprüfte Stacks vermessen bringt am meisten.</span>
       <span>Pausenraum (Team-Tab): Arbeit kostet Energie, müde Leute bringen weniger. Schick sie in die Pause – Plätze und Erholungstempo steigen mit dem Ausbau. Ist die App zu, haben alle Feierabend und erholen sich.</span>
-      <span>Sachbearbeiter (Gottschmolk, Kerner, Schmier, Willig, Brillhelm) managen ihren Bereich: Nur mit ihnen kann man neue Anlagen kaufen. Je Stufe −10 % auf Anlagen und Upgrades, −15 % Verschleiß, +10 % Ausstoß. Oben in jedem Bereich melden sie Engpässe.</span>
+      <span>Jeder Bereich hat genau zwei Anlagen. Schneller wird's durch Upgrades (+30 % je Stufe) und neue Modelle (Classic → Plus → Turbo → Pro → X-3000 → Quantum, je +70 % Tempo und −20 % Störungen).</span>
+      <span>Sachbearbeiter (Gottschmolk, Kerner, Schmier, Willig, Brillhelm) managen ihren Bereich: Nur mit ihnen kann man neue Modelle kaufen. Je Stufe −10 % auf Anlagen und Upgrades, −15 % Verschleiß, +10 % Ausstoß. Oben in jedem Bereich melden sie Engpässe.</span>
       <span>Verkaufen (auch „auto“) nimmt nur den Überschuss: Für jede Anlage, die das Material braucht, bleiben 3 Zyklen als Rücklage im Lager liegen.</span>
       <span>Anlagen verschleißen mit der Zeit (100 % → 50 % in ca. 14 Min.). Schlechter Zustand macht sie bis zu 30 % langsamer und Störungen viel häufiger: bei 100 % etwa alle 28 Min., bei 50 % alle 5 Min., bei 0 % jede Minute. Wartung bringt den Zustand auf 100 % und kostet nur, was fehlt. Während die App zu ist, verschleißen die Anlagen nur ein Viertel so schnell.</span>
       <span>Bei Störungen: Fachkraft schicken, selbst ran (Minispiel) oder teuer die Fremdfirma rufen. Gestörte Anlagen laufen langsamer weiter. Du bist die Schichtleitung und entscheidest, wer welche Störung behebt.</span>
       <span>Gruppenleiter (Limmer im Labor, Krimmer im Prüffeld, Fromme im Funktionslabor) leiten je einen Bereich: +8 % Ausstoß je Stufe, das Team dort ermüdet langsamer. Wenn du willst, verteilen sie Störungen in ihrem Bereich selbst und schicken Erschöpfte in die Pause – das schaltest du an ihrer Karte im Team-Tab ein oder aus.</span>
       <span>Aufträge: Kunden rufen an. Annehmen, liefern, kassieren. Bisher <b class="num">${S.ordersDone}</b> erledigt, <b class="num">${S.ordersFailed}</b> vergeigt.</span>
+      <span>Version ${VERSION}</span>
       <div style="margin-top:8px"><button class="btn" id="resetbtn" data-act="reset" data-id="">Spiel zurücksetzen</button></div>
     </div>`;
 }
@@ -948,6 +962,13 @@ function start(data){
   // Früher war der Spieler fest „Lümmer“ – jetzt gibt jeder seinen eigenen Namen ein, Limmer ist Gruppenleiter
   if(!S.boss||S.boss==="Lümmer") S.boss=""; S.workers=S.workers.filter(w=>w.skill!=="lead"); delete S.autoDispatch;
   for(const m of S.machines) if(m.fault) delete m.fault.prop;
+  // Früher konnte man Anlagen mehrfach kaufen: Doppelte werden zu einem neueren Modell zusammengelegt
+  { const keep={}, gone=new Set();
+    for(const m of S.machines){ const k=keep[m.type]; if(!k){ keep[m.type]=m; continue; }
+      k.gen=Math.min(MODELS.length,gen(k)+1); k.level=Math.max(k.level,m.level); gone.add(m.id); }
+    if(gone.size){ S.machines=S.machines.filter(m=>!gone.has(m.id)); for(const w of S.workers) if(gone.has(w.job)) w.job=null;
+      S.log.unshift(`🚚 Umbau: Doppelte Anlagen wurden gegen neuere Modelle getauscht. Jetzt 2 Anlagen pro Bereich – dafür schneller.`); } }
+  document.getElementById("ver").textContent="v"+VERSION;
   canSave=storageWorks();
   window.claude?.hot?.snapshot?.(()=>({S,uid}));
   if(fromStore&&S.savedAt) catchUp((Date.now()-S.savedAt)/1000);
