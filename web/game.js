@@ -2,7 +2,7 @@
 (function(){
 "use strict";
 const SAVE_KEY="ecr-chaos-v2";
-const VERSION="1.16";
+const VERSION="1.17";
 const OFFLINE_MAX=4*3600; // höchstens 4 Stunden Offline-Fortschritt
 
 /* ---------- Spieldaten ---------- */
@@ -127,7 +127,8 @@ function storageWorks(){ try{ localStorage.setItem("ecr-test","1"); const ok=loc
 const fmt=n=>Math.floor(n).toLocaleString("de-DE")+" €";
 // Feste Preisstaffel: der Preis hängt nur von der Stufe ab und ändert sich nicht von allein
 const STAFFEL=[1,1.5,2,3,4,5,6.5,8,10,12];
-const staffel=l=>l<=STAFFEL.length?STAFFEL[l-1]:STAFFEL[STAFFEL.length-1]+2.5*(l-STAFFEL.length);
+// ab Stufe 10 wird jede Stufe etwas teurer als die vorige (+2,5 und zusätzlich +0,2 je Stufe)
+const staffel=l=>{ if(l<=STAFFEL.length) return STAFFEL[l-1]; const n=l-STAFFEL.length; return STAFFEL[STAFFEL.length-1]+2.5*n+0.1*n*n; };
 const price=x=>Math.max(5,Math.round(x/5)*5);
 const upCost=m=>price(TYPES[m.type].cost*0.6*staffel(m.level)*(1-adminDiscount(TYPES[m.type].area)));
 // Verschleiß und Wartung
@@ -837,7 +838,7 @@ function teamView(){
       <b>So läuft's</b>
       <span>Labor: Mischer → Paste, Laminator → Folie. Prüffeld: 1 Paste + 2 Folien → Stack → Prüfstand. Funktionslabor: geprüfte Stacks vermessen bringt am meisten.</span>
       <span>Pausenraum (Team-Tab): Arbeit kostet Energie, müde Leute bringen weniger. Schick sie in die Pause – Plätze und Erholungstempo steigen mit dem Ausbau. Ist die App zu, haben alle Feierabend und erholen sich.</span>
-      <span>Preise sind fest gestaffelt und ändern sich nicht von allein: Upgrade und Schulung kosten je Stufe das 1 / 1,5 / 2 / 3 / 4 / 5 / 6,5 / 8 / 10 / 12-fache des Grundpreises, danach +2,5 je Stufe. Günstiger wird's nur durch Rabatt der Sachbearbeiter.</span>
+      <span>Preise sind fest gestaffelt und ändern sich nicht von allein: Upgrade und Schulung kosten je Stufe das 1 / 1,5 / 2 / 3 / 4 / 5 / 6,5 / 8 / 10 / 12-fache des Grundpreises, danach wird jeder Schritt etwas größer (+2,6, +2,8, +3,0 … das Grundpreis-Fache). Günstiger wird's nur durch Rabatt der Sachbearbeiter.</span>
       <span>Jeder Bereich hat genau zwei Anlagen. Schneller wird's durch Upgrades (+30 % je Stufe) und neue Modelle (Classic → Plus → Turbo → Pro → X-3000 → Quantum, je +70 % Tempo und −20 % Störungen).</span>
       <span>Sachbearbeiter (Gottschmolk, Kerner, Schmier, Willig, Brillhelm) managen ihren Bereich: Nur mit ihnen kann man neue Modelle kaufen. Je Stufe −10 % auf Anlagen und Upgrades, −15 % Verschleiß, +10 % Ausstoß. Oben in jedem Bereich melden sie Engpässe.</span>
       <span>Verkaufen (auch „auto“) nimmt nur den Überschuss: Für jede Anlage, die das Material braucht, bleiben 3 Zyklen als Rücklage im Lager liegen.</span>
