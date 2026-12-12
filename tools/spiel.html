@@ -196,7 +196,7 @@ nav.bottom .dot{position:absolute;top:4px;right:calc(50% - 20px);width:9px;heigh
 (function(){
 "use strict";
 const SAVE_KEY="ecr-chaos-v2";
-const VERSION="1.15";
+const VERSION="1.16";
 const OFFLINE_MAX=4*3600; // höchstens 4 Stunden Offline-Fortschritt
 
 /* ---------- Spieldaten ---------- */
@@ -433,8 +433,14 @@ function step(dt){
     m.cond=Math.max(0,m.cond-WEAR*dt*(offline?0.25:1)*adminWear(T.area));
     maybeFault(m,dt);
     if(m.prog>=1){
-      m.prog=0;
-      for(const k in T.out) S.stock[k]+=T.out[k];
+      // Schnelle Anlagen schaffen mehrere Zyklen pro Takt: alle zählen (vorher nur einer → max. 600/min)
+      const n=Math.floor(m.prog);                 // fertige Zyklen; der erste war schon bezahlt
+      let pay=n;                                  // n−1 weitere fertige + 1 neuer laufender Zyklus
+      for(const k in T.inp) pay=Math.min(pay,Math.floor(S.stock[k]/T.inp[k]));
+      for(const k in T.inp) S.stock[k]-=T.inp[k]*pay;
+      const made=Math.min(n,1+pay);
+      for(const k in T.out) S.stock[k]+=T.out[k]*made;
+      m.prog=pay>=n?m.prog-n:0;                   // reicht das Material nicht, wartet die Anlage
     }
   }
   if(!offline){ orderStep(dt); eventStep(dt); photoStep(dt); glBreaks(); }
@@ -1108,7 +1114,7 @@ function update(){
   for(const m of S.machines){
     const p=document.querySelector(`[data-prog="${m.id}"]`); if(!p) continue;
     p.style.width=(m.prog*100)+"%";
-    document.querySelector(`[data-ct="${m.id}"]`).textContent=cycleTime(m).toFixed(1)+"s";
+    document.querySelector(`[data-ct="${m.id}"]`).textContent=(c=>c<0.1?Math.round(1/c).toLocaleString("de-DE")+"/s":c.toFixed(1)+"s")(cycleTime(m));
     const c=document.querySelector(`[data-cond="${m.id}"]`);
     c.style.width=(m.cond*100)+"%";
     c.style.background=m.cond>.6?"var(--ok)":m.cond>.3?"var(--warn)":"var(--bad)";
