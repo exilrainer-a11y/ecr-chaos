@@ -2,7 +2,7 @@
 (function(){
 "use strict";
 const SAVE_KEY="ecr-chaos-v2";
-const VERSION="1.18";
+const VERSION="1.19";
 const OFFLINE_MAX=4*3600; // höchstens 4 Stunden Offline-Fortschritt
 
 /* ---------- Spieldaten ---------- */
@@ -61,6 +61,7 @@ const NAVICONS={
   labor:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 3h6M10 3v6l-5 10a1.5 1.5 0 0 0 1.3 2h11.4a1.5 1.5 0 0 0 1.3-2l-5-10V3"/></svg>',
   pruef:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="15" width="16" height="4"/><rect x="4" y="9" width="16" height="4"/><path d="M8 5l2 2 4-4"/></svg>',
   funk:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17a9 9 0 0 1 18 0"/><path d="M12 17l4-6"/></svg>',
+  karriere:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4M12 14v4M8 21h8"/></svg>',
   team:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.5a5 5 0 0 1 6 5"/></svg>'
 };
 // Bewerber, die man freischalten und einstellen kann
@@ -173,7 +174,7 @@ function areaBoost(area){
 const FAULT_SPEED=0.4; // gestörte Anlagen laufen mit 40 %
 function cycleTime(m){
   const T=TYPES[m.type];
-  let t=T.time/(1+0.3*(m.level-1))/genSpeed(m)/areaBoost(T.area);
+  let t=T.time/(1+0.3*(m.level-1))/genSpeed(m)/areaBoost(T.area)/globalBoost();
   if(serverDown()&&m.type!=="server") t*=2;
   if(m.fault) t/=FAULT_SPEED;
   t/=condSpeed(m);
@@ -188,12 +189,13 @@ const BREAK_ITEMS=["Kaffeemaschine (meistens kaputt)","Durchgesessenes Sofa","Ki
 const roomSeats=()=>1+S.room;                                   // Stufe 1: 2 Plätze
 const roomRegen=()=>0.006*(1+0.3*(S.room-1))*(S.ev&&S.ev.coffee?0.5:1); // pro Sekunde (Stufe 1: 0 → 100 % in ca. 3 Min.)
 const roomCost=()=>Math.round(250*Math.pow(1.8,S.room-1));
-const resting=()=>S.workers.filter(w=>w.rest);
+const resting=()=>S.workers.filter(w=>w.rest&&!w.vac);
 const eff=w=>w.rest?0:(w.en<0.2?0.3:0.4+0.6*w.en);              // wie viel der Bonus gerade bringt
 const repairRate=(w,kind)=>(w.skill===kind?14:4)*(1+0.35*(w.level-1))*(0.5+0.5*w.en);
 function workerStep(dt){
   for(const w of S.workers){
     if(w.en===undefined){ w.en=1; w.rest=false; }
+    if(w.vac){ if(S.t>=w.vac){ w.vac=0; w.rest=false; w.en=1; w.tired=false; w.level++; log(`🏖 ${w.name} ist braungebrannt aus dem Urlaub zurück: 100 % Energie und +1 Stufe!`); } continue; }
     if(offline){ w.en=Math.min(1,w.en+0.002*dt); w.rest=false; continue; } // App zu = Feierabend, alle erholen sich
     if(w.rest){
       w.en=Math.min(1,w.en+roomRegen()*dt);
@@ -209,7 +211,7 @@ function workerStep(dt){
 /* ---------- Simulation ---------- */
 function log(msg){ if(offline) return; S.log.unshift(msg); S.log.length=Math.min(S.log.length,6); dirty=true; }
 function hasInputs(m){const inp=TYPES[m.type].inp; for(const k in inp) if(S.stock[k]<inp[k]) return false; return true;}
-function earn(v){S.money+=v; if(!offline) S.earned.push([S.t,v]);}
+function earn(v){S.money+=v; if(S.stats) S.stats.earned+=v; if(!offline) S.earned.push([S.t,v]);}
 
 // Rücklage: so viel bleibt für nachgelagerte Anlagen liegen (3 Zyklen je Anlage, die das Material braucht)
 function reserve(k){ let n=0; for(const m of S.machines){ const need=TYPES[m.type].inp[k]; if(need) n+=need*3; } return n; }
@@ -246,11 +248,11 @@ function step(dt){
       for(const k in T.inp) pay=Math.min(pay,Math.floor(S.stock[k]/T.inp[k]));
       for(const k in T.inp) S.stock[k]-=T.inp[k]*pay;
       const made=Math.min(n,1+pay);
-      for(const k in T.out) S.stock[k]+=T.out[k]*made;
+      for(const k in T.out){ S.stock[k]+=T.out[k]*made; S.stats.made[k]=(S.stats.made[k]||0)+T.out[k]*made; }
       m.prog=pay>=n?m.prog-n:0;                   // reicht das Material nicht, wartet die Anlage
     }
   }
-  if(!offline){ orderStep(dt); eventStep(dt); photoStep(dt); glBreaks(); }
+  if(!offline){ orderStep(dt); eventStep(dt); photoStep(dt); glBreaks(); choiceStep(dt); quirkStep(dt); }
   // Auto-Verkauf nimmt nur den Überschuss – die Rücklage für die nächste Anlage bleibt im Lager
   for(const k in S.auto){ const n=surplus(k); if(S.auto[k]&&n>0){ earn(n*GOODS[k].price); S.stock[k]-=n; } }
   while(S.earned.length&&S.earned[0][0]<S.t-60) S.earned.shift();
@@ -291,6 +293,7 @@ function finishRepair(m,how){
   const f=m.fault;
   const w=f&&S.workers.find(x=>x.id===f.worker);
   if(w){ w.job=null; if(!how) log(`✔ ${w.name}: ${pick(QUOTES[w.skill]||QUOTES.prod)}`); }
+  S.stats.fixed++; if(how==="self") S.stats.self++;
   m.fault=null; m.state="run"; m.safe=S.t+90; m.cond=Math.max(m.cond,how==="self"?0.75:0.55);
   dirty=true;
 }
@@ -357,12 +360,12 @@ const ACT={
   send(id){ const [mid,wid]=String(id).split(":"); const m=byId(mid), w=wById(wid); if(!m||!m.fault||m.fault.worker||!w||w.job||w.rest) return;
     assign(m,w); log(`${S.boss}: ${w.name.toUpperCase()}! Ab zum ${TYPES[m.type].name}, aber zackig!`); },
   rest(id){ const w=wById(id); if(!w||w.job||w.rest||resting().length>=roomSeats()) return; w.rest=true; log(`☕ ${w.name} geht in den Pausenraum. ${pick(["Mit Zeitung.","Mit drei Keksen.","Ohne sich abzumelden.","Und nimmt das gute Kissen."])}`); },
-  work(id){ const w=wById(id); if(!w||!w.rest) return; w.rest=false; w.tired=w.en<0.2; log(`${S.boss}: ${w.name}, Pause ist vorbei!`); },
+  work(id){ const w=wById(id); if(!w||!w.rest||w.vac) return; w.rest=false; w.tired=w.en<0.2; log(`${S.boss}: ${w.name}, Pause ist vorbei!`); },
   room(){ const c=roomCost(); if(S.money<c||S.room>=BREAK_ITEMS.length) return; S.money-=c; S.room++; log(`🛋 Pausenraum ausgebaut: ${BREAK_ITEMS[S.room-1]}. Jetzt ${roomSeats()} Plätze.`); },
   photo(){ if(S.photo) openPhoto(); },
   photoNo(){ if(mini&&mini.kind==="offer") closeModal(); if(S.photo){ log(`Schleckes packt die Kamera wieder weg. ${STAR} atmet auf.`); S.photo=null; S.photoCd=240; } },
   goto(a){ S.tab=a; window.scrollTo(0,0); },
-  ext(id){ const m=byId(id); if(!m.fault) return; const c=extCost(m); if(S.money<c) return; S.money-=c;
+  ext(id){ const m=byId(id); if(!m.fault) return; const c=extCost(m); if(S.money<c) return; S.money-=c; S.stats.ext++;
     const w=m.fault.worker&&S.workers.find(x=>x.id===m.fault.worker); if(w) w.job=null;
     m.fault=null; m.state="run"; m.safe=S.t+90; m.cond=Math.max(m.cond,0.7); log(`Fremdfirma kam, guckte, schrieb eine Rechnung über ${fmt(c)}. Läuft.`); },
   tap(id){ const m=byId(id); if(m.fault){ m.fault.prog+=7; if(m.fault.prog>=100) finishRepair(m);} },
@@ -379,6 +382,20 @@ const ACT={
     <button class="btn danger bigbtn" data-act="resetyes" data-id="">Ja, alles neu anfangen</button><button class="btn" data-act="close" data-id="">Abbrechen</button>`); },
   resetyes(){ S=newGame(); fixState(); closeModal(); dirty=true; window.scrollTo(0,0); toast("Neues Spiel gestartet"); },
   close(){ closeModal(); },
+  claim(i){ const g=S.goals[+i]; if(!g||!g.ready) return; earn(g.money); addRep(g.rep); log(`🏅 Ziel geschafft: ${goalTxt(g)} (+${fmt(g.money)}, +${g.rep} Ruf)`); toast(`+${fmt(g.money)} · +${g.rep} Ruf`);
+    S.goals.splice(+i,1); fillGoals(); },
+  choose(i){ const d=S.choice; if(!d) return; const C=CHOICES[d.id], o=C&&C.opts(d)[+i]; if(!o) return; if(o.cost&&S.money<o.cost){ toast("Dafür reicht das Geld nicht"); return; }
+    if(o.cost) S.money-=o.cost; S.choice=null; S.choiceCd=180+Math.random()*120; const res=o.run(); log(`${C.title.split(" ")[0]} ${res}`);
+    mini={kind:"choiceRes",over:true}; showModal(`<h2>${C.title}</h2><p class="says">${esc(res)}</p><button class="btn primary bigbtn" data-act="close" data-id="">Weiter</button>`); },
+  sellwerk(){ if(!canSell()) return; const g=saleXp(); mini={kind:"sell",over:true};
+    showModal(`<h2>🏭 Werk verkaufen?</h2><p>Die Mega-Konzern AG bietet dir einen Haufen Aktien. Du fängst mit einem neuen, kleinen Werk von vorn an.</p>
+      <p>Du bekommst <b>+${g} Chaos-Erfahrung</b>. Danach läuft alles <b>+${Math.round((S.meta.xp+g)*XP_PER*100)} % schneller</b> – für immer. Startgeld: <b>${fmt(150+100*(S.meta.sales+1))}</b>.</p>
+      <p>Geld, Anlagen, Leute, Rang und Ziele fangen neu an. Dein Name bleibt.</p>
+      <button class="btn danger bigbtn" data-act="sellyes" data-id="">Verkaufen und neu anfangen</button><button class="btn" data-act="close" data-id="">Doch nicht</button>`); },
+  sellyes(){ if(!canSell()) return; const meta={xp:S.meta.xp+saleXp(),sales:S.meta.sales+1}; const keep={boss:S.boss,pid:S.pid,helped:S.helped,thx:S.thx,thxDay:S.thxDay};
+    S=newGame(); Object.assign(S,keep); S.meta=meta; S.money=150+100*meta.sales; fixState();
+    S.log.unshift(`🏭 Werk verkauft! Neues Werk, neues Chaos. Chaos-Erfahrung: ${meta.xp} (+${Math.round(meta.xp*XP_PER*100)} % Tempo).`);
+    closeModal(); dirty=true; window.scrollTo(0,0); },
   showwerk(){ showLink("🏭 Werk zeigen","Schick diesen Link an andere Spieler. Sie sehen dein Werk, wie es jetzt gerade ist, und können dir einmal am Tag helfen.",linkBase()+"#besuch="+b64e(snapshot())); },
   visitopen(){ const i=document.getElementById("visitin"); if(!openLink(i&&i.value)) toast("Das ist kein Besuchs- oder Dankeschön-Link."); else if(i) i.value=""; },
   help(k){ if(!visit||!HELPS[k]||visit.p===S.pid) return; const gn=document.getElementById("guestname"); if(gn){ const v=gn.value.trim(); if(!v){ gn.focus(); toast("Bitte erst deinen Namen eintragen"); return; } S.boss=v; } S.helped=S.helped||{}; S.helped[visit.p]=today();
@@ -810,7 +827,7 @@ function teamView(){
     const bg=isLead?"var(--accent)":`var(--${w.skill})`;
     return `<div class="card worker"><div class="mhead">
       <div class="icon" style="background:${bg};color:${fg}">${esc(initials(w.name))}</div>
-      <div class="mtitle"><input class="wname" id="wn${w.id}" data-wname="${w.id}" value="${esc(w.name)}" aria-label="Name" maxlength="24"><span><span class="tag ${w.skill}">${SKILLS[w.skill]}</span> · ${isLead?(w.rest?"☕ im Pausenraum":`leitet ${AREAS[w.area].name}`):job?`repariert ${TYPES[job.type].name}`:w.rest?"☕ im Pausenraum":w.en<0.2?"erschöpft":"bereit"}</span></div>
+      <div class="mtitle"><input class="wname" id="wn${w.id}" data-wname="${w.id}" value="${esc(w.name)}" aria-label="Name" maxlength="24"><span><span class="tag ${w.skill}">${SKILLS[w.skill]}</span> · ${isLead?(w.rest?"☕ im Pausenraum":`leitet ${AREAS[w.area].name}`):job?`repariert ${TYPES[job.type].name}`:w.vac?"🏖 im Urlaub":w.rest?"☕ im Pausenraum":w.en<0.2?"erschöpft":"bereit"}</span></div>
       <span class="lvl">St. ${w.level}</span></div>
       ${isLead?`<div class="wrow">Leitet <b>${AREAS[w.area].name}</b> · +${8*w.level} % Ausstoß · Team dort ermüdet bis zu ${Math.round(Math.min(0.6,0.2*w.level)*100)} % langsamer</div>
         <div class="swrap"><label><input type="checkbox" id="gla${w.id}" data-glauto="${w.id}" ${w.auto?"checked":""}> Darf Störungen selbst verteilen</label><span>schickt nach <b class="num">${glDelay(w).toFixed(1).replace(".",",")} s</b> die passende Fachkraft (nur wenn sie frei und fit ist)</span></div>
@@ -819,7 +836,7 @@ function teamView(){
         :`<div class="wrow">Bereich <select id="wa${w.id}" data-warea="${w.id}">${opts(areasOpen,w.area)}</select></div>`}
       <div class="barrow"><span>Energie</span><div class="bar"><i data-en="${w.id}"></i></div><span class="num" data-enn="${w.id}"></span></div>
       <div class="actions">${costBtn("Schulung",trainCost(w),"train",w.id,"primary")}
-        ${w.rest?`<button class="btn" data-act="work" data-id="${w.id}">Zurück an die Arbeit</button>`
+        ${w.vac?`<button class="btn" disabled>🏖 noch ${Math.max(0,Math.ceil(w.vac-S.t))} s Urlaub</button>`:w.rest?`<button class="btn" data-act="work" data-id="${w.id}">Zurück an die Arbeit</button>`
           :`<button class="btn" data-act="rest" data-id="${w.id}" ${w.job||resting().length>=roomSeats()?"disabled":""}>☕ In die Pause</button>`}</div></div>`;
   }).join("");
   const besuch=`<div class="section-t">Besuch</div>
@@ -847,6 +864,8 @@ function teamView(){
       <span>Verkaufen (auch „auto“) nimmt nur den Überschuss: Für jede Anlage, die das Material braucht, bleiben 3 Zyklen als Rücklage im Lager liegen.</span>
       <span>Anlagen verschleißen mit der Zeit (100 % → 50 % in ca. 14 Min.). Schlechter Zustand macht sie bis zu 30 % langsamer und Störungen viel häufiger: bei 100 % etwa alle 28 Min., bei 50 % alle 5 Min., bei 0 % jede Minute. Wartung bringt den Zustand auf 100 % und kostet nur, was fehlt. Während die App zu ist, verschleißen die Anlagen nur ein Viertel so schnell.</span>
       <span>Bei Störungen: Fachkraft schicken, selbst ran (Minispiel) oder teuer die Fremdfirma rufen. Gestörte Anlagen laufen langsamer weiter. Du bist die Schichtleitung und entscheidest, wer welche Störung behebt.</span>
+      <span>Karriere-Tab: Erfülle Ziele für Geld und Ruf. Mit Ruf steigst du auf (Abteilungsleitung, Werkleitung, Geschäftsführung, Vorstand) – jeder Rang macht alles schneller. Ab Werkleitung kannst du das Werk verkaufen: Neustart mit Chaos-Erfahrung, je +5 % Tempo für immer.</span>
+      <span>Zwischendurch musst du Entscheidungen treffen (Audit, Großkunde, Wünsche der Leute …). Und deine Leute haben so ihre Macken – Schleckes verkostet Paste, Miller haut gegen Anlagen, Willig sagt Aufträge einfach zu.</span>
       <span>Besuch: Im Team-Tab „Mein Werk zeigen“ erzeugt einen Link mit einer Momentaufnahme deines Werks. Wer ihn öffnet, sieht dein Werk und kann einmal am Tag helfen (Kuchen, mit anpacken oder Kunden empfehlen). Den Dankeschön-Link, den du zurückbekommst, öffnest du oder fügst ihn im Team-Tab ein. Es geht nichts an einen Server.</span>
       <span>Gruppenleiter (Limmer im Labor, Krimmer im Prüffeld, Fromme im Funktionslabor) leiten je einen Bereich: +8 % Ausstoß je Stufe, das Team dort ermüdet langsamer. Wenn du willst, verteilen sie Störungen in ihrem Bereich selbst und schicken Erschöpfte in die Pause – das schaltest du an ihrer Karte im Team-Tab ein oder aus.</span>
       <span>Aufträge: Kunden rufen an. Annehmen, liefern, kassieren. Bisher <b class="num">${S.ordersDone}</b> erledigt, <b class="num">${S.ordersFailed}</b> vergeigt.</span>
@@ -885,19 +904,20 @@ function render(){
   const t=S.tab;
   const head= t==="team"
     ? `<div class="areahead"><div><h1>Team</h1><div class="sub">Schichtleitung: <input class="wname" style="display:inline;width:9em" id="bossname" data-boss="1" value="${esc(S.boss)}" aria-label="Dein Name" maxlength="24"> (du) · ${S.workers.length} Leute · Namen antippen zum Ändern</div></div></div>`
+    : t==="karriere"?`<div class="areahead"><div><h1>Karriere</h1><div class="sub">Ziele erfüllen, Ruf sammeln, aufsteigen</div></div></div>`
     : `<div class="areahead"><div><h1>${AREAS[t].name}</h1><div class="sub">${AREAS[t].sub}</div></div></div>`;
   const tick=(canSave?"":`<div class="order offer"><b>⚠ Hier kann der Spielstand nicht gespeichert werden.</b><div class="sub">Dieser Browser oder diese Ansicht blockiert den Speicher (z. B. privates Fenster oder App-Vorschau). Öffne das Spiel unter exilrainer-a11y.github.io/ecr-chaos in Safari oder Chrome.</div></div>`)
     +`<div class="ticker" id="ticker">${esc(S.log[0]||"")}</div>`;
-  $main.innerHTML=head+tick+pendingCard()+photoCard()+orderCard()+(t==="team"?teamView():areaView(t));
+  $main.innerHTML=head+tick+goalBanner()+pendingCard()+photoCard()+orderCard()+(t==="team"?teamView():t==="karriere"?careerView():areaView(t));
   renderNav(); renderStock(); renderEvent(); update();
 }
 function renderEvent(){
   document.getElementById("eventbar").innerHTML=S.ev?`<div class="event ${S.ev.good?"good":""}">${esc(S.ev.txt)} <span class="num">${S.ev.mult>1?"+":"−"}${Math.round(Math.abs(S.ev.mult-1)*100)} % · <span data-evleft></span></span></div>`:"";
 }
 function renderNav(){
-  const tabs=[["labor","Labor"],["pruef","Prüffeld"],["funk","Funktion"],["team","Team"]];
+  const tabs=[["labor","Labor"],["pruef","Prüffeld"],["funk","Funktion"],["team","Team"],["karriere","Karriere"]];
   document.getElementById("nav").innerHTML=tabs.map(([k,l])=>{
-    const alarm=k==="team"?S.workers.some(w=>!w.rest&&w.en<0.2):S.machines.some(m=>m.fault&&TYPES[m.type].area===k);
+    const alarm=k==="karriere"?S.goals.some(g=>g.ready):k==="team"?S.workers.some(w=>!w.rest&&w.en<0.2):S.machines.some(m=>m.fault&&TYPES[m.type].area===k);
     return `<button data-act="tab" data-id="${k}" aria-current="${S.tab===k}">${alarm?'<span class="dot"></span>':""}${NAVICONS[k]}${l}</button>`;
   }).join("");
 }
@@ -909,6 +929,8 @@ function renderStock(){
 }
 function update(){
   document.getElementById("money").textContent=fmt(S.money);
+  document.querySelectorAll("[data-gp]").forEach(el=>{ const g=S.goals[+el.dataset.gp]; if(!g) return; const pr=Math.min(g.n,goalProg(g)); el.style.width=(pr/g.n*100)+"%";
+    const t=document.querySelector(`[data-gpn="${el.dataset.gp}"]`); if(t) t.textContent=`${Math.floor(pr).toLocaleString("de-DE")}/${g.n.toLocaleString("de-DE")}`; });
   const per=S.earned.reduce((a,b)=>a+b[1],0)*(60/Math.max(20,Math.min(60,S.t)));
   document.getElementById("rate").textContent=`+${fmt(per)}/min`;
   document.querySelectorAll("[data-stock]").forEach(el=>el.textContent=S.stock[el.dataset.stock]);
@@ -983,6 +1005,214 @@ function catchUp(sec){
   S.log.unshift(`Willkommen zurück! In ${dur} wurden ${fmt(S.money-res.money0)} verdient.`);
 }
 
+/* ---------- Karriere: Ruf, Ränge, Ziele, Werk verkaufen ---------- */
+const RANKS=[
+  {name:"Schichtleitung",rep:0,boost:0,txt:""},
+  {name:"Abteilungsleitung",rep:12,boost:0.05,txt:"Eigener Parkplatz! Direkt neben dem Altpapier-Container."},
+  {name:"Werkleitung",rep:35,boost:0.10,txt:"Du darfst jetzt das Werk verkaufen. Und den Kaffee umsonst trinken."},
+  {name:"Geschäftsführung",rep:80,boost:0.18,txt:"Eigenes Büro mit Fenster. Das Fenster geht nicht auf."},
+  {name:"Vorstand",rep:160,boost:0.30,txt:"Ganz oben. Niemand weiß genau, was du jetzt eigentlich machst. Du auch nicht."}];
+const rankIdx=()=>{ let i=0; RANKS.forEach((x,k)=>{ if(S.rep>=x.rep) i=k; }); return i; };
+const XP_PER=0.05;                                         // jede Chaos-Erfahrung: +5 % Tempo für immer
+const globalBoost=()=>(1+RANKS[rankIdx()].boost)*(1+XP_PER*(S.meta?S.meta.xp:0));
+const saleXp=()=>Math.floor(Math.sqrt((S.stats?S.stats.earned:0)/20000));
+const canSell=()=>rankIdx()>=2&&saleXp()>=1;
+const incomePM=()=>S.earned.reduce((a,b)=>a+b[1],0);
+function niceNum(x){ x=Math.max(1,x); if(x<100) return Math.round(x); const q=Math.pow(10,Math.floor(Math.log10(x))-1); return Math.round(x/q)*q; }
+function addRep(n){ S.rep=Math.max(0,(S.rep||0)+n); if(rankIdx()>(S.rankSeen||0)){ S.rankSeen=rankIdx(); S.rankPopup=true; } dirty=true; }
+function addFault(m,kind){ if(!m||m.fault) return; m.fault={kind,txt:pick(FAULTTEXT[kind]),prog:0,worker:null,t0:S.t}; m.state="fault"; dirty=true; }
+const areasOpen=()=>Object.values(S.unlocked).filter(Boolean).length;
+
+// Ziele: immer drei gleichzeitig, passend zum Spielstand
+const GOALREP={make:2,earn:2,fix:2,noext:3,self:3,orders:3,level:2,model:4,hire:2,unlock:4,room:2};
+function goalPool(){
+  const P=[], lv=rankIdx();
+  for(const k in GOODS){ const m=S.machines.find(x=>x.type===GOODS[k].src); if(!m) continue;
+    P.push({type:"make",k,n:niceNum(Math.max(20,60/cycleTime(m)*(4+lv)))}); }
+  P.push({type:"earn",n:niceNum(Math.max(500,incomePM()*(5+lv)))});
+  P.push({type:"fix",n:3+lv});
+  P.push({type:"noext",n:4+lv});
+  P.push({type:"self",n:2+Math.floor(lv/2)});
+  P.push({type:"orders",n:2+Math.floor(lv/2)});
+  for(const m of S.machines){ P.push({type:"level",id:m.id,n:m.level+2+lv});
+    if(gen(m)<MODELS.length) P.push({type:"model",id:m.id,n:gen(m)+1}); }
+  const R=RECRUITS.find(x=>!S.hired.includes(x.name)&&x.req()); if(R) P.push({type:"hire",k:R.name,n:1});
+  const A=["pruef","funk"].find(a=>!S.unlocked[a]); if(A) P.push({type:"unlock",k:A,n:1});
+  if(S.room<BREAK_ITEMS.length) P.push({type:"room",n:S.room+1});
+  return P;
+}
+function goalTxt(g){ const m=g.id&&byId(g.id);
+  return {make:`Produziere ${g.n.toLocaleString("de-DE")}× ${GOODS[g.k]?GOODS[g.k].name:""}`,earn:`Verdiene ${fmt(g.n)}`,fix:`Lass ${g.n} Störungen reparieren`,
+    noext:`Lass ${g.n} Störungen reparieren, ohne die Fremdfirma zu rufen`,self:`Repariere ${g.n} Störungen selbst (Minispiel)`,orders:`Erledige ${g.n} Kundenaufträge`,
+    level:m?`Bring den ${TYPES[m.type].name} auf Stufe ${g.n}`:"Anlage ausbauen",model:m?`Hol den ${TYPES[m.type].name} ${MODELS[g.n-1]}`:"Neues Modell kaufen",
+    hire:`Stell ${g.k} ein`,unlock:`Bau das ${AREAS[g.k]?AREAS[g.k].name:""} auf`,room:`Bau den Pausenraum aus (${BREAK_ITEMS[g.n-1]||""})`}[g.type]||"?"; }
+function goalCounter(g){ const st=S.stats;
+  return {make:()=>st.made[g.k]||0,earn:()=>st.earned,fix:()=>st.fixed,noext:()=>st.fixed,self:()=>st.self,orders:()=>S.ordersDone}[g.type]; }
+function goalProg(g){
+  const c=goalCounter(g); if(c) return Math.max(0,c()-g.base);
+  const m=g.id&&byId(g.id);
+  if(g.type==="level") return m?m.level:0;
+  if(g.type==="model") return m?gen(m):0;
+  if(g.type==="hire") return S.hired.includes(g.k)?1:0;
+  if(g.type==="unlock") return S.unlocked[g.k]?1:0;
+  if(g.type==="room") return S.room;
+  return 0;
+}
+const goalKey=g=>g.type+":"+(g.k||"")+":"+(g.id||"");
+function newGoal(){
+  const have=new Set(S.goals.map(goalKey)), types=new Set(S.goals.map(g=>g.type));
+  let pool=goalPool().filter(g=>!have.has(goalKey(g)));
+  const fresh=pool.filter(g=>!types.has(g.type)); if(fresh.length) pool=fresh;
+  const g=pick(pool); if(!g) return null;
+  const c=goalCounter(g); g.base=c?c():0; g.ext0=S.stats.ext;
+  g.money=niceNum(Math.max(100*(1+areasOpen()),incomePM()*2.5)); g.rep=GOALREP[g.type]||2;
+  return g;
+}
+function fillGoals(){ S.goals=(S.goals||[]).filter(g=>g.type!=="level"&&g.type!=="model"||byId(g.id)); while(S.goals.length<3){ const g=newGoal(); if(!g) break; S.goals.push(g); } }
+// läuft jede Sekunde: fertige Ziele melden, „ohne Fremdfirma“ bei Fremdfirma neu starten
+function goalsCheck(){
+  for(const g of S.goals){
+    if(g.type==="noext"&&S.stats.ext!==g.ext0){ g.ext0=S.stats.ext; g.base=S.stats.fixed; g.ready=false; log("🎯 Fremdfirma gerufen – das Ziel „ohne Fremdfirma“ fängt von vorn an."); }
+    if(!g.ready&&goalProg(g)>=g.n){ g.ready=true; log(`🎯 Ziel erreicht: ${goalTxt(g)}! Belohnung im Karriere-Tab abholen.`); dirty=true; }
+  }
+}
+function careerView(){
+  const ri=rankIdx(), R=RANKS[ri], N=RANKS[ri+1];
+  const repBar=N?Math.min(100,(S.rep-R.rep)/(N.rep-R.rep)*100):100;
+  const goals=S.goals.map((g,i)=>{ const pr=Math.min(g.n,goalProg(g));
+    return `<div class="order ${g.ready?"offer":""}"><div class="ohead"><b>${g.ready?"✅ ":"🎯 "}${esc(goalTxt(g))}</b><span class="num">${fmt(g.money)} · +${g.rep} Ruf</span></div>
+      <div class="barrow"><span>Stand</span><div class="bar"><i data-gp="${i}" style="width:${pr/g.n*100}%"></i></div><span class="num" data-gpn="${i}">${pr.toLocaleString("de-DE")}/${g.n.toLocaleString("de-DE")}</span></div>
+      ${g.ready?`<button class="btn primary bigbtn" data-act="claim" data-id="${i}">Belohnung abholen</button>`:""}</div>`; }).join("");
+  const xp=S.meta.xp, gain=saleXp();
+  return `<div class="prod"><h2>🏆 ${R.name}</h2>
+      <div class="lead">${esc(S.boss||"Du")} · Ruf <b class="num">${S.rep}</b>${N?` · nächster Rang: <b>${N.name}</b> ab ${N.rep} Ruf`:" · höchster Rang erreicht"}</div>
+      <div class="barrow"><span>Ruf</span><div class="bar"><i style="width:${repBar}%"></i></div><span class="num">${N?`${S.rep}/${N.rep}`:"max"}</span></div>
+      <div class="prow"><span>Rang-Bonus</span><span class="num" style="grid-column:2/-1">+${Math.round(R.boost*100)} % Tempo überall</span></div>
+      ${xp?`<div class="prow"><span>Chaos-Erfahrung</span><span class="num" style="grid-column:2/-1">${xp} → +${Math.round(xp*XP_PER*100)} % Tempo für immer (${S.meta.sales}× Werk verkauft)</span></div>`:""}
+    </div>
+    <div class="section-t">Ziele</div>${goals||`<div class="sub">Gerade keine Ziele. Komisch.</div>`}
+    <div class="section-t">Ränge</div>
+    <div class="card">${RANKS.map((x,k)=>`<div class="prow"><span>${k<=ri?"✅":"🔒"} ${x.name}</span><span class="num" style="grid-column:2/-1">ab ${x.rep} Ruf · +${Math.round(x.boost*100)} % Tempo${k===2?" · Werk verkaufen":""}</span></div>`).join("")}
+      <div class="sub">Ruf gibt's für Ziele und manche Entscheidungen. Schlechte Entscheidungen kosten Ruf.</div></div>
+    <div class="section-t">Werk verkaufen</div>
+    <div class="card"><div class="sub">Ein Konzern kauft dein Werk. Du fängst mit neuem Werk von vorn an, behältst aber deinen Namen und sammelst <b>Chaos-Erfahrung</b>: jede bringt <b>+${Math.round(XP_PER*100)} % Tempo für immer</b>. Je mehr du in dieser Runde verdient hast, desto mehr Erfahrung gibt's.</div>
+      <div class="prow"><span>Verdient in dieser Runde</span><span class="num" style="grid-column:2/-1">${fmt(S.stats.earned)}</span></div>
+      <div class="prow"><span>Erfahrung beim Verkauf</span><span class="num" style="grid-column:2/-1">+${gain} (dann +${Math.round((xp+gain)*XP_PER*100)} % Tempo)</span></div>
+      <div class="actions">${canSell()?`<button class="btn danger" data-act="sellwerk" data-id="">Werk verkaufen…</button>`:`<button class="btn" disabled>🔒 ${rankIdx()<2?"ab Rang Werkleitung":"erst mehr verdienen"}</button>`}</div></div>
+    <div class="section-t">Statistik</div>
+    <div class="card"><div class="prow"><span>Störungen repariert</span><span class="num" style="grid-column:2/-1">${S.stats.fixed} (selbst: ${S.stats.self}, Fremdfirma: ${S.stats.ext})</span></div>
+      <div class="prow"><span>Aufträge</span><span class="num" style="grid-column:2/-1">${S.ordersDone} erledigt, ${S.ordersFailed} vergeigt</span></div>
+      <div class="prow"><span>Produziert</span><span class="num" style="grid-column:2/-1">${Object.keys(GOODS).filter(k=>S.stats.made[k]).map(k=>`${Math.floor(S.stats.made[k]).toLocaleString("de-DE")}× ${GOODS[k].name}`).join(", ")||"noch nichts"}</span></div></div>`;
+}
+function goalBanner(){
+  if(S.tab==="karriere"||!S.goals.some(g=>g.ready)) return "";
+  return `<div class="order offer"><div class="ohead"><b>🎯 Ziel erreicht!</b><button class="btn primary" data-act="goto" data-id="karriere">Belohnung abholen →</button></div></div>`;
+}
+function rankOffer(){
+  if(!S.rankPopup||!$modal.hidden) return; S.rankPopup=false;
+  const R=RANKS[rankIdx()]; mini={kind:"rank",over:true};
+  showModal(`<h2>🎉 Beförderung!</h2><p>Du bist jetzt <b>${R.name}</b>.</p><p class="says">${esc(R.txt)}</p><p>Bonus: <b>+${Math.round(R.boost*100)} % Tempo</b> in allen Bereichen.</p><button class="btn primary bigbtn" data-act="close" data-id="">Weiter</button>`);
+}
+
+/* ---------- Entscheidungen ---------- */
+const wName=n=>S.workers.find(w=>w.name===n);
+const someone=(name,skill,fb)=>(wName(name)||S.workers.find(w=>w.skill===skill)||{name:fb}).name;
+function setEv(txt,mult,dur){ S.ev={txt,mult,dur,until:S.t+dur,good:mult>1}; dirty=true; }
+const energyAll=x=>{ for(const w of S.workers) if(!w.vac) w.en=Math.max(0,Math.min(1,w.en+x)); };
+const chance=p=>Math.random()<p;
+const CHOICES={
+  audit:{ok:()=>true,title:"📋 Morgen kommt das Audit!",txt:d=>`Der Prüfer will alle Protokolle sehen. Die liegen teilweise unter der Kaffeemaschine.`,
+    opts:d=>[
+      {t:"Gründlich aufräumen",d:"1 Min. halbe Produktion · +3 Ruf",run:()=>{ setEv("Alle räumen auf. Wer hat den Kühlschrank zuletzt geputzt? Niemand. Nie.",.5,60); addRep(3); return "Das Audit lief super. Der Prüfer hat fast gelächelt."; }},
+      {t:`${d.n} frisiert die Protokolle`,d:"Glücksspiel: +1 Ruf oder Strafe",run:()=>{ if(chance(.6)){ addRep(1); return `Keiner hat's gemerkt. ${d.n} pfeift unschuldig vor sich hin.`; } S.money=Math.max(0,S.money-d.cost); addRep(-2); return `Aufgeflogen! Der Prüfer konnte die Handschrift lesen. Strafe: ${fmt(d.cost)}, −2 Ruf.`; }},
+      {t:"Alle melden sich krank",d:"30 s fast Stillstand · −1 Ruf",run:()=>{ setEv("Grippewelle. Ganz plötzlich. Bei allen gleichzeitig.",.25,30); addRep(-1); return "Der Prüfer kommt nächste Woche wieder. Mit Kollegen."; }}],
+    make:d=>{ d.n=someone("Schmier","admin","Jemand aus dem Büro"); }},
+  gross:{ok:()=>!S.order&&S.unlocked.pruef,title:"📞 Großkunde am Telefon!",txt:d=>`Ein Konzern will eine riesige Lieferung – dreimal so viel wie sonst, aber viermal so gut bezahlt. Schafft ihr das?`,
+    opts:d=>[
+      {t:"Zusagen!",d:"Großauftrag mit 4-fachem Lohn",run:()=>{ newOrder(); const o=S.order; o.need*=3; o.time=Math.round(o.time*1.5); o.left=o.time; o.reward*=4; o.state="active"; o.cust="Mega-Konzern AG"; S.orderPopup=false; return "Zugesagt! Jetzt aber Tempo. Der Auftrag steht oben."; }},
+      {t:"Lieber nicht",d:"nichts passiert",run:()=>"Der Kunde ruft jetzt bei der Konkurrenz an. Die lacht gerade sehr laut."}]},
+  notebook:{ok:()=>S.workers.some(w=>w.skill==="it"),title:"💻 Neues Notebook?",txt:d=>`${d.n} möchte ein neues Notebook. Mit RGB-Tastatur. „Für die Arbeit“, sagt ${d.n}.`,
+    opts:d=>[
+      {t:"Kaufen",d:`+1 Stufe für ${d.n}`,cost:d.cost,run:()=>{ const w=wName(d.n); if(w) w.level++; return `${d.n} ist glücklich und arbeitet schneller. Angeblich hat das Notebook auch Spiele. Angeblich.`; }},
+      {t:"Ablehnen",d:`${d.n} schmollt (−40 % Energie)`,run:()=>{ const w=wName(d.n); if(w) w.en=Math.max(0,w.en-0.4); return `${d.n} schmollt und tippt jetzt sehr, sehr laut.`; }},
+      {t:"Das alte aus dem Keller",d:"Glücksspiel: +1 Stufe oder IT-Störung",run:()=>{ const w=wName(d.n); if(chance(.5)){ if(w) w.level++; return `Läuft! Mit Windows 98, aber läuft. ${d.n} ist begeistert.`; } addFault(S.machines.find(m=>m.type==="server")||pick(S.machines),"it"); return "Das Notebook hat beim Hochfahren das Netzwerk mitgerissen. IT-Störung!"; }}],
+    make:d=>{ d.n=S.workers.find(w=>w.skill==="it").name; }},
+  ausflug:{ok:()=>true,title:"🚌 Betriebsausflug?",txt:d=>`Das Team fragt, ob es dieses Jahr einen Betriebsausflug gibt. Letztes Mal gab's nur einen Gutschein für die Kantine.`,
+    opts:d=>[
+      {t:"Ab in den Freizeitpark!",d:"alle 100 % Energie · 30 s Stillstand",cost:d.cost*2,run:()=>{ for(const w of S.workers) if(!w.vac) w.en=1; setEv("Alle sind beim Betriebsausflug. Miller ist dreimal Achterbahn gefahren.",.15,30); return "Bester Ausflug ever. Alle kommen erholt zurück, Priegel mit Sonnenbrand."; }},
+      {t:"Nur Kuchen",d:"+20 % Energie für alle",cost:Math.round(d.cost/3),run:()=>{ energyAll(0.2); return "Es gibt Kuchen. Alle sind zufrieden. Fast alle."; }},
+      {t:"Kein Geld da",d:"−10 % Energie für alle · −1 Ruf",run:()=>{ energyAll(-0.1); addRep(-1); return "Die Stimmung ist im Keller. Jemand hat „Geizhals“ ans Whiteboard geschrieben."; }}]},
+  oel:{ok:()=>true,title:"🛢 Vertreter an der Tür",txt:d=>`Ein Vertreter verkauft „Wunder-Öl 3000“. Damit laufen angeblich alle Anlagen wie neu.`,
+    opts:d=>[
+      {t:"Kaufen",d:"Glücksspiel: Anlagen +40 % Zustand – oder auch nicht",cost:d.cost,run:()=>{ if(chance(.65)){ for(const m of S.machines) m.cond=Math.min(1,m.cond+0.4); return "Wahnsinn, es wirkt wirklich! Alle Anlagen +40 % Zustand."; } for(const m of S.machines) m.cond=Math.max(0,m.cond-0.15); return "Es war Sonnenblumenöl. Die Halle riecht jetzt nach Pommes. Alle Anlagen −15 % Zustand."; }},
+      {t:"Rauswerfen",d:"nichts passiert",run:()=>"Er hinterlässt eine Visitenkarte. Und einen Fettfleck auf dem Teppich."}]},
+  praktikant:{ok:()=>true,title:"🧑‍🎓 Ein Praktikant!",txt:d=>`Ein Schülerpraktikant möchte einen Tag mithelfen. Er hat sehr viel Energie und sehr wenig Ahnung.`,
+    opts:d=>[
+      {t:"Klar, mitmachen!",d:"Glücksspiel: Tempo-Schub oder Störung",run:()=>{ if(chance(.6)){ setEv("Der Praktikant hilft überall mit. Alle sind motiviert.",1.3,60); return "Der Praktikant räumt auf, holt Kaffee und hat das WLAN-Passwort gefunden. +30 % Tempo!"; } addFault(pick(S.machines.filter(m=>!m.fault))||S.machines[0],"mech"); return "Er hat den großen roten Knopf gedrückt. „Was macht der?“ – Jetzt wissen wir's. Störung!"; }},
+      {t:"Lieber nicht",d:"nichts passiert",run:()=>"Der Praktikant geht stattdessen zur Bank. Die Bank tut uns jetzt schon leid."}]},
+  praesi:{ok:()=>S.workers.some(w=>w.skill==="admin"),title:"📊 Präsentation beim Chef",txt:d=>`Der Konzernchef will wissen, wie's läuft. ${d.n} könnte eine Präsentation vorbereiten.`,
+    opts:d=>[
+      {t:"Mit 80 Animationen!",d:"+2 Ruf · Büro −30 % Energie",run:()=>{ addRep(2); for(const w of S.workers) if(w.skill==="admin") w.en=Math.max(0,w.en-0.3); return `${d.n} hat die ganze Nacht Folien gebaut. Jede Folie dreht sich beim Erscheinen. Der Chef ist beeindruckt.`; }},
+      {t:"Einfach ehrlich sein",d:"Glücksspiel: +3 Ruf oder −1 Ruf",run:()=>{ if(chance(.5)){ addRep(3); return "„Endlich mal jemand Ehrliches!“ Der Chef ist begeistert. +3 Ruf."; } addRep(-1); return "„Chaos? Rambazamba?“ Der Chef schaut sehr ernst. −1 Ruf."; }}],
+    make:d=>{ d.n=S.workers.find(w=>w.skill==="admin").name; }},
+  gehalt:{ok:()=>S.workers.some(w=>w.skill!=="gl"),title:"💶 Gehaltserhöhung?",txt:d=>`${d.n} steht in der Tür: „Chef, wir müssen reden. Über Geld.“`,
+    opts:d=>[
+      {t:"Na gut",d:`+1 Stufe und volle Energie für ${d.n}`,cost:d.cost,run:()=>{ const w=wName(d.n); if(w){ w.level++; w.en=1; } return `${d.n} strahlt und arbeitet ab sofort deutlich motivierter.`; }},
+      {t:"Leider nein",d:`${d.n}: −40 % Energie`,run:()=>{ const w=wName(d.n); if(w) w.en=Math.max(0,w.en-0.4); return `${d.n} macht jetzt Dienst nach Vorschrift. Sehr genau nach Vorschrift.`; }}],
+    make:d=>{ d.n=pick(S.workers.filter(w=>w.skill!=="gl")).name; d.cost=niceNum(d.cost*1.5); }},
+  urlaub:{ok:()=>S.workers.some(w=>!w.job&&!w.rest),title:"🏖 Urlaubsantrag",txt:d=>`${d.n} möchte spontan zwei Wochen nach Mallorca. Also zwei Minuten bei uns.`,
+    opts:d=>[
+      {t:"Gute Erholung!",d:`${d.n} ist 2 Min. weg, kommt mit 100 % und +1 Stufe zurück`,run:()=>{ const w=wName(d.n); if(w&&!w.job){ w.vac=S.t+120; w.rest=true; } return `${d.n} packt die Badehose ein. Bis bald!`; }},
+      {t:"Gerade ungünstig",d:`${d.n}: −30 % Energie · −1 Ruf`,run:()=>{ const w=wName(d.n); if(w) w.en=Math.max(0,w.en-0.3); addRep(-1); return `${d.n} hat jetzt ein Mallorca-Poster neben der Anlage aufgehängt. Als stillen Protest.`; }}],
+    make:d=>{ d.n=pick(S.workers.filter(w=>!w.job&&!w.rest)).name; }}
+};
+function choiceStep(dt){
+  if(S.choice) return;
+  S.choiceCd-=dt; if(S.choiceCd>0) return;
+  const ids=Object.keys(CHOICES).filter(k=>CHOICES[k].ok()&&k!==S.lastChoice); const id=pick(ids); if(!id) return;
+  const d={id,cost:niceNum(Math.max(150,incomePM()*2))}; if(CHOICES[id].make) CHOICES[id].make(d);
+  S.choice=d; S.lastChoice=id;
+}
+function choiceOffer(){
+  const d=S.choice; if(!d||!$modal.hidden) return;
+  const C=CHOICES[d.id]; if(!C){ S.choice=null; return; }
+  mini={kind:"choice",over:false};
+  showModal(`<h2>${C.title}</h2><p>${esc(C.txt(d))}</p>
+    ${C.opts(d).map((o,i)=>`<button class="btn bigbtn" style="flex-direction:column;gap:2px" data-act="choose" data-id="${i}" ${o.cost?`data-cost="${o.cost}"`:""}>${esc(o.t)}${o.cost?` · ${fmt(o.cost)}`:""}<small>${esc(o.d)}</small></button>`).join("")}
+    <p class="sub">Du musst dich entscheiden – Schichtleitung halt.</p>`);
+}
+
+/* ---------- Macken der Mitarbeiter ---------- */
+function workingMachine(area){ const ms=S.machines.filter(m=>!m.fault&&(!area||TYPES[m.type].area===area)); return ms.length?pick(ms):null; }
+const QUIRKS={
+  Schleckes:w=>{ const n=Math.min(S.stock.paste,5+Math.floor(Math.random()*15)); S.stock.paste-=n; return n?`😋 Schleckes hat ${n} Paste „verkostet“. Schmeckt heute nach Erdbeere, sagt er.`:"😋 Schleckes wollte Paste verkosten, aber das Lager ist leer. Er leckt jetzt am Rührstab."; },
+  Willig:w=>{ const o=S.order; if(o&&o.state==="offer"){ o.state="active"; if(mini&&mini.kind==="orderOffer") closeModal(); return `🙋 Willig hat den Auftrag von ${o.cust} einfach zugesagt. „Ja, machen wir!“`; } return "🙋 Willig hat einem Lieferanten zugesagt, nächste Woche mehr zu bestellen. Was genau, weiß er nicht."; },
+  Flick:w=>{ const n=10*areasOpen(); S.stock.paste+=n; return `🎨 Flick hat nach Gefühl gemischt und ${n} Paste extra rausgeholt.`; },
+  Miller:w=>{ const m=workingMachine(); if(!m) return "🔨 Miller sucht etwas zum Draufhauen. Findet nichts. Ist enttäuscht."; if(chance(.7)){ m.cond=Math.min(1,m.cond+0.15); return `🔨 Miller hat vorsorglich gegen den ${TYPES[m.type].name} gehauen. Läuft besser (+15 % Zustand).`; } addFault(m,"mech"); return `🔨 Miller hat vorsorglich gegen den ${TYPES[m.type].name} gehauen. Jetzt klappert er.`; },
+  Priegel:w=>{ if(chance(.25)){ const m=workingMachine(); if(m){ addFault(m,"elek"); return `🔌 Priegel hat eine Mehrfachsteckdose an die Mehrfachsteckdose gesteckt. Am ${TYPES[m.type].name} knallt's.`; } } const v=niceNum(50*areasOpen()); earn(v); return `🔌 Priegel hat den Stromtarif gewechselt. Ersparnis: ${fmt(v)}.`; },
+  Hörlein:w=>{ const sv=S.machines.find(m=>m.type==="server"); if(sv&&chance(.5)){ sv.cond=Math.min(1,sv.cond+0.2); return "💾 Hörlein hat Updates eingespielt. Der Server läuft besser (+20 % Zustand)."; } if(!S.ev){ setEv("Hörlein startet alle PCs neu. Alle trinken solange Kaffee.",.8,20); return "💾 Hörlein: „Kurzer Neustart, dauert nur eine Minute.“"; } return "💾 Hörlein hat das Druckerproblem gelöst. Glaubt er."; },
+  Köpfler:w=>{ w.en=Math.max(0,w.en-0.2); return "⚡ Köpfler hat mit dem Finger geprüft, ob Strom drauf ist. Es war Strom drauf. (−20 % Energie)"; },
+  Gelbhardt:w=>{ const m=wName("Miller"); if(m) m.en=Math.max(0,m.en-0.1); w.en=Math.min(1,w.en+0.1); return "🧰 Gelbhardt hat Miller wieder den Werkzeugwagen geklaut. Miller sucht jetzt (−10 % Energie)."; },
+  Gottschmolk:w=>{ const v=niceNum(30*areasOpen()); S.money=Math.max(0,S.money-v); addRep(1); return `📁 Gottschmolk hat ein Formular für Formulare drucken lassen (−${fmt(v)}). Die Chefetage liebt es: +1 Ruf.`; },
+  Kerner:w=>{ const v=niceNum(80*areasOpen()); earn(v); return `☎ Kerner hat einen Lieferanten runtergehandelt. Der Lieferant weint, wir sparen ${fmt(v)}.`; },
+  Schmier:w=>{ addRep(1); return "📝 Schmiers Protokolle sind so ordentlich, die Chefetage hat sie eingerahmt. +1 Ruf."; },
+  Brillhelm:w=>{ energyAll(0.1); return "🎄 Brillhelm hat die Weihnachtsfeier vorgestellt. Im Juni. Alle freuen sich trotzdem (+10 % Energie)."; },
+  Limmer:w=>{ if(!S.ev){ setEv("Limmer pfeift mit der Trillerpfeife. Alle arbeiten schneller – vor allem weg von Limmer.",1.15,25); return "📣 Limmer hat die Trillerpfeife ausgepackt."; } return "📣 Limmer sucht seine Trillerpfeife. Alle anderen hoffen, dass sie weg bleibt."; },
+  Krimmer:w=>{ for(const m of S.machines) if(TYPES[m.type].area==="pruef") m.cond=Math.min(1,m.cond+0.1); return "🗂 Krimmer hat einen Wartungsplan aufs Whiteboard gemalt. Prüffeld-Anlagen +10 % Zustand."; },
+  Fromme:w=>{ energyAll(0.05); return "🧘 Fromme bleibt ruhig. Alle atmen kurz durch (+5 % Energie)."; }
+};
+// Für selbst benannte Leute: Macke nach Fachrichtung
+const SKILLQUIRK={mech:"Miller",elek:"Priegel",it:"Hörlein",admin:"Kerner",gl:"Fromme",
+  prod:w=>{ if(chance(.5)){ const n=5*areasOpen(); const k=TYPES[S.machines[0].type]?Object.keys(TYPES[S.machines[0].type].out)[0]:"paste"; S.stock[k]+=n; return `🎵 ${w.name} summt bei der Arbeit. Laut und falsch – aber es hilft: +${n} ${GOODS[k].name}.`; } return `🎵 ${w.name} hat das Radio auf Schlager gestellt. Die halbe Halle singt mit.`; }};
+function quirkStep(dt){
+  S.quirkCd-=dt; if(S.quirkCd>0) return; S.quirkCd=90+Math.random()*90;
+  const ws=S.workers.filter(w=>!w.rest&&!w.vac); if(!ws.length) return;
+  const w=pick(ws); let q=QUIRKS[w.name];
+  if(!q){ const f=SKILLQUIRK[w.skill]; q=typeof f==="function"?f:null; if(typeof f==="string") q=x=>QUIRKS[f](x).replace(new RegExp(f,"g"),w.name); }
+  if(!q) return;
+  const txt=q(w); if(txt) log(txt);
+}
+
 /* ---------- Besuch per Link ---------- */
 // Kein Server: Ein Link enthält eine Momentaufnahme des Werks (im #-Teil, der nie an einen Server geht).
 const SITE="https://exilrainer-a11y.github.io/ecr-chaos/";
@@ -995,7 +1225,7 @@ const num=(v,lo,hi)=>{ v=+v; return isFinite(v)?Math.max(lo,Math.min(hi,Math.rou
 function snapshot(){
   return {k:"b",v:1,p:S.pid,n:S.boss||"Unbekannt",t:Date.now(),u:Object.keys(AREAS).filter(a=>S.unlocked[a]),
     m:S.machines.map(m=>[m.type,gen(m),m.level,Math.round(m.cond*100),m.fault?m.fault.kind:""]),
-    w:S.workers.map(w=>[w.name,w.skill,w.area,w.level,Math.round(w.en*100),w.rest?1:0]),r:S.room,o:S.ordersDone};
+    w:S.workers.map(w=>[w.name,w.skill,w.area,w.level,Math.round(w.en*100),w.rest?1:0]),r:S.room,o:S.ordersDone,rk:rankIdx(),sl:S.meta.sales};
 }
 // Alles aus fremden Links wird geprüft und zurechtgestutzt
 function cleanVisit(d){
@@ -1003,7 +1233,7 @@ function cleanVisit(d){
   return {p:txt(d.p,16),n:txt(d.n)||"Unbekannt",t:num(d.t,0,8.64e15),u:(Array.isArray(d.u)?d.u:[]).filter(a=>AREAS[a]),
     m:d.m.slice(0,12).filter(x=>Array.isArray(x)&&TYPES[x[0]]).map(x=>({type:x[0],gen:num(x[1],1,MODELS.length),level:num(x[2],1,999),cond:num(x[3],0,100),fault:SKILLS[x[4]]?x[4]:""})),
     w:d.w.slice(0,60).filter(x=>Array.isArray(x)&&SKILLS[x[1]]&&AREAS[x[2]]).map(x=>({name:txt(x[0])||"?",skill:x[1],area:x[2],level:num(x[3],1,999),en:num(x[4],0,100),rest:!!x[5]})),
-    r:num(d.r,1,BREAK_ITEMS.length),o:num(d.o,0,1e6)};
+    r:num(d.r,1,BREAK_ITEMS.length),o:num(d.o,0,1e6),rk:num(d.rk,0,RANKS.length-1),sl:num(d.sl,0,1e6)};
 }
 const HELPS={
   kuchen:{t:"🍰 Kuchen mitbringen",d:"+25 % Energie für das ganze Team"},
@@ -1023,6 +1253,7 @@ function showVisit(d){
   };
   const roam=d.w.filter(w=>ROAM(w.skill));
   showModal(`<h2>🏭 Werk von ${esc(d.n)}</h2>
+    <p><b>${RANKS[d.rk].name}</b>${d.sl?` · ${d.sl}× Werk verkauft`:""}</p>
     <p>Stand: ${ago(d.t)} · ${d.w.length} Leute · ${d.o} Aufträge erledigt · Pausenraum Stufe ${d.r}</p>
     ${d.u.map(sec).join("")}
     ${roam.length?`<div class="vsec"><b>Für alle Bereiche</b><div class="vteam">${roam.map(w=>`${esc(w.name)} <span class="tag ${w.skill}">${SKILLS[w.skill]}</span> ${w.level}`).join(" &nbsp; ")}</div></div>`:""}
@@ -1104,6 +1335,12 @@ function fixState(){
       S.log.unshift(`🚚 Umbau: Doppelte Anlagen wurden gegen neuere Modelle getauscht. Jetzt 2 Anlagen pro Bereich – dafür schneller.`); } }
   if(!S.pid) S.pid=Array.from(crypto.getRandomValues(new Uint8Array(6)),b=>b.toString(16).padStart(2,"0")).join("");
   S.helped=S.helped||{};
+  S.stats=S.stats||{made:{},fixed:0,ext:0,earned:0,self:0};
+  S.meta=S.meta||{xp:0,sales:0};
+  if(S.rep===undefined){ S.rep=0; } if(S.rankSeen===undefined) S.rankSeen=rankIdx();
+  if(S.choiceCd===undefined) S.choiceCd=120; if(S.quirkCd===undefined) S.quirkCd=60;
+  if(S.choice&&!CHOICES[S.choice.id]) S.choice=null;
+  fillGoals();
 }
 function gameLoop(){
   let last=performance.now(), saveT=0, n=0;
@@ -1111,8 +1348,8 @@ function gameLoop(){
     const now=performance.now(); let dt=(now-last)/1000; last=now; if(dt>30) dt=0; // lange Pausen übernimmt der Offline-Fortschritt
     while(dt>0){const d=Math.min(.1,dt); step(d); dt-=d;}
     if(dirty) render(); else update();
-    nameAsk(); photoOffer(); orderOffer();
-    if(++n%10===0){ renderNav(); const pp=document.getElementById("prodpanel"); if(pp&&AREAS[S.tab]) pp.innerHTML=prodPanel(S.tab); }
+    nameAsk(); rankOffer(); choiceOffer(); photoOffer(); orderOffer();
+    if(++n%10===0){ goalsCheck(); renderNav(); const pp=document.getElementById("prodpanel"); if(pp&&AREAS[S.tab]) pp.innerHTML=prodPanel(S.tab); }
     saveT+=.1; if(saveT>5){saveT=0; save();}
   },100);
   render();
