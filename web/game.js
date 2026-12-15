@@ -2,7 +2,7 @@
 (function(){
 "use strict";
 const SAVE_KEY="ecr-chaos-v2";
-const VERSION="1.17";
+const VERSION="1.18";
 const OFFLINE_MAX=4*3600; // höchstens 4 Stunden Offline-Fortschritt
 
 /* ---------- Spieldaten ---------- */
@@ -374,7 +374,10 @@ const ACT={
   hire(){ const c=hireCost(); if(S.money<c) return; const n=document.getElementById("hname"); const sk=document.getElementById("hskill").value; const ar=document.getElementById("harea").value;
     const name=(n.value||"").trim()||`${SKILLS[sk]} ${S.workers.length+1}`; S.money-=c; S.workers.push(wk(name,sk,ar)); n.value=""; log(`👋 ${name} (${SKILLS[sk]}) ist neu. Hat schon nach dem Kaffee gefragt.`); },
   train(id){ const w=wById(id); const c=trainCost(w); if(S.money<c) return; S.money-=c; w.level++; toast(`${w.name}: Schulung bestanden (Stufe ${w.level})`); },
-  reset(){ const b=document.getElementById("resetbtn"); if(b.dataset.armed){ S=newGame(); save(); toast("Neues Spiel gestartet"); } else { b.dataset.armed="1"; b.textContent="Wirklich? Nochmal tippen"; setTimeout(()=>{b.removeAttribute("data-armed"); b.textContent="Spiel zurücksetzen";},3000);} },
+  // Vorher wurde der Knopf nach dem ersten Tippen neu gezeichnet und vergaß die Rückfrage – jetzt als Fenster
+  reset(){ mini={kind:"reset",over:true}; showModal(`<h2>Spiel zurücksetzen?</h2><p>Geld, Anlagen, Leute und Fortschritt sind dann weg. Das lässt sich nicht rückgängig machen.</p>
+    <button class="btn danger bigbtn" data-act="resetyes" data-id="">Ja, alles neu anfangen</button><button class="btn" data-act="close" data-id="">Abbrechen</button>`); },
+  resetyes(){ S=newGame(); fixState(); closeModal(); dirty=true; window.scrollTo(0,0); toast("Neues Spiel gestartet"); },
   close(){ closeModal(); },
   showwerk(){ showLink("🏭 Werk zeigen","Schick diesen Link an andere Spieler. Sie sehen dein Werk, wie es jetzt gerade ist, und können dir einmal am Tag helfen.",linkBase()+"#besuch="+b64e(snapshot())); },
   visitopen(){ const i=document.getElementById("visitin"); if(!openLink(i&&i.value)) toast("Das ist kein Besuchs- oder Dankeschön-Link."); else if(i) i.value=""; },
@@ -1077,6 +1080,15 @@ function start(data){
   let fromStore=false;
   if(data&&data.S&&data.S.v===2){ S=data.S; uid=data.uid||uid; }
   else { S=load(); if(S) fromStore=true; else S=newGame(); }
+  fixState();
+  document.getElementById("ver").textContent="v"+VERSION;
+  canSave=storageWorks();
+  window.claude?.hot?.snapshot?.(()=>({S,uid}));
+  if(fromStore&&S.savedAt) catchUp((Date.now()-S.savedAt)/1000);
+  gameLoop();
+}
+// Spielstand vervollständigen und alte Spielstände umbauen (auch nach „Spiel zurücksetzen“)
+function fixState(){
   S.room=S.room||1; for(const w of S.workers){ if(w.en===undefined) w.en=1; if(w.rest===undefined) w.rest=false; }
   S.hired=S.hired||[];
   // Mohnkalb wurde durch Brillhelm ersetzt
@@ -1090,12 +1102,10 @@ function start(data){
       k.gen=Math.min(MODELS.length,gen(k)+1); k.level=Math.max(k.level,m.level); gone.add(m.id); }
     if(gone.size){ S.machines=S.machines.filter(m=>!gone.has(m.id)); for(const w of S.workers) if(gone.has(w.job)) w.job=null;
       S.log.unshift(`🚚 Umbau: Doppelte Anlagen wurden gegen neuere Modelle getauscht. Jetzt 2 Anlagen pro Bereich – dafür schneller.`); } }
-  document.getElementById("ver").textContent="v"+VERSION;
   if(!S.pid) S.pid=Array.from(crypto.getRandomValues(new Uint8Array(6)),b=>b.toString(16).padStart(2,"0")).join("");
   S.helped=S.helped||{};
-  canSave=storageWorks();
-  window.claude?.hot?.snapshot?.(()=>({S,uid}));
-  if(fromStore&&S.savedAt) catchUp((Date.now()-S.savedAt)/1000);
+}
+function gameLoop(){
   let last=performance.now(), saveT=0, n=0;
   setInterval(()=>{
     const now=performance.now(); let dt=(now-last)/1000; last=now; if(dt>30) dt=0; // lange Pausen übernimmt der Offline-Fortschritt
