@@ -3,6 +3,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap">
 <style>
+html,body{max-width:100%;overflow-x:hidden;overflow-x:clip}
 /* Layout: app shell – header with cash + stock strip, area view in the middle, fixed bottom nav (phone first) */
 :root{
   --bg:#e9edf0; --panel:#f8fafb; --line:#c9d2d8; --fg:#1b252c; --muted:#5b6a74;
@@ -81,6 +82,7 @@ h1{font-family:var(--f-display);font-weight:700;font-size:30px;line-height:1;mar
 .prod:not(.tag){background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:16px;display:grid;gap:4px}
 .prod h2{font-family:var(--f-display);font-size:22px;font-weight:700;margin:0 0 2px;letter-spacing:.01em}
 .prod .lead{color:var(--muted);font-size:14px;margin-bottom:6px}
+.prow>*{min-width:0;overflow-wrap:anywhere}
 .prow{display:grid;grid-template-columns:minmax(0,1.3fr) repeat(3,minmax(0,1fr));gap:8px;align-items:center;padding:9px 0;border-top:1px solid var(--line);font-size:15px}
 .prow.h{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);border-top:0;padding:4px 0}
 .prow .num{font-size:16px}
@@ -109,11 +111,11 @@ select{font:inherit;font-size:13px;padding:5px 6px;border-radius:6px;border:1px 
 .form .fr{display:flex;gap:8px;flex-wrap:wrap}
 .form input[type=text]{font:inherit;padding:8px 10px;border-radius:7px;border:1px solid var(--line);background:var(--bg);color:var(--fg);flex:1;min-width:140px}
 nav.bottom{position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--panel);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom,0px)}
-nav.bottom .wrap{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;padding-block:6px}
-nav.bottom button{border:0;background:transparent;padding:6px 2px;border-radius:8px;display:grid;justify-items:center;gap:2px;font-size:12px;font-weight:600;color:var(--muted);cursor:pointer;position:relative}
+nav.bottom .wrap{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;padding-block:6px}
+nav.bottom button{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border:0;background:transparent;padding:6px 2px;border-radius:8px;display:grid;justify-items:center;gap:2px;font-size:12px;font-weight:600;color:var(--muted);cursor:pointer;position:relative}
 nav.bottom button svg{width:22px;height:22px}
 nav.bottom button[aria-current="true"]{color:var(--accent);background:var(--bg)}
-nav.bottom .dot{position:absolute;top:4px;right:calc(50% - 20px);width:9px;height:9px;border-radius:50%;background:var(--bad);border:2px solid var(--panel)}
+nav.bottom .dot{position:absolute;top:4px;right:calc(50% - 18px);width:9px;height:9px;border-radius:50%;background:var(--bad);border:2px solid var(--panel)}
 .help{font-size:13px;color:var(--muted);display:grid;gap:4px;margin-top:22px;border-top:1px solid var(--line);padding-top:14px}
 .help b{color:var(--fg)}
 .toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:8px 14px;border-radius:8px;font-size:13px;z-index:20;pointer-events:none;opacity:0;transition:opacity .2s}
@@ -197,7 +199,7 @@ nav.bottom .dot{position:absolute;top:4px;right:calc(50% - 20px);width:9px;heigh
 (function(){
 "use strict";
 const SAVE_KEY="ecr-chaos-v2";
-const VERSION="1.20";
+const VERSION="1.21";
 const OFFLINE_MAX=4*3600; // höchstens 4 Stunden Offline-Fortschritt
 
 /* ---------- Spieldaten ---------- */

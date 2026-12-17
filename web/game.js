@@ -2,7 +2,7 @@
 (function(){
 "use strict";
 const SAVE_KEY="ecr-chaos-v2";
-const VERSION="1.20";
+const VERSION="1.21";
 const OFFLINE_MAX=4*3600; // höchstens 4 Stunden Offline-Fortschritt
 
 /* ---------- Spieldaten ---------- */
