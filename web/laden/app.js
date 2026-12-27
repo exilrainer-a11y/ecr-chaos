@@ -178,12 +178,14 @@ function zeigeRoute(meldung) {
     <div class="feld"><label for="von">Start</label><input id="von" type="search" value="${h(R.start?.name)}"><div class="vorschlag" hidden></div></div>
     <div class="feld"><label for="nach">Ziel</label><input id="nach" type="search" placeholder="Ort oder Adresse" value="${h(R.ziel?.name || "")}"><div class="vorschlag" hidden></div></div>
     <p>${autoZeile()}</p>${wahl("modus", MODI, M.plan.modus)}
+    <p class="leise" style="margin:12px 0 4px">Nur Säulen mit mindestens</p>${wahl("routeKw", [[50, "50 kW"], [100, "100 kW"], [150, "150 kW"]], M.plan.minKw)}
     <details><summary>Abfahrt und Reserven</summary><label>Abfahrt<input id="ab" type="datetime-local" value="${R.ab ? lokalZeit(R.ab) : ""}"></label><small class="leise">Leer lassen für jetzt</small><div class="paar">
-      ${[["soc", "Akku beim Start (%)", M.auto.soc], ["ziel", "Am Ziel übrig (%)", M.plan.ziel], ["reserve", "Unterwegs mindestens (%)", M.plan.reserve], ["maxSoc", "Laden höchstens bis (%)", M.plan.maxSoc], ["aufschlag", "Autobahn-Aufschlag (%)", M.plan.aufschlag], ["minKw", "Säulen ab (kW)", M.plan.minKw]].map(([k, t, v]) => `<label>${t}<input type="number" inputmode="numeric" id="p-${k}" value="${v}" min="0" max="${k === "minKw" ? 300 : 100}"></label>`).join("")}</div></details>
+      ${[["soc", "Akku beim Start (%)", M.auto.soc], ["ziel", "Am Ziel übrig (%)", M.plan.ziel], ["reserve", "Unterwegs mindestens (%)", M.plan.reserve], ["maxSoc", "Laden höchstens bis (%)", M.plan.maxSoc], ["aufschlag", "Autobahn-Aufschlag (%)", M.plan.aufschlag]].map(([k, t, v]) => `<label>${t}<input type="number" inputmode="numeric" id="p-${k}" value="${v}" min="0" max="100"></label>`).join("")}</div></details>
     <button class="knopf" id="los">Ladestopps suchen</button></form><div id="erg" aria-live="polite"></div>`;
   suchfeld($("#von"), o => { R.start = o; }); suchfeld($("#nach"), o => { R.ziel = o; });
   $("#von").onfocus = e => e.target.select();
   amWahl("modus", w => { M.plan.modus = w; merke(); if (plan) rechne(); });
+  amWahl("routeKw", w => { M.plan.minKw = w; merke(); if (plan) rechne(); });
   $("#rf").onsubmit = e => { e.preventDefault(); rechne(); };
   if (meldung) $("#erg").innerHTML = `<p class="meldung fehler">${h(meldung)}</p>`; else if (plan) zeigePlan();
 }
@@ -196,7 +198,7 @@ async function ortAus(id, r) {
 let lauf = 0;
 async function rechne() {
   const nr = ++lauf, knopf = $("#los"), sag = t => { if (nr === lauf && $("#erg")) $("#erg").innerHTML = `<p class="meldung">${t}</p>`; };
-  for (const k of ["ziel", "reserve", "maxSoc", "aufschlag", "minKw"]) { const n = $("#p-" + k).valueAsNumber; if (n >= 0) M.plan[k] = n; }
+  for (const k of ["ziel", "reserve", "maxSoc", "aufschlag"]) { const n = $("#p-" + k).valueAsNumber; if (n >= 0) M.plan[k] = n; }
   const soc = $("#p-soc").valueAsNumber || M.auto.soc; if (!M.ha) M.auto.soc = soc; merke();
   R.ab = $("#ab").value ? new Date($("#ab").value) : null; knopf.disabled = true;
   try {
