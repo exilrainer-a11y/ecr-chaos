@@ -11,6 +11,7 @@ const dauer = m => m < 60 ? Math.round(m) + " Min." : Math.floor(Math.round(m) /
 /* ---------- Gespeichertes (nur auf diesem Gerät) ---------- */
 const M = Object.assign({ aktiv: ["adhoc", "enbw-s", "ewe", "adac", "electroverse"], eigene: [], aender: {}, minKw: 50, nurFrei: false, auto: { soc: 80, verbrauch: 24, akku: 77 }, ha: null, haSoc: "",
   plan: { reserve: 10, ziel: 15, maxSoc: 80, aufschlag: 10, modus: 10, minKw: 100 } }, JSON.parse(localStorage.getItem("laden") || "{}"));
+M.plan.maxWeg ??= 5; // km Luftlinie neben der Strecke
 // Direktlink auf einen Kartenausschnitt: #51.3127,9.4797,13
 const ausschnitt = location.hash.match(/^#(-?[\d.]+),(-?[\d.]+),(\d+)$/); if (ausschnitt) M.blick = ausschnitt.slice(1).map(Number);
 const merke = () => localStorage.setItem("laden", JSON.stringify(M));
@@ -146,6 +147,9 @@ function zeigeListe() {
   inhalt.querySelectorAll(".zeile").forEach(b => b.onclick = () => { const s = sicht[b.dataset.i]; karte.panTo([s.lat, s.lon]); zeigeStation(s); });
   const z = $("#zuKarten"); if (z) z.onclick = () => wechsle("tarife");
 }
+const kmText = x => x.toLocaleString("de-DE", { maximumFractionDigits: x < 10 ? 1 : 0 }) + " km";
+const wegText = s => s.off < .1 ? "direkt an der Route" : kmText(s.off) + " neben der Route"; // Luftlinie
+const umwegText = s => s.umwegKm < .3 ? "kein Umweg" : `Umweg ${kmText(s.umwegKm)}, ${Math.max(1, Math.round(s.umwegMin))} Min.`;
 const datumText = t => t.split("-").reverse().join(".");
 const navi = st => `https://www.google.com/maps/dir/?api=1&destination=${st.lat},${st.lon}&travelmode=driving`;
 function zeigeStation(st) {
@@ -155,7 +159,7 @@ function zeigeStation(st) {
   inhalt.innerHTML = `<div class="kopf"><h1>${h(st.name)}</h1><button class="text" id="zu">Schließen</button></div>
     <p>${h(st.adresse)}, ${h(st.ort)}</p><p class="leise">${[st.dc && "Schnellladen bis " + st.dc + " kW", st.ac && "AC bis " + st.ac + " kW"].filter(Boolean).join(" · ")} · ${st.punkte} Ladepunkt${st.punkte === 1 ? "" : "e"}<br>
     ${st.zeiten === "247" ? "Rund um die Uhr offen" : st.zeiten ? (offenJetzt ? "Jetzt offen" : "Jetzt geschlossen") : offenJetzt ? "Öffnungszeiten nicht gemeldet" : "Vermutlich geschlossen (Marktzeiten)"}</p>
-    <p id="live">${liveZeile(st)}</p>
+    ${st.off != null ? `<p class="leise">${wegText(st)}</p>` : ""}<p id="live">${liveZeile(st)}</p>
     <h2>Deine Karten hier</h2>${preise.map(p => `<div class="zeile">${chip(p)}<div><strong>${h(p.karte.name)}</strong><small>20 auf 80 % ${p.preis !== p.rang ? "bis ca." : "ca."} ${euro(kwh * p.rang + p.start)}${p.roaming ? " · " + fremdText(p) : ""}${p.block ? ` · ab ${p.block[1]} Min. ${K.preisText(p.block[0])} €/Min.` : ""}${p.bis ? " · Aktion bis " + datumText(p.bis) : ""}</small></div></div>`).join("") || `<p class="leise">Für ${h(st.betreiber)} ist bei deinen Karten kein Preis hinterlegt. Unter „Ladekarten“ kannst du ihn ergänzen.</p>`}
     ${OHNE_ROAMING.includes(st.op) ? "" : aktive.filter(k => k.nurApp && !preise.some(p => p.karte.id === k.id)).map(k => `<div class="zeile">${chip()}<div><strong>${h(k.name)}</strong><small>Preis je Säule, nur in der App zu sehen</small></div></div>`).join("")}
     ${tipp && (!best || tipp.rang < best.rang - .005) ? `<p class="meldung">Günstiger ginge es mit <b>${h(tipp.karte.name)}</b>: ${K.preisText(tipp.preis)} €/kWh${tipp.karte.gebuehr ? ", dafür " + euro(tipp.karte.gebuehr) + " im Monat" : ", ohne Grundgebühr"}${tipp.karte.hinweis ? " (" + h(tipp.karte.hinweis) + ")" : ""}.</p>` : ""}
@@ -179,6 +183,7 @@ function zeigeRoute(meldung) {
     <div class="feld"><label for="nach">Ziel</label><input id="nach" type="search" placeholder="Ort oder Adresse" value="${h(R.ziel?.name || "")}"><div class="vorschlag" hidden></div></div>
     <p>${autoZeile()}</p>${wahl("modus", MODI, M.plan.modus)}
     <p class="leise" style="margin:12px 0 4px">Nur Säulen mit mindestens</p>${wahl("routeKw", [[50, "50 kW"], [100, "100 kW"], [150, "150 kW"]], M.plan.minKw)}
+    <p class="leise" style="margin:12px 0 4px">Höchstens von der Route entfernt</p>${wahl("routeWeg", [[1, "1 km"], [2, "2 km"], [5, "5 km"], [10, "10 km"]], M.plan.maxWeg)}
     <details><summary>Abfahrt und Reserven</summary><label>Abfahrt<input id="ab" type="datetime-local" value="${R.ab ? lokalZeit(R.ab) : ""}"></label><small class="leise">Leer lassen für jetzt</small><div class="paar">
       ${[["soc", "Akku beim Start (%)", M.auto.soc], ["ziel", "Am Ziel übrig (%)", M.plan.ziel], ["reserve", "Unterwegs mindestens (%)", M.plan.reserve], ["maxSoc", "Laden höchstens bis (%)", M.plan.maxSoc], ["aufschlag", "Autobahn-Aufschlag (%)", M.plan.aufschlag]].map(([k, t, v]) => `<label>${t}<input type="number" inputmode="numeric" id="p-${k}" value="${v}" min="0" max="100"></label>`).join("")}</div></details>
     <button class="knopf" id="los">Ladestopps suchen</button></form><div id="erg" aria-live="polite"></div>`;
@@ -186,6 +191,7 @@ function zeigeRoute(meldung) {
   $("#von").onfocus = e => e.target.select();
   amWahl("modus", w => { M.plan.modus = w; merke(); if (plan) rechne(); });
   amWahl("routeKw", w => { M.plan.minKw = w; merke(); if (plan) rechne(); });
+  amWahl("routeWeg", w => { M.plan.maxWeg = w; merke(); if (plan) rechne(); });
   $("#rf").onsubmit = e => { e.preventDefault(); rechne(); };
   if (meldung) $("#erg").innerHTML = `<p class="meldung fehler">${h(meldung)}</p>`; else if (plan) zeigePlan();
 }
@@ -204,18 +210,18 @@ async function rechne() {
   try {
     sag("Route wird berechnet …");
     R.ziel = await ortAus("#nach", R.ziel); R.start = await ortAus("#von", R.start.ich ? null : R.start);
-    const A = [R.start.lon, R.start.lat], Z = [R.ziel.lon, R.ziel.lat], key = [A, Z, M.plan.minKw].join();
+    const A = [R.start.lon, R.start.lat], Z = [R.ziel.lon, R.ziel.lat], maxWeg = M.plan.maxWeg, key = [A, Z, M.plan.minKw, maxWeg].join();
     if (R.key !== key) {
       const r = await strecke([A, Z], "full"), voll = r.geometry.coordinates, laenge = r.distance / 1000;
       const pts = K.vereinfache(voll, .1), cum = K.kumuliert(pts, laenge), grob = K.vereinfache(voll, .8);
       sag("Ladesäulen entlang der Strecke werden gesucht …");
       const teile = []; let akt = [grob[0]], l = 0; // lange Strecken in Stücken abfragen
       for (let i = 1; i < grob.length; i++) { l += K.km(grob[i - 1], grob[i]); akt.push(grob[i]); if (l > 200 && i < grob.length - 1) { teile.push(akt); akt = [grob[i]]; l = 0; } } teile.push(akt);
-      const f = (await Promise.all(teile.map(t => register(`Nennleistung_Ladeeinrichtung__kW_>=${M.plan.minKw}`, { geometry: JSON.stringify({ paths: [t], spatialReference: { wkid: 4326 } }), geometryType: "esriGeometryPolyline", distance: 4000, units: "esriSRUnit_Meter" })))).flat();
+      const f = (await Promise.all(teile.map(t => register(`Nennleistung_Ladeeinrichtung__kW_>=${M.plan.minKw}`, { geometry: JSON.stringify({ paths: [t], spatialReference: { wkid: 4326 } }), geometryType: "esriGeometryPolyline", distance: maxWeg * 1000 + 800, units: "esriSRUnit_Meter" })))).flat();
       const einmal = [...new Map(f.map(x => [x.attributes.OBJECTID, x])).values()];
       const kaesten = []; let k0 = null, k1 = 0; // Kästen von rund 40 km Länge entlang der Strecke
       pts.forEach(([x, y], i) => { if (!k0 || cum[i] - k1 > 40) { if (k0) kaesten.push(k0); k1 = cum[i]; const v = pts[Math.max(0, i - 1)]; k0 = [Math.min(x, v[0]), Math.min(y, v[1]), Math.max(x, v[0]), Math.max(y, v[1])]; } else k0 = [Math.min(k0[0], x), Math.min(k0[1], y), Math.max(k0[2], x), Math.max(k0[3], y)]; }); kaesten.push(k0);
-      Object.assign(R, { key, r, voll, kaesten: kaesten.map(k => [k[0] - .07, k[1] - .045, k[2] + .07, k[3] + .045]), laenge, cumVoll: K.kumuliert(voll, laenge), sts: K.verorte(K.stationen(einmal), pts, cum).filter(s => s.dc >= M.plan.minKw && s.off < 4) });
+      Object.assign(R, { key, r, voll, kaesten: kaesten.map(k => [k[0] - maxWeg / 60 - .01, k[1] - maxWeg / 111 - .005, k[2] + maxWeg / 60 + .01, k[3] + maxWeg / 111 + .005]), laenge, cumVoll: K.kumuliert(voll, laenge), sts: K.verorte(K.stationen(einmal), pts, cum).filter(s => s.dc >= M.plan.minKw && s.off <= maxWeg) });
     }
     sag("Freie Ladepunkte werden abgefragt …"); const liveOk = await belegungLaden(R.sts, R.kaesten);
     sag("Günstigste Ladestopps werden ausgewählt …");
@@ -229,11 +235,11 @@ async function rechne() {
       p = K.plane(v, o);
       if (!p && besetzt.size && !egal) { egal = true; besetzt.forEach((_, id) => zu.delete(id)); continue; } // lieber eine volle Säule als gar kein Plan
       if (!p && !voller && o.maxSoc < 100) { voller = true; o.maxSoc = 100; continue; }
-      if (!p) throw new Error(`Mit ${soc} % und ${M.plan.reserve} % Reserve ist die Strecke so nicht zu schaffen. Senk die Reserve oder die Mindestleistung der Säulen${R.sts.length < R.laenge / 25 ? ". Säulen im Ausland kennt die App noch nicht" : ""}.`);
+      if (!p) throw new Error(`Mit ${soc} % und ${M.plan.reserve} % Reserve ist die Strecke so nicht zu schaffen. Senk die Reserve oder die Mindestleistung, oder erlaube mehr Abstand zur Route${R.sts.length < R.laenge / 25 ? ". Säulen im Ausland kennt die App noch nicht" : ""}.`);
       let neu = false;
       for (const s of p.stopps) { // echten Umweg messen statt Luftlinie
         const org = R.sts.find(x => x.id === s.st.id); if (org.umwegKm != null) continue;
-        const a = Math.max(0, org.km - 5), b = Math.min(R.laenge, org.km + 5);
+        const w = Math.max(5, org.off * 1.5), a = Math.max(0, org.km - w), b = Math.min(R.laenge, org.km + w);
         const u = await strecke([K.punktBei(R.voll, R.cumVoll, a), [org.lon, org.lat], K.punktBei(R.voll, R.cumVoll, b)]);
         org.umwegKm = Math.max(0, u.distance / 1000 - (b - a)); org.umwegMin = Math.max(0, u.duration / 60 - (b - a) * tempo);
         if (Math.abs(org.umwegKm - s.st.umwegKm) > 1.5) neu = true;
@@ -252,6 +258,7 @@ async function rechne() {
     }
     if (nr !== lauf) return;
     if (!erg) throw new Error("Es wurde kein sicherer Ladeplan gefunden. Versuch es mit mehr Reserve oder einem anderen Zwischenziel.");
+    erg.stopps.forEach(s => { const o = R.sts.find(x => x.id === s.st.id); s.st.umwegKm = o.umwegKm; s.st.umwegMin = o.umwegMin; });
     const drin = new Set(erg.stopps.map(s => s.st.id));
     erg.stopps.forEach(s => { s.alt = R.sts.filter(x => !drin.has(x.id) && !zu.has(x.id) && Math.abs(x.km - s.st.km) < 20 && K.istOffen(x, s.ankunft)).map(x => ({ ...x, preis: K.allePreise(aktive, x, "dc", start)[0] })).filter(x => x.preis).sort((a, b) => blockiert(a) - blockiert(b) || a.preis.rang - b.preis.rang || a.off - b.off).slice(0, 3); });
     plan = Object.assign(erg, { liveOk, gemieden: egal ? [] : [...besetzt.values()], startSoc: soc, start, voller, von: R.start, nach: R.ziel }); blatt.classList.add("gross"); if (seite === "route") { zeigeRoute(); $("#erg").scrollIntoView({ block: "start" }); maleRoute(); }
@@ -275,11 +282,11 @@ function zeigePlan() {
     ${p.voller ? `<p class="meldung">Mit deiner Obergrenze geht es nicht. Dieser Plan lädt deshalb auch über ${M.plan.maxSoc} %.</p>` : ""}
     ${p.gemieden.length ? `<p class="meldung">Übersprungen, weil gerade voll oder gestört: ${p.gemieden.map(h).join(", ")}.</p>` : ""}
     <ol class="plan"><li><b>${uhr(p.start)} ${h(p.von.name)}</b><div class="akku"><i style="left:0;width:${p.startSoc}%"></i></div><small class="leise">Start mit ${p.startSoc} %</small></li>
-    ${p.stopps.map((s, i) => `<li><div class="kopf"><div><b>${uhr(s.ankunft)} ${h(s.st.name)}</b><br><small class="leise">${h(s.st.adresse)}, ${h(s.st.ort)} · ${s.st.dc} kW, ${s.st.punkte} Ladepunkte</small><div data-live="${i}">${liveZeile(s.st)}</div></div>${s.st.preis.geschaetzt ? `<span class="preis">?</span>` : chip(s.st.preis)}</div>
+    ${p.stopps.map((s, i) => `<li><div class="kopf"><div><b>${uhr(s.ankunft)} ${h(s.st.name)}</b><br><small class="leise">${h(s.st.adresse)}, ${h(s.st.ort)} · ${s.st.dc} kW, ${s.st.punkte} Ladepunkte<br>${wegText(s.st)} · ${umwegText(s.st)}</small><div data-live="${i}">${liveZeile(s.st)}</div></div>${s.st.preis.geschaetzt ? `<span class="preis">?</span>` : chip(s.st.preis)}</div>
       <div class="akku"><i class="alt" style="left:0;width:${Math.max(0, s.von)}%"></i><i style="left:${Math.max(0, s.von)}%;width:${s.bis - Math.max(0, s.von)}%"></i></div>
       <p><b>${Math.round(s.von)} auf ${Math.round(s.bis)} % in ${Math.round(s.min)} Min., ${s.st.preis.geschaetzt ? "geschätzt " : "ca. "}${euro(s.euro)}</b><br>${s.st.preis.geschaetzt ? "Preis nicht bekannt, vorher prüfen" : "Mit " + h(s.st.preis.karte.name) + (s.st.preis.roaming ? ` (${fremdText(s.st.preis)})` : "")}${Array.isArray(s.st.preis.preis) || s.st.preis.teils ? ", vorsichtig gerechnet" : ""}</p>
       <a href="${navi(s.st)}" target="_blank" rel="noopener">Hierhin navigieren</a>
-      ${s.alt.length ? `<details><summary>Alternativen in der Nähe</summary>${s.alt.map((x, n) => zeileSt(x, i + "-" + n, ` · ${Math.abs(x.km - s.st.km) < 1 ? "gleiche Stelle" : Math.round(Math.abs(x.km - s.st.km)) + " km " + (x.km < s.st.km ? "vorher" : "danach")}, ${h(x.ort)}`)).join("")}</details>` : ""}</li>`).join("")}
+      ${s.alt.length ? `<details><summary>Alternativen in der Nähe</summary>${s.alt.map((x, n) => zeileSt(x, i + "-" + n, ` · ${Math.abs(x.km - s.st.km) < 1 ? "gleiche Stelle" : Math.round(Math.abs(x.km - s.st.km)) + " km " + (x.km < s.st.km ? "vorher" : "danach")}, ${wegText(x)}, ${h(x.ort)}`)).join("")}</details>` : ""}</li>`).join("")}
     <li><b>${uhr(p.ankunft)} ${h(p.nach.name)}</b><div class="akku"><i style="left:0;width:${Math.max(0, p.ankunftSoc)}%"></i></div></li></ol>
     <a class="knopf" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&travelmode=driving${p.von.ich ? "" : `&origin=${p.von.lat},${p.von.lon}`}&destination=${p.nach.lat},${p.nach.lon}${zwischen ? "&waypoints=" + encodeURIComponent(zwischen) : ""}">Ganze Route in Google Maps</a>
     <p class="leise"><small>${p.liveOk ? "Die Belegung gilt für jetzt und wird jede Minute erneuert. Bis du ankommst, kann sie sich ändern: Schau kurz vorher noch einmal nach." : "Die Belegung ist gerade nicht abrufbar."}</small></p>`;
