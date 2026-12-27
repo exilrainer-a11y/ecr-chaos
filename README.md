@@ -21,3 +21,4 @@ der eigenen Ladekarten und Ladeplanung für den ID. Buzz mit Akkustand aus Home 
   Belegung von MobiData BW (Live-Meldungen der Betreiber, bundesweit, aber nicht für jede Säule),
   Route von OSRM, Ortssuche von Photon, Karte von OpenStreetMap
 - Karten, Akkustand und der Home-Assistant-Zugang liegen nur im Browser des Geräts, nicht im Repo
+- Direktlink auf einen Ausschnitt: `<Pages-Adresse>/laden/#51.3127,9.4797,13` (Breite, Länge, Zoom)
