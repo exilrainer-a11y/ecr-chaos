@@ -11,6 +11,8 @@ const dauer = m => m < 60 ? Math.round(m) + " Min." : Math.floor(Math.round(m) /
 /* ---------- Gespeichertes (nur auf diesem Gerät) ---------- */
 const M = Object.assign({ aktiv: ["adhoc", "enbw-s", "ewe", "adac", "electroverse"], eigene: [], aender: {}, minKw: 50, nurFrei: false, auto: { soc: 80, verbrauch: 24, akku: 77 }, ha: null, haSoc: "",
   plan: { reserve: 10, ziel: 15, maxSoc: 80, aufschlag: 10, modus: 10, minKw: 100 } }, JSON.parse(localStorage.getItem("laden") || "{}"));
+// Direktlink auf einen Kartenausschnitt: #51.3127,9.4797,13
+const ausschnitt = location.hash.match(/^#(-?[\d.]+),(-?[\d.]+),(\d+)$/); if (ausschnitt) M.blick = ausschnitt.slice(1).map(Number);
 const merke = () => localStorage.setItem("laden", JSON.stringify(M));
 const alleKarten = () => [...TARIFE.map(t => M.aender[t.id] ? { ...t, ...M.aender[t.id], angepasst: true } : t), ...M.eigene];
 let aktive = []; const ladeKarten = () => { aktive = alleKarten().filter(k => M.aktiv.includes(k.id)); }; ladeKarten();
