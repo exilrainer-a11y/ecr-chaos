@@ -40,7 +40,7 @@ export function kartenPreis(karte, st, art, datum = new Date()) {
   if (!aus) return null;
   const preis = art === "ac" ? aus.ac : (st.dc > (aus.dcBis ?? 50) ? aus.hpc ?? aus.dc : aus.dc ?? aus.hpc);
   if (preis == null) return null;
-  return { karte, preis, rang: rangPreis(preis), start: aus.start || 0, block: art === "dc" ? aus.block : null, roaming: !r, bis: r?.bis };
+  return { karte, preis, teils: !!aus.teils, rang: rangPreis(preis) * (aus.teils ? 1.1 : 1), start: aus.start || 0, block: art === "dc" ? aus.block : null, roaming: !r, bis: r?.bis };
 }
 export function allePreise(karten, st, art, datum) {
   return karten.map(k => kartenPreis(k, st, art, datum)).filter(Boolean).sort((a, b) => a.rang - b.rang || a.roaming - b.roaming);
@@ -91,6 +91,50 @@ export function istOffen(st, datum) {
   const [von, bis] = fenster.split("-").map(s => { const [h, m] = s.split(":"); return h * 60 + +m; });
   const jetzt = datum.getHours() * 60 + datum.getMinutes();
   return bis >= von ? jetzt >= von && jetzt < bis + (bis === 1439 ? 1 : 0) : jetzt >= von || jetzt < bis;
+}
+
+/* ---------- Live-Belegung (MobiData BW, Meldungen der Betreiber) ---------- */
+export const LIVE_FELDER = ["geometry", "source", "operator_name", "max_electric_power", ...["available", "charging", "reserved", "unknown", "inoperative", "outoforder"].map(x => `chargepoint_${x}_count`), "status_last_updated", "realtime_data_outdated"];
+const LIVE_OP = [["enbw", /^enbw$/i], ["ewe", /^de\*ewe/i], ["tesla", /^tesla/i], ["electra", /^electra$/i]]; // heißen dort anders als im Register
+const liveOp = n => opSchluessel(n) || LIVE_OP.find(([, r]) => r.test(n || ""))?.[0] || null;
+const FUELL = new Set("gmbh mbh deutschland germany energie energien service services charging stadtwerke holding ladestation dienstleistung gesellschaft".split(" "));
+const worte = s => (s || "").toLowerCase().split(/[^a-zäöüß0-9]+/).filter(w => w.length > 3 && !FUELL.has(w));
+
+// Schreibt an jede Station .live = { frei, belegt, defekt, unklar, gesamt, zeit, alt } oder null
+// quellen: { uid: Zeitpunkt der letzten Meldung }. Manche Betreiber hängen Stunden hinterher, ohne dass der Dienst das kennzeichnet.
+export const HOECHSTALTER = 45 * 6e4;
+export function belege(sts, features, quellen = {}, jetzt = Date.now()) {
+  const an = new Map(), neu = {}, zahl = {};
+  for (const { properties: p } of features) { zahl[p.source] = (zahl[p.source] || 0) + 1; const z = +new Date(p.status_last_updated || 0); if (!(neu[p.source] > z)) neu[p.source] = z; }
+  const stand = q => quellen[q] ? +new Date(quellen[q]) : zahl[q] >= 20 ? neu[q] : jetzt;
+  for (const { geometry: g, properties: p } of features) {
+    if (!g || p.realtime_data_outdated == null) continue;
+    const [lon, lat] = g.coordinates, op = liveOp(p.operator_name), w = worte(p.operator_name), dc = p.max_electric_power >= 43000, n = x => p[`chargepoint_${x}_count`] || 0;
+    const l = { frei: n("available"), belegt: n("charging") + n("reserved"), defekt: n("inoperative") + n("outoforder"), unklar: n("unknown") }; l.gesamt = l.frei + l.belegt + l.defekt + l.unklar;
+    if (!l.gesamt) continue;
+    let best = null, wert = Infinity;
+    for (const s of sts) {
+      if (Math.abs(s.lat - lat) > .002 || !s.dc === dc) continue;
+      const d = km([s.lon, s.lat], [lon, lat]); if (d > .18 || op !== s.op) continue;
+      // Kleine Betreiber melden oft über Sammelanbieter mit anderem Namen: nur direkt nebenan und bei passender Größe gleichsetzen
+      const sicher = op || w.some(x => worte(s.betreiber + " " + s.name).includes(x));
+      if (!sicher && (d > .06 || l.gesamt > s.punkte + 1)) continue;
+      const v = d + (sicher ? 0 : 1); if (v < wert) { wert = v; best = s; }
+    }
+    if (!best) continue;
+    const q = an.get(best) || an.set(best, new Map()).get(best), spaet = jetzt - stand(p.source) > HOECHSTALTER, alt = p.realtime_data_outdated || spaet, key = p.source + alt, da = q.get(key);
+    if (da) { for (const k of ["frei", "belegt", "defekt", "unklar", "gesamt"]) da[k] += l[k]; if (!da.spaet && p.status_last_updated > da.zeit) da.zeit = p.status_last_updated; }
+    else q.set(key, { ...l, zeit: spaet ? new Date(stand(p.source)).toISOString() : p.status_last_updated, alt, spaet });
+  }
+  // Meldet mehr als eine Quelle denselben Standort, zählt die aktuelle mit den meisten Ladepunkten
+  for (const s of sts) s.live = an.has(s) ? [...an.get(s).values()].sort((a, b) => a.alt - b.alt || b.gesamt - a.gesamt)[0] : null;
+  // Große Standorte stehen im Register manchmal als zwei Einträge: beide zeigen dann den Stand des ganzen Standorts
+  for (const s of sts) if (!s.live) s.live = sts.find(t => an.has(t) && t.betreiber === s.betreiber && !t.dc === !s.dc && Math.abs(t.lat - s.lat) < .002 && km([t.lon, t.lat], [s.lon, s.lat]) < .2)?.live || null;
+}
+// -> "frei" | "voll" | "defekt" | null (nicht gemeldet oder veraltet)
+export function belegung(st) {
+  const l = st.live; if (!l || l.alt) return null;
+  return l.frei ? "frei" : l.unklar ? null : l.belegt ? "voll" : "defekt";
 }
 
 /* ---------- Strecke ---------- */

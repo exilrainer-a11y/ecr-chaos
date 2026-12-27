@@ -63,3 +63,29 @@ test("Planung findet dasselbe Optimum wie erschöpfende Suche", () => {
   }
 });
 test("Ladezeit 10–80 % liegt beim ID. Buzz bei rund einer halben Stunde", () => { const m = K.ladeMinuten(10, 80, 300, 77); assert.ok(m > 26 && m < 34, m); });
+test("EWE Go: eigener Preis fest, Partnerpreis als unsicher gewertet; Electroverse ohne festen Preis", () => {
+  const e = K.kartenPreis(karte("ewe"), st("ewe"), "dc"), f = K.kartenPreis(karte("ewe"), st("allego"), "dc");
+  assert.deepEqual([e.preis, e.rang, e.teils], [.52, .52, false]); assert.equal(f.preis, .62); assert.ok(f.teils && f.rang > .66 && f.rang < .75);
+  assert.equal(K.kartenPreis(karte("ewe"), st("lidl"), "dc"), null); assert.equal(K.kartenPreis(karte("electroverse"), st("aral"), "dc"), null);
+});
+const L = (operator_name, lat, lon, z = {}) => ({ geometry: { coordinates: [lon, lat] }, properties: { source: "a", operator_name, max_electric_power: 300000, chargepoint_available_count: 0, chargepoint_charging_count: 0,
+  chargepoint_reserved_count: 0, chargepoint_unknown_count: 0, chargepoint_inoperative_count: 0, chargepoint_outoforder_count: 0, status_last_updated: "2026-12-27T11:00:00Z", realtime_data_outdated: false, ...z } });
+const an = n => ({ chargepoint_available_count: n }), zu = n => ({ chargepoint_charging_count: n });
+test("Live-Belegung landet beim richtigen Betreiber", () => {
+  const P = (op, betreiber, lon, x = {}) => ({ op, betreiber, name: betreiber, lat: 51, lon, dc: 300, ac: 0, punkte: 8, ...x });
+  const enbw = P("enbw", "EnBW mobility+ AG", 9), aral = P("aral", "BP Europa SE", 9.0003), stadt = P(null, "Städtische Werke AG", 9.1, { punkte: 2 }), ewe = P("ewe", "EWE Go", 9.2), langsam = P("ewe", "EWE Go", 9.2, { dc: 0, ac: 22 }), leer = P(null, "Bäckerei Muster", 9.3);
+  K.belege([enbw, aral, stadt, ewe, langsam, leer], [L("ENBW", 51.0005, 9.0003, { ...an(3), ...zu(1) }), L("ENBW", 51, 9, { ...an(1) }), L("ENBW", 51, 9, { source: "b", ...zu(2) }), L("Aral pulse", 51, 9, zu(4)),
+    L("Ladenetz", 51, 9.1001, zu(2)), L("DE*EWE", 51, 9.2, { ...an(4), realtime_data_outdated: true }), L("Tesla, Inc.", 51, 9.3, an(12)), L("Ladenetz", 51.0015, 9.3, an(1))], {}, +new Date("2026-12-27T11:10:00Z"));
+  assert.deepEqual([enbw.live.frei, enbw.live.gesamt, K.belegung(enbw)], [4, 5, "frei"]); assert.equal(K.belegung(aral), "voll"); assert.equal(K.belegung(stadt), "voll");
+  assert.ok(ewe.live.alt); assert.equal(K.belegung(ewe), null); assert.equal(langsam.live, null); assert.equal(leer.live, null);
+});
+test("Belegung: gestört, unklar, nicht gemeldet", () => {
+  const b = x => K.belegung({ live: x && { frei: 0, belegt: 0, defekt: 0, unklar: 0, ...x } });
+  assert.equal(b({ defekt: 2 }), "defekt"); assert.equal(b({ defekt: 1, belegt: 1 }), "voll"); assert.equal(b({ unklar: 1, belegt: 3 }), null); assert.equal(b(null), null);
+});
+test("Verspätete Quellen gelten nicht als live, geteilte Standorte zeigen denselben Stand", () => {
+  const P = lon => ({ op: "enbw", betreiber: "EnBW mobility+ AG", name: "EnBW", lat: 51, lon, dc: 300, punkte: 4 }), jetzt = +new Date("2026-12-27T16:00:00Z"), a = P(9), b = P(9.0015), fern = P(9.02), f = [L("ENBW", 51, 9, an(3))];
+  K.belege([a, b, fern], f, { a: "2026-12-27T15:58:00Z" }, jetzt); assert.equal(K.belegung(a), "frei"); assert.equal(K.belegung(b), "frei"); assert.equal(fern.live, null);
+  K.belege([a, b], f, { a: "2026-12-27T11:52:00Z" }, jetzt); assert.equal(K.belegung(a), null); assert.ok(a.live.alt); assert.equal(a.live.zeit, "2026-12-27T11:52:00.000Z");
+  K.belege([a], Array.from({ length: 20 }, () => f[0]), {}, jetzt); assert.equal(K.belegung(a), null); // Quellenliste nicht erreichbar
+});

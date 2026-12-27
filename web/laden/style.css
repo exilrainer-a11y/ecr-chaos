@@ -1,8 +1,8 @@
 @font-face{font-family:"Barlow Condensed";font-weight:700;font-display:swap;src:url(../fonts/barlow-condensed-latin-700-normal.woff2) format("woff2")}
 @font-face{font-family:Barlow;font-weight:400;font-display:swap;src:url(../fonts/barlow-latin-400-normal.woff2) format("woff2")}
 @font-face{font-family:Barlow;font-weight:600;font-display:swap;src:url(../fonts/barlow-latin-600-normal.woff2) format("woff2")}
-:root{color-scheme:light dark;--bg:#fff;--ink:#0f2a33;--leise:#53686f;--linie:#dbe3e5;--feld:#eff4f5;--marke:#0b4a5a;--aufmarke:#fff;--gut:#15743f;--mittel:#f3c21b;--teuer:#b93a24;--grau:#6d7d83;--leiste:64px;--unten:env(safe-area-inset-bottom,0px)}
-@media(prefers-color-scheme:dark){:root{--bg:#10232a;--ink:#e9f1f3;--leise:#a3b7be;--linie:#2a424b;--feld:#1a323b;--marke:#8fd3e4;--aufmarke:#06242d;--gut:#1d8a4d}}
+:root{color-scheme:light dark;--bg:#fff;--ink:#0f2a33;--leise:#53686f;--linie:#dbe3e5;--feld:#eff4f5;--marke:#0b4a5a;--aufmarke:#fff;--gut:#15743f;--mittel:#f3c21b;--teuer:#b93a24;--grau:#6d7d83;--frei:#15743f;--dicht:#b93a24;--leiste:64px;--unten:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root{--bg:#10232a;--ink:#e9f1f3;--leise:#a3b7be;--linie:#2a424b;--feld:#1a323b;--marke:#8fd3e4;--aufmarke:#06242d;--gut:#1d8a4d;--frei:#5fd693;--dicht:#ff9a85}}
 *{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
 html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--ink);font:16px/1.4 Barlow,system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
 button,input,select{font:inherit;color:inherit}button{cursor:pointer}
@@ -21,7 +21,7 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 #hinweis{grid-column:1/-1;justify-self:start;margin:0;padding:8px 12px;font-size:15px}
 .wahl{display:flex;gap:4px;background:var(--feld);border-radius:12px;padding:4px}.wahl button{flex:1;min-height:40px;border:0;border-radius:9px;background:none;padding:4px 10px;white-space:nowrap}
 .wahl button[aria-pressed=true]{background:var(--marke);color:var(--aufmarke);font-weight:600}
-#filter button{flex:none}#filter{grid-column:1/-1;justify-self:start;background:var(--bg);box-shadow:0 2px 10px #0003}
+#filter button{flex:none;padding:4px 9px}#filterzeile{grid-column:1/-1;display:flex;gap:6px;align-items:stretch}#nurFrei{border:0;border-radius:12px;padding:4px 11px;background:var(--bg);box-shadow:0 2px 10px #0003;white-space:nowrap}#nurFrei[aria-pressed=true]{background:var(--gut);color:#fff;font-weight:600}#filter{background:var(--bg);box-shadow:0 2px 10px #0003}
 #blatt{position:fixed;z-index:1100;inset:auto 0 calc(var(--leiste) + var(--unten));height:38%;background:var(--bg);border-radius:18px 18px 0 0;box-shadow:0 -3px 16px #0003;display:flex;flex-direction:column;transition:height .2s}
 #blatt.gross{height:72%}#blatt.voll{height:auto;top:0;border-radius:0;padding-top:env(safe-area-inset-top,0px)}#blatt.voll #griff{display:none}
 #griff{flex:none;height:26px;border:0;background:none;display:grid;place-items:center}#griff::after{content:"";width:44px;height:5px;border-radius:3px;background:var(--linie)}
@@ -29,6 +29,8 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 @media(prefers-reduced-motion:reduce){#blatt{transition:none}}
 .pin{display:block;width:max-content;transform:translate(-50%,-100%);padding:3px 7px;border-radius:8px;font:600 14px/1.2 Barlow,sans-serif;color:#fff;background:var(--grau);border:1.5px solid #fff;box-shadow:0 1px 4px #0006;font-variant-numeric:tabular-nums}
 .pin.gut,.preis.gut{background:var(--gut);color:#fff}.pin.mittel,.preis.mittel{background:var(--mittel);color:#2a2100}.pin.teuer,.preis.teuer{background:var(--teuer);color:#fff}.pin.wahlpin{outline:3px solid var(--ink);z-index:9}
+.pin i{display:block;font:600 12px/1.1 Barlow,sans-serif;text-align:center}.pin.zu{background:#5b696e}
+.live{display:inline-block!important;font-size:14px;font-weight:600}.live::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:currentColor}.live.frei{color:var(--frei)}.live.voll,.live.defekt{color:var(--dicht)}
 .pin.halt{font-size:16px;background:#0b4a5a;padding:5px 10px}
 .preis{flex:none;border-radius:9px;padding:5px 9px;font-weight:600;font-size:18px;background:var(--grau);color:#fff;font-variant-numeric:tabular-nums;white-space:nowrap}
 .zeile{display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:0;border-bottom:1px solid var(--linie);background:none;padding:11px 0;min-height:56px}.zeile>div{flex:1}.zeile b,.zeile strong{display:block;font-weight:600;overflow-wrap:anywhere}.zeile small{color:var(--leise);display:block}
