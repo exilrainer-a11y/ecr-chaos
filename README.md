@@ -9,3 +9,14 @@ Störungen (Mechanik, Elektrik, IT) beheben. Du bist Schichtmeister Lümmer.
 
 Das Spiel steckt in `web/index.html` und `web/game.js`. Jeder Push auf `main`
 veröffentlicht die Webseite neu (`tools/build-web.py` erzeugt `web/` aus `tools/spiel.html`).
+
+## Buzz lädt (`web/laden/`)
+
+Eigene App neben dem Spiel, erreichbar unter `<Pages-Adresse>/laden/`: Landkarte mit dem günstigsten Preis
+der eigenen Ladekarten und Ladeplanung für den ID. Buzz mit Akkustand aus Home Assistant.
+
+- **Preise pflegen:** `web/laden/tarife.js` (Preise, Betreiber, `STAND` anpassen)
+- **Rechenkern:** `web/laden/kern.js`, Tests mit `node --test tools/laden-test.mjs`
+- **Daten:** Säulen aus dem Register der Bundesnetzagentur (über Esri Deutschland, CC BY 4.0, nur Deutschland),
+  Route von OSRM, Ortssuche von Photon, Karte von OpenStreetMap
+- Karten, Akkustand und der Home-Assistant-Zugang liegen nur im Browser des Geräts, nicht im Repo

@@ -1,0 +1,230 @@
+// Rechenkern: Preise, Stationen, Ladeplanung. Ohne Browser-Abhängigkeiten, damit er testbar ist.
+import { BETREIBER, OHNE_ROAMING, MAERKTE } from "./tarife.js";
+
+/* ---------- Preise ---------- */
+export const tagText = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+export function opSchluessel(betreiber) {
+  for (const k in BETREIBER) if (BETREIBER[k][1].test(betreiber || "")) return k;
+  return null;
+}
+
+// "0,54" | "0,54-0,89" | "ab 0,74" -> Preis; leer -> undefined; Unsinn -> null
+export function lesePreis(text) {
+  const t = String(text ?? "").replace(/€|\/kWh/gi, "").trim();
+  if (!t) return undefined;
+  const zahl = x => { const n = parseFloat(x.replace(",", ".")); return n > 3 ? n / 100 : n; }; // 54 = Cent
+  let m;
+  if ((m = t.match(/^ab\s*(\d+(?:[.,]\d+)?)$/i))) return [zahl(m[1]), null];
+  if ((m = t.match(/^(\d+(?:[.,]\d+)?)\s*[-–]\s*(\d+(?:[.,]\d+)?)$/))) return [zahl(m[1]), zahl(m[2])];
+  if (/^\d+(?:[.,]\d+)?$/.test(t)) return zahl(t);
+  return null;
+}
+const z = n => n.toFixed(2).replace(".", ",");
+export function preisText(p) {
+  if (p == null) return "";
+  if (!Array.isArray(p)) return z(p);
+  return p[1] == null ? "ab " + z(p[0]) : z(p[0]) + "–" + z(p[1]);
+}
+// Vorsichtiger Wert zum Vergleichen: bei Spannen die obere Grenze, bei "ab" zehn Prozent Aufschlag
+export const rangPreis = p => Array.isArray(p) ? (p[1] ?? p[0] * 1.1) : p;
+
+const passt = (regel, st) => regel.op ? regel.op === st.op
+  : !!regel.name && (st.betreiber + " " + st.name).toLowerCase().includes(regel.name.toLowerCase());
+
+// Preis einer Karte an einer Station. art: "ac" | "dc"
+export function kartenPreis(karte, st, art, datum = new Date()) {
+  const tag = tagText(datum);
+  const r = karte.regeln.find(r => passt(r, st) && (!r.von || tag >= r.von) && (!r.bis || tag <= r.bis));
+  const aus = r || (karte.fremd && !OHNE_ROAMING.includes(st.op) ? karte.fremd : null);
+  if (!aus) return null;
+  const preis = art === "ac" ? aus.ac : (st.dc > (aus.dcBis ?? 50) ? aus.hpc ?? aus.dc : aus.dc ?? aus.hpc);
+  if (preis == null) return null;
+  return { karte, preis, rang: rangPreis(preis), start: aus.start || 0, block: art === "dc" ? aus.block : null, roaming: !r, bis: r?.bis };
+}
+export function allePreise(karten, st, art, datum) {
+  return karten.map(k => kartenPreis(k, st, art, datum)).filter(Boolean).sort((a, b) => a.rang - b.rang || a.roaming - b.roaming);
+}
+
+/* ---------- Stationen aus dem Ladesäulenregister ---------- */
+export const FELDER = ["OBJECTID", "Betreiber", "Anzeigename__Karte_", "Anzahl_Ladepunkte", "Nennleistung_Ladeeinrichtung__kW_", "Straße", "Hausnummer",
+  "Postleitzahl", "Ort", "Öffnungszeiten", "Öffnungszeiten__Tageszeiten",
+  ...[1, 2, 3, 4].flatMap(i => ["Steckertypen" + i, "Nennleistung_Stecker" + i])];
+
+export function stationen(features) {
+  const map = new Map();
+  for (const { attributes: a, geometry: g } of features) {
+    if (!g || !a.Betreiber || /milence|daimler truck/i.test(a.Betreiber)) continue; // reine Lkw-Netze
+    let ac = 0, dc = 0;
+    for (const i of [1, 2, 3, 4]) {
+      const typen = (a["Steckertypen" + i] || "").split(";"), kw = String(a["Nennleistung_Stecker" + i] || "").split(";");
+      typen.forEach((t, n) => {
+        const p = parseFloat((kw[n] ?? kw[0] ?? "").replace(",", ".")) || 0;
+        if (/CCS/.test(t)) dc = Math.max(dc, p); else if (/Typ 2/.test(t)) ac = Math.max(ac, p);
+      });
+    }
+    if (!ac && !dc) continue;
+    const betreiber = a.Betreiber.trim(), op = opSchluessel(betreiber);
+    // Säulen desselben Betreibers im Umkreis von rund 150 m sind ein Standort
+    const key = [betreiber, dc ? "d" : "a", Math.round(g.y * 700), Math.round(g.x * 450)].join("|");
+    const da = map.get(key);
+    if (da) { da.punkte += a.Anzahl_Ladepunkte || 1; da.dc = Math.max(da.dc, dc); da.ac = Math.max(da.ac, ac); da.zeiten ??= oeffnung(a); continue; }
+    map.set(key, {
+      id: key, lat: g.y, lon: g.x, betreiber, op, name: op ? BETREIBER[op][0] : (a.Anzeigename__Karte_ || betreiber).trim(),
+      adresse: [a.Straße, a.Hausnummer].filter(Boolean).join(" "), ort: [a.Postleitzahl, a.Ort].filter(Boolean).join(" "),
+      punkte: a.Anzahl_Ladepunkte || 1, ac, dc, zeiten: oeffnung(a),
+    });
+  }
+  return [...map.values()];
+}
+// -> null (keine Angabe) | "247" | 7 Einträge "HH:MM-HH:MM" ab Montag
+function oeffnung(a) {
+  if (a.Öffnungszeiten === "247") return "247";
+  const t = (a.Öffnungszeiten__Tageszeiten || "").split(";").map(s => s.trim()).filter(Boolean);
+  return t.length === 7 ? t : null;
+}
+export function istOffen(st, datum) {
+  if (st.zeiten === "247") return true;
+  const tag = (datum.getDay() + 6) % 7;
+  const fenster = st.zeiten ? st.zeiten[tag] : MAERKTE.includes(st.op) ? (tag === 6 ? "00:00-00:00" : "07:00-21:00") : null;
+  if (!fenster) return true;
+  const [von, bis] = fenster.split("-").map(s => { const [h, m] = s.split(":"); return h * 60 + +m; });
+  const jetzt = datum.getHours() * 60 + datum.getMinutes();
+  return bis >= von ? jetzt >= von && jetzt < bis + (bis === 1439 ? 1 : 0) : jetzt >= von || jetzt < bis;
+}
+
+/* ---------- Strecke ---------- */
+const RAD = Math.PI / 180;
+export function km(a, b) { // [lon, lat]
+  const x = (b[0] - a[0]) * RAD * Math.cos((a[1] + b[1]) / 2 * RAD), y = (b[1] - a[1]) * RAD;
+  return Math.hypot(x, y) * 6371;
+}
+export function vereinfache(pts, tolKm) { // Douglas-Peucker ohne Rekursion
+  const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
+  const stapel = [[0, pts.length - 1]];
+  while (stapel.length) {
+    const [a, b] = stapel.pop(); let max = 0, idx = 0;
+    for (let i = a + 1; i < b; i++) { const d = abstand(pts[i], pts[a], pts[b]).d; if (d > max) { max = d; idx = i; } }
+    if (max > tolKm) { keep[idx] = 1; stapel.push([a, idx], [idx, b]); }
+  }
+  return pts.filter((_, i) => keep[i]);
+}
+function abstand(p, a, b) {
+  const c = Math.cos(p[1] * RAD) * 111.19, k = 111.19;
+  const ax = (a[0] - p[0]) * c, ay = (a[1] - p[1]) * k, dx = (b[0] - a[0]) * c, dy = (b[1] - a[1]) * k;
+  const l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l)) : 0;
+  return { d: Math.hypot(ax + t * dx, ay + t * dy), t };
+}
+export function kumuliert(pts, gesamtKm) {
+  const s = [0]; for (let i = 1; i < pts.length; i++) s.push(s[i - 1] + km(pts[i - 1], pts[i]));
+  const f = gesamtKm ? gesamtKm / s[s.length - 1] : 1; return s.map(x => x * f);
+}
+export function punktBei(pts, cum, ziel) {
+  let a = 0, b = cum.length - 1;
+  while (a < b) { const m = (a + b) >> 1; if (cum[m] < ziel) a = m + 1; else b = m; }
+  return pts[a];
+}
+// Lage jeder Station an der Strecke: km = Streckenkilometer, off = Luftlinie zur Strecke
+export function verorte(sts, pts, cum) {
+  return sts.map(st => {
+    let best = Infinity, pos = 0; const p = [st.lon, st.lat];
+    for (let i = 1; i < pts.length; i++) {
+      if (Math.min(Math.abs(pts[i][1] - p[1]), Math.abs(pts[i - 1][1] - p[1])) > .3) continue;
+      const r = abstand(p, pts[i - 1], pts[i]);
+      if (r.d < best) { best = r.d; pos = cum[i - 1] + r.t * (cum[i] - cum[i - 1]); }
+    }
+    return { ...st, km: pos, off: best };
+  });
+}
+
+/* ---------- Ladekurve ID. Buzz Pro (Näherung für die 77-kWh-Batterie) ---------- */
+const KURVE = [[0, 100], [8, 160], [25, 165], [35, 145], [45, 122], [55, 105], [65, 90], [75, 76], [80, 66], [90, 38], [100, 8]];
+function kurve(soc) {
+  for (let i = 1; i < KURVE.length; i++) if (soc <= KURVE[i][0]) {
+    const [a, pa] = KURVE[i - 1], [b, pb] = KURVE[i]; return pa + (pb - pa) * (soc - a) / (b - a);
+  }
+  return 8;
+}
+const zeitTab = new Map();
+export function ladeMinuten(von, bis, kw, akku) { // Prozentwerte
+  const key = Math.min(kw, 175) + "|" + akku;
+  let t = zeitTab.get(key);
+  if (!t) { t = [0]; for (let s = 0; s < 100; s++) t.push(t[s] + akku / 100 / Math.min(kw * .95, kurve(s + .5)) * 60); zeitTab.set(key, t); }
+  const g = x => { x = Math.max(0, Math.min(100, x)); const i = Math.floor(x); return i >= 100 ? t[100] : t[i] + (x - i) * (t[i + 1] - t[i]); };
+  return Math.max(0, g(bis) - g(von));
+}
+export const VERLUST = .06;     // Ladeverlust an DC-Säulen, wird mitbezahlt
+export const STOPP_MIN = 7;            // Einparken, anstecken, freischalten
+export const MIN_LADUNG = 15;     // Prozentpunkte: kürzere Halte lohnen den Aufwand nicht
+export function ladeKosten(st, von, bis, akku) {
+  const kwh = (bis - von) / 100 * akku / (1 - VERLUST), min = ladeMinuten(von, bis, st.dc, akku);
+  const b = st.preis.block; // Blockiergebühr zählt nur, soweit sie in die Ladezeit fällt
+  return { kwh, min, euro: kwh * st.preis.rang + (st.preis.start || 0) + (b ? Math.max(0, min + 5 - b[1]) * b[0] : 0) };
+}
+
+/* ---------- Ladeplanung ----------
+   Dynamische Programmierung über (Station, Ladestand bei Ankunft).
+   o: { strecke km, akku kWh, soc %, verbrauch kWh/100km, reserve %, ziel %, maxSoc %, stundenwert €/h }
+   sts: verortete Stationen mit .preis; optional .umwegKm / .umwegMin (echt gemessen) */
+export function kandidaten(sts, o) {
+  const breite = Math.max(8, o.strecke / 70), faecher = new Map();
+  for (const s of sts) {
+    const umwegKm = s.umwegKm ?? s.off * 2.6 + .4, umwegMin = s.umwegMin ?? umwegKm * 1.2;
+    const wert = s.preis.rang * 35 + o.stundenwert * (umwegMin + ladeMinuten(20, 65, s.dc, o.akku)) / 60 + umwegKm * o.verbrauch / 100 * s.preis.rang;
+    const f = Math.floor(s.km / breite); (faecher.get(f) || faecher.set(f, []).get(f)).push({ ...s, umwegKm, umwegMin, wert });
+  }
+  return [...faecher.values()].flatMap(l => l.sort((a, b) => a.wert - b.wert).slice(0, 4)).sort((a, b) => a.km - b.km);
+}
+
+export function plane(sts, o) {
+  const k = kandidaten(sts, o), n = k.length, pct = o.verbrauch / o.akku; // % je km
+  const memo = new Map();
+  const bedarf = (kmA, umA, kmB, umB) => (Math.max(0, kmB - kmA) + umA / 2 + umB / 2) * pct;
+  function ab(i, soc) { // beste Fortsetzung ab Station i bei Ankunft mit soc (ganzzahlig, abgerundet)
+    const key = i * 101 + soc; if (memo.has(key)) return memo.get(key);
+    const s = k[i]; let best = null;
+    const zumZiel = Math.ceil(bedarf(s.km, s.umwegKm, o.strecke, 0) + o.ziel);
+    const stufen = new Set([zumZiel]); for (let t = Math.ceil((soc + MIN_LADUNG) / 5) * 5; t <= o.maxSoc; t += 5) stufen.add(t);
+    for (const t of stufen) {
+      if (t <= soc || t > o.maxSoc) continue;
+      const l = ladeKosten(s, soc, t, o.akku);
+      const hier = l.euro + o.stundenwert * (l.min + STOPP_MIN + s.umwegMin) / 60;
+      if (best && hier >= best.wert) continue;
+      if (t >= zumZiel) { if (!best || hier < best.wert) best = { wert: hier, t, j: -1 }; continue; }
+      for (let j = i + 1; j < n; j++) {
+        const an = Math.floor(t - bedarf(s.km, s.umwegKm, k[j].km, k[j].umwegKm));
+        if (an < o.reserve) { if (t - (k[j].km - s.km) * pct < o.reserve) break; continue; }
+        if (k[j].km - s.km < 15) continue;
+        const w = ab(j, an); if (w && (!best || hier + w.wert < best.wert)) best = { wert: hier + w.wert, t, j };
+      }
+    }
+    memo.set(key, best); return best;
+  }
+  const direkt = o.soc - o.strecke * pct;
+  if (direkt >= o.ziel) return { stopps: [], ankunft: direkt, wert: 0 };
+  let best = null;
+  for (let j = 0; j < n; j++) {
+    const an = Math.floor(o.soc - bedarf(0, 0, k[j].km, k[j].umwegKm));
+    if (an < o.reserve) { if (o.soc - k[j].km * pct < o.reserve) break; continue; }
+    if (an >= o.maxSoc) continue;
+    const w = ab(j, an); if (w && (!best || w.wert < best.wert)) best = { wert: w.wert, j, an };
+  }
+  if (!best) return null;
+  const stopps = []; let { j, an } = best;
+  while (j >= 0) {
+    const w = ab(j, an), s = k[j]; stopps.push({ st: s, von: an, bis: w.t, ...ladeKosten(s, an, w.t, o.akku) });
+    if (w.j < 0) return { stopps, wert: best.wert, ankunft: Math.floor(w.t - bedarf(s.km, s.umwegKm, o.strecke, 0)) };
+    an = Math.floor(w.t - bedarf(s.km, s.umwegKm, k[w.j].km, k[w.j].umwegKm)); j = w.j;
+  }
+}
+// Rechnet den Plan mit den tatsächlichen Etappen (km, min) nach und setzt Uhrzeiten
+export function nachrechnen(plan, etappen, o, start) {
+  let soc = o.soc, zeit = +start, tief = 100; const stopps = [];
+  plan.stopps.forEach((s, i) => {
+    const an = soc - etappen[i].km * o.verbrauch / o.akku; tief = Math.min(tief, an); zeit += etappen[i].min * 6e4;
+    const l = ladeKosten(s.st, Math.max(0, an), Math.max(an, s.bis), o.akku), ankunft = new Date(zeit);
+    zeit += (l.min + STOPP_MIN) * 6e4; stopps.push({ ...s, ...l, von: an, bis: Math.max(an, s.bis), ankunft, abfahrt: new Date(zeit) }); soc = Math.max(an, s.bis);
+  });
+  const e = etappen[etappen.length - 1]; zeit += e.min * 6e4; soc -= e.km * o.verbrauch / o.akku;
+  return { stopps, ankunftSoc: soc, ankunft: new Date(zeit), tief, euro: stopps.reduce((a, s) => a + s.euro, 0), kwh: stopps.reduce((a, s) => a + s.kwh, 0), ladeMin: stopps.reduce((a, s) => a + s.min + STOPP_MIN, 0), fahrMin: etappen.reduce((a, x) => a + x.min, 0), km: etappen.reduce((a, x) => a + x.km, 0) };
+}
