@@ -1,0 +1,390 @@
+import { TARIFE, STAND, BETREIBER, OHNE_ROAMING } from "./tarife.js";
+import * as K from "./kern.js";
+import * as HA from "./ha.js";
+
+const $ = s => document.querySelector(s), inhalt = $("#inhalt"), blatt = $("#blatt");
+const h = t => String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const euro = n => n.toLocaleString("de-DE", { style: "currency", currency: "EUR" });
+const uhr = d => d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+const dauer = m => m < 60 ? Math.round(m) + " Min." : Math.floor(Math.round(m) / 60) + " Std. " + Math.round(m) % 60 + " Min.";
+
+/* ---------- Gespeichertes (nur auf diesem Gerät) ---------- */
+const M = Object.assign({ aktiv: ["adhoc", "enbw-s", "ewe", "adac", "electroverse"], eigene: [], aender: {}, minKw: 50, nurFrei: false, auto: { soc: 80, verbrauch: 24, akku: 77 }, ha: null, haSoc: "",
+  plan: { reserve: 10, ziel: 15, maxSoc: 80, aufschlag: 10, modus: 10, minKw: 100 } }, JSON.parse(localStorage.getItem("laden") || "{}"));
+const merke = () => localStorage.setItem("laden", JSON.stringify(M));
+const alleKarten = () => [...TARIFE.map(t => M.aender[t.id] ? { ...t, ...M.aender[t.id], angepasst: true } : t), ...M.eigene];
+let aktive = []; const ladeKarten = () => { aktive = alleKarten().filter(k => M.aktiv.includes(k.id)); }; ladeKarten();
+const art = st => M.minKw === 0 && !st.dc ? "ac" : st.dc ? "dc" : "ac";
+const klasse = r => r == null ? "" : r <= .47 ? "gut" : r <= .62 ? "mittel" : "teuer";
+const preisZahl = p => (p.teils ? "~" : "") + K.preisText(p.preis);
+const fremdText = p => p.teils ? "nur bei EWE-Partnern, vorher in der App prüfen" : "Roaming, vorher prüfen";
+const chip = p => p ? `<span class="preis ${klasse(p.rang)}">${preisZahl(p)}</span>` : `<span class="preis">?</span>`;
+
+/* ---------- Dienste ---------- */
+const REGISTER = "https://services2.arcgis.com/jUpNdisbWqRpMo35/arcgis/rest/services/Ladesaeulen_in_Deutschland/FeatureServer/0/query";
+async function hole(url, opt) {
+  let r; try { r = await fetch(url, opt); } catch (e) { if (e.name === "AbortError") throw e; throw new Error("Keine Verbindung. Bist du online?"); }
+  if (!r.ok) throw new Error(r.status === 429 ? "Der Dienst ist gerade überlastet. Versuch es in einer Minute noch einmal." : "Der Dienst antwortet nicht (Fehler " + r.status + ").");
+  return r.json();
+}
+async function register(where, geo, signal) {
+  const alle = [];
+  for (let seite = 0; seite < 5; seite++) {
+    const d = await hole(REGISTER, { method: "POST", signal, body: new URLSearchParams({ where: `Status='In Betrieb' AND ${where}`, ...geo, inSR: 4326, outSR: 4326, spatialRel: "esriSpatialRelIntersects",
+      outFields: K.FELDER.join(","), orderByFields: "OBJECTID", resultOffset: seite * 2000, resultRecordCount: 2000, f: "json" }) });
+    if (d.error) throw new Error("Das Ladesäulenregister antwortet mit einem Fehler.");
+    alle.push(...d.features); if (!d.exceededTransferLimit) break;
+  }
+  return alle;
+}
+// Kästen [West, Süd, Ost, Nord]; ohne Live-Daten läuft die App normal weiter
+const LIVE = "https://api.mobidata-bw.de/geoserver/MobiData-BW/wfs";
+async function belegungLaden(sts, kaesten, mitAc) {
+  const cql = `(${kaesten.map(k => `BBOX(geometry,${k.map(x => x.toFixed(4)).join(",")},'EPSG:4326')`).join(" OR ")}) AND source<>'bnetza_api'${mitAc ? "" : " AND max_electric_power>=43000"}`;
+  try {
+    const quellen = hole("https://api.mobidata-bw.de/ocpdb/api/public/v1/sources?limit=200", { signal: AbortSignal.timeout?.(20000) }).then(q => Object.fromEntries(q.items.map(x => [x.uid, x.realtime_data_updated_at]))).catch(() => ({}));
+    const d = await hole(LIVE + "?" + new URLSearchParams({ service: "WFS", version: "2.0.0", request: "GetFeature", typeNames: "MobiData-BW:charge_points", outputFormat: "application/json", srsName: "EPSG:4326", count: 6000, propertyName: K.LIVE_FELDER.join(","), cql_filter: cql }), { signal: AbortSignal.timeout?.(20000) });
+    K.belege(sts, d.features, await quellen); return true;
+  } catch { return false; }
+}
+const strecke = async (pts, form = "false") => {
+  const d = await hole(`https://router.project-osrm.org/route/v1/driving/${pts.map(p => p.map(x => x.toFixed(6)).join(",")).join(";")}?overview=${form}&geometries=geojson`);
+  if (d.code !== "Ok") throw new Error("Für diese Strecke gibt es keine Route."); return d.routes[0];
+};
+const orte = async (q, signal) => (await hole("https://photon.komoot.io/api/?limit=5&lang=de&q=" + encodeURIComponent(q), { signal })).features.map(f => {
+  const p = f.properties, str = [p.street, p.housenumber].filter(Boolean).join(" ");
+  return { name: p.name || str || p.city, zusatz: [p.name && str, [p.postcode, p.city].filter(Boolean).join(" "), p.state, p.countrycode !== "DE" && p.country].filter(x => x && x !== p.name).join(", "), lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] };
+});
+const standort = () => new Promise((ok, nein) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(p => ok({ name: "Mein Standort", lat: p.coords.latitude, lon: p.coords.longitude }),
+  () => nein(new Error("Dein Standort ist nicht freigegeben. Tippe stattdessen einen Ort ein.")), { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }) : nein(new Error("Dieses Gerät liefert keinen Standort.")));
+
+/* ---------- Ortssuche mit Vorschlägen ---------- */
+function suchfeld(input, gewaehlt) {
+  const liste = input.parentElement.querySelector(".vorschlag"); let t, ab;
+  input.addEventListener("input", () => {
+    clearTimeout(t); ab?.abort(); input.dataset.ort = ""; const q = input.value.trim(); if (q.length < 3) { liste.hidden = true; return; }
+    t = setTimeout(async () => {
+      ab = new AbortController();
+      try {
+        const o = await orte(q, ab.signal); liste.hidden = false;
+        liste.innerHTML = o.map(x => `<button type="button">${h(x.name)}<small>${h(x.zusatz)}</small></button>`).join("") || `<button type="button" disabled>Nichts gefunden</button>`;
+        liste.querySelectorAll("button:not([disabled])").forEach((b, i) => b.onclick = () => { liste.hidden = true; input.value = o[i].name; gewaehlt(o[i]); });
+      } catch (e) { if (e.name !== "AbortError") { liste.hidden = false; liste.innerHTML = `<button type="button" disabled>${h(e.message)}</button>`; } }
+    }, 300);
+  });
+  input.addEventListener("keydown", e => { if (e.key === "Escape") liste.hidden = true; if (e.key === "Enter") liste.querySelector("button:not([disabled])")?.click(); });
+  input.addEventListener("blur", () => setTimeout(() => { liste.hidden = true; }, 250));
+}
+
+/* ---------- Landkarte ---------- */
+const karte = L.map("karte", { zoomControl: false, preferCanvas: true }).setView(M.blick?.slice(0, 2) || [51.2, 10.2], M.blick?.[2] || 6);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · Säulen: Bundesnetzagentur, Esri Deutschland (CC BY 4.0) · Belegung: MobiData BW, EnBW, Eco-Movement (CC BY 4.0)' }).addTo(karte);
+karte.attributionControl.setPrefix("").setPosition("bottomright");
+const saeulen = L.layerGroup().addTo(karte), weg = L.layerGroup().addTo(karte); let ich;
+const pin = (st, text, kl, z = 0, klein = "") => L.marker([st.lat, st.lon], { icon: L.divIcon({ className: "", iconSize: [0, 0], html: `<span class="pin ${kl}">${h(text)}${klein && `<i>${h(klein)}</i>`}</span>` }), zIndexOffset: z, title: st.name, alt: `${st.name} ${text} ${klein}` });
+let geladen = null, sicht = [], offen = null, seite = "karte", abbruch, plan = null;
+const blockiert = st => /voll|defekt/.test(K.belegung(st) || ""); // volle und gestörte Säulen ans Ende
+const mitPreis = st => { const p = K.allePreise(aktive, st, art(st)); return { ...st, preise: p, preis: p[0] || null }; };
+const minZoom = () => M.minKw === 0 ? 12 : M.minKw === 50 ? 9 : 8;
+const hinweis = t => { $("#hinweis").hidden = !t; $("#hinweis").textContent = t || ""; };
+
+async function aktualisiere() {
+  if (seite === "route" && plan) return;
+  const zoom = karte.getZoom(); abbruch?.abort();
+  if (zoom < minZoom()) { saeulen.clearLayers(); sicht = []; hinweis("Zoom näher heran, um Ladesäulen zu sehen"); if (seite === "karte" && !offen) zeigeListe(); return; }
+  const b = karte.getBounds();
+  if (!geladen || geladen.kw !== M.minKw || !geladen.b.contains(b)) {
+    const g = b.pad(.25), ab = abbruch = new AbortController(); hinweis("Ladesäulen werden geladen …");
+    try {
+      const f = await register(M.minKw ? `Nennleistung_Ladeeinrichtung__kW_>=${M.minKw}` : "1=1", { geometry: [g.getWest(), g.getSouth(), g.getEast(), g.getNorth()].map(x => x.toFixed(5)).join(","), geometryType: "esriGeometryEnvelope" }, ab.signal);
+      geladen = { b: g, kw: M.minKw, sts: K.stationen(f).filter(s => !M.minKw || s.dc >= M.minKw) };
+    } catch (e) { if (e.name !== "AbortError") hinweis(e.message); return; }
+  }
+  hinweis(""); zeichne(); liveKarte();
+}
+async function liveKarte() { // höchstens einmal je Minute
+  const g = geladen; if (!g || Date.now() - (g.live || 0) < 55e3) return; g.live = Date.now();
+  g.ok = await belegungLaden(g.sts, [[g.b.getWest(), g.b.getSouth(), g.b.getEast(), g.b.getNorth()]], !g.kw);
+  if (g !== geladen || seite !== "karte") return;
+  zeichne(); const s = offen && g.sts.find(x => x.id === offen.id); if (s && $("#live")) { offen.live = s.live; $("#live").innerHTML = liveZeile(s); }
+}
+// Kurz für Karte und Liste, lang für die Einzelansicht
+const LIVEKURZ = { frei: l => `${l.frei}/${l.gesamt} frei`, voll: () => "voll", defekt: () => "gestört" };
+const liveKurz = st => { const b = K.belegung(st); return b ? LIVEKURZ[b](st.live) : ""; };
+const liveChip = st => { const b = K.belegung(st); return b ? `<b class="live ${b}">${b === "frei" ? `${st.live.frei} von ${st.live.gesamt} frei` : b === "voll" ? "Alle belegt" : "Außer Betrieb"}</b>` : st.live && st.live.unklar < st.live.gesamt ? altText(st.live) : ""; };
+const altText = l => `<small class="leise">${h(alter(l.zeit)).replace(/^v/, "V")}: ${l.frei} von ${l.gesamt} frei, neuer Stand fehlt</small>`;
+function liveZeile(st) {
+  const l = st.live, b = K.belegung(st);
+  if (b) return `${liveChip(st)} <small class="leise">${[l.belegt && l.belegt + " belegt", b !== "defekt" && l.defekt && l.defekt + " gestört", l.unklar && l.unklar + " unklar", "letzte Änderung " + alter(l.zeit)].filter(Boolean).join(" · ")}</small>`;
+  return liveChip(st) || `<small class="leise">${l ? "Belegung gerade nicht aktuell gemeldet" : "Belegung wird für diese Säule nicht gemeldet"}</small>`;
+}
+function zeichne() {
+  const b = karte.getBounds();
+  sicht = (geladen?.sts || []).filter(s => b.contains([s.lat, s.lon])).filter(s => !M.nurFrei || K.belegung(s) === "frei").map(mitPreis).sort((a, b) => blockiert(a) - blockiert(b) || (a.preis?.rang ?? 9) - (b.preis?.rang ?? 9));
+  saeulen.clearLayers(); const belegt = new Set();
+  sicht.forEach((s, i) => { // günstigste zuerst; wo es eng wird, bleibt für die teureren ein Punkt
+    const p = karte.latLngToContainerPoint([s.lat, s.lon]), x = Math.round(p.x / 58), y = Math.round(p.y / 40), eng = [-1, 0, 1].some(d => belegt.has((x + d) + "," + y));
+    const farbe = { gut: "#15743f", mittel: "#d9a800", teuer: "#b93a24", "": "#6d7d83" }[blockiert(s) ? "" : klasse(s.preis?.rang)];
+    const m = eng ? L.circleMarker([s.lat, s.lon], { radius: 6, color: "#fff", weight: 1.5, fillColor: farbe, fillOpacity: blockiert(s) ? .45 : 1 })
+      : (belegt.add(x + "," + y), pin(s, s.preis ? preisZahl(s.preis) : "?", (blockiert(s) ? "zu" : klasse(s.preis?.rang)) + (offen?.id === s.id ? " wahlpin" : ""), 1000 - i, liveKurz(s)));
+    m.on("click", () => zeigeStation(s)).addTo(saeulen);
+  });
+  if (seite === "karte" && !offen) zeigeListe();
+}
+let zugT; karte.on("moveend", () => { const c = karte.getCenter(); M.blick = [c.lat, c.lng, karte.getZoom()]; merke(); clearTimeout(zugT); zugT = setTimeout(aktualisiere, 350); });
+
+const kw = st => st.dc ? st.dc + " kW" : "AC " + st.ac + " kW";
+const zeileSt = (s, i, extra = "") => `<button class="zeile" data-i="${i}">${chip(s.preis)}<div><strong>${h(s.name)}</strong><small>${s.preis ? h(s.preis.karte.name) + (s.preis.teils ? " (nur EWE-Partner)" : s.preis.roaming ? " (Roaming)" : "") : "Kein Preis bekannt"} · ${kw(s)}${extra || " · " + h(s.ort)}</small>${liveChip(s)}</div></button>`;
+function zeigeListe() {
+  const erst = M.aktiv.length === 1 && M.aktiv[0] === "adhoc";
+  inhalt.innerHTML = (erst ? `<div class="meldung"><b>Welche Ladekarten hast du?</b><p>Gerade siehst du nur Preise ohne Vertrag.</p><button class="knopf" id="zuKarten">Ladekarten auswählen</button></div>` : "")
+    + `<h2 style="margin-top:0">Am günstigsten hier</h2>` + (geladen?.ok === false ? `<p class="meldung">Die Belegung ist gerade nicht abrufbar. Preise und Säulen stimmen trotzdem.</p>` : "") + (sicht.length ? sicht.slice(0, 30).map((s, i) => zeileSt(s, i)).join("") : `<p class="leise">${M.nurFrei ? "Hier ist gerade keine Säule als frei gemeldet. Schalte „Nur freie“ aus, um alle zu sehen." : "Im Kartenausschnitt sind keine passenden Säulen geladen."} Such einen Ort oder zoom näher heran.</p>`)
+    + (M.nurFrei ? `<p class="leise"><small>Säulen ohne aktuelle Belegungsmeldung sind ausgeblendet.</small></p>` : "")
+    + `<p class="leise"><small>Preise in € je kWh, Stand ${datumText(STAND)}. Bei „?“, „~“ und „ab“ vor dem Laden in der App nachsehen.</small></p>`;
+  inhalt.querySelectorAll(".zeile").forEach(b => b.onclick = () => { const s = sicht[b.dataset.i]; karte.panTo([s.lat, s.lon]); zeigeStation(s); });
+  const z = $("#zuKarten"); if (z) z.onclick = () => wechsle("tarife");
+}
+const datumText = t => t.split("-").reverse().join(".");
+const navi = st => `https://www.google.com/maps/dir/?api=1&destination=${st.lat},${st.lon}&travelmode=driving`;
+function zeigeStation(st) {
+  offen = st; const a = art(st), preise = K.allePreise(aktive, st, a), best = preise[0];
+  const tipp = K.allePreise(alleKarten().filter(k => !M.aktiv.includes(k.id)), st, a)[0], kwh = M.auto.akku * .6 / (1 - K.VERLUST);
+  const offenJetzt = K.istOffen(st, new Date());
+  inhalt.innerHTML = `<div class="kopf"><h1>${h(st.name)}</h1><button class="text" id="zu">Schließen</button></div>
+    <p>${h(st.adresse)}, ${h(st.ort)}</p><p class="leise">${[st.dc && "Schnellladen bis " + st.dc + " kW", st.ac && "AC bis " + st.ac + " kW"].filter(Boolean).join(" · ")} · ${st.punkte} Ladepunkt${st.punkte === 1 ? "" : "e"}<br>
+    ${st.zeiten === "247" ? "Rund um die Uhr offen" : st.zeiten ? (offenJetzt ? "Jetzt offen" : "Jetzt geschlossen") : offenJetzt ? "Öffnungszeiten nicht gemeldet" : "Vermutlich geschlossen (Marktzeiten)"}</p>
+    <p id="live">${liveZeile(st)}</p>
+    <h2>Deine Karten hier</h2>${preise.map(p => `<div class="zeile">${chip(p)}<div><strong>${h(p.karte.name)}</strong><small>20 auf 80 % ${p.preis !== p.rang ? "bis ca." : "ca."} ${euro(kwh * p.rang + p.start)}${p.roaming ? " · " + fremdText(p) : ""}${p.block ? ` · ab ${p.block[1]} Min. ${K.preisText(p.block[0])} €/Min.` : ""}${p.bis ? " · Aktion bis " + datumText(p.bis) : ""}</small></div></div>`).join("") || `<p class="leise">Für ${h(st.betreiber)} ist bei deinen Karten kein Preis hinterlegt. Unter „Ladekarten“ kannst du ihn ergänzen.</p>`}
+    ${OHNE_ROAMING.includes(st.op) ? "" : aktive.filter(k => k.nurApp && !preise.some(p => p.karte.id === k.id)).map(k => `<div class="zeile">${chip()}<div><strong>${h(k.name)}</strong><small>Preis je Säule, nur in der App zu sehen</small></div></div>`).join("")}
+    ${tipp && (!best || tipp.rang < best.rang - .005) ? `<p class="meldung">Günstiger ginge es mit <b>${h(tipp.karte.name)}</b>: ${K.preisText(tipp.preis)} €/kWh${tipp.karte.gebuehr ? ", dafür " + euro(tipp.karte.gebuehr) + " im Monat" : ", ohne Grundgebühr"}${tipp.karte.hinweis ? " (" + h(tipp.karte.hinweis) + ")" : ""}.</p>` : ""}
+    <a class="knopf" href="${navi(st)}" target="_blank" rel="noopener">Hierhin navigieren</a>`;
+  inhalt.scrollTop = 0; $("#zu").onclick = () => { offen = null; if (seite === "route") zeigeRoute(); else zeichne(); }; if (seite === "karte") zeichne();
+}
+
+/* ---------- Route ---------- */
+const R = { start: { name: "Mein Standort", ich: true }, ziel: null };
+const MODI = [[2, "Günstig"], [10, "Ausgewogen"], [35, "Schnell"]];
+const wahl = (id, werte, akt) => `<div class="wahl" id="${id}" role="group">${werte.map(([w, t]) => `<button type="button" data-w="${w}" aria-pressed="${w === akt}">${t}</button>`).join("")}</div>`;
+const amWahl = (id, f) => $("#" + id).querySelectorAll("button").forEach(b => b.onclick = () => { $("#" + id).querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b)); f(+b.dataset.w); });
+const lokalZeit = d => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
+const autoZeile = () => `ID. Buzz mit <b>${M.auto.soc} %</b>${M.ha ? (M.auto.zeit ? " · Stand " + alter(M.auto.zeit) : "") : " (von Hand eingetragen)"}`;
+const alter = z => { const m = (Date.now() - new Date(z)) / 6e4; return !(m >= 0) ? "unbekannt" : m < 2 ? "gerade eben" : m < 90 ? `vor ${Math.round(m)} Min.` : m < 2880 ? `vor ${Math.round(m / 60)} Std.` : `vor ${Math.round(m / 1440)} Tagen`; };
+
+function zeigeRoute(meldung) {
+  offen = null;
+  inhalt.innerHTML = `<h1>Ladeplan</h1><form id="rf" autocomplete="off">
+    <div class="feld"><label for="von">Start</label><input id="von" type="search" value="${h(R.start?.name)}"><div class="vorschlag" hidden></div></div>
+    <div class="feld"><label for="nach">Ziel</label><input id="nach" type="search" placeholder="Ort oder Adresse" value="${h(R.ziel?.name || "")}"><div class="vorschlag" hidden></div></div>
+    <p>${autoZeile()}</p>${wahl("modus", MODI, M.plan.modus)}
+    <details><summary>Abfahrt und Reserven</summary><label>Abfahrt<input id="ab" type="datetime-local" value="${R.ab ? lokalZeit(R.ab) : ""}"></label><small class="leise">Leer lassen für jetzt</small><div class="paar">
+      ${[["soc", "Akku beim Start (%)", M.auto.soc], ["ziel", "Am Ziel übrig (%)", M.plan.ziel], ["reserve", "Unterwegs mindestens (%)", M.plan.reserve], ["maxSoc", "Laden höchstens bis (%)", M.plan.maxSoc], ["aufschlag", "Autobahn-Aufschlag (%)", M.plan.aufschlag], ["minKw", "Säulen ab (kW)", M.plan.minKw]].map(([k, t, v]) => `<label>${t}<input type="number" inputmode="numeric" id="p-${k}" value="${v}" min="0" max="${k === "minKw" ? 300 : 100}"></label>`).join("")}</div></details>
+    <button class="knopf" id="los">Ladestopps suchen</button></form><div id="erg" aria-live="polite"></div>`;
+  suchfeld($("#von"), o => { R.start = o; }); suchfeld($("#nach"), o => { R.ziel = o; });
+  $("#von").onfocus = e => e.target.select();
+  amWahl("modus", w => { M.plan.modus = w; merke(); if (plan) rechne(); });
+  $("#rf").onsubmit = e => { e.preventDefault(); rechne(); };
+  if (meldung) $("#erg").innerHTML = `<p class="meldung fehler">${h(meldung)}</p>`; else if (plan) zeigePlan();
+}
+async function ortAus(id, r) {
+  const t = $(id).value.trim();
+  if (r?.name === t && r.lat != null) return r;
+  if (!t || /^mein standort$/i.test(t)) { if (id === "#nach") throw new Error("Wohin soll es gehen? Bitte ein Ziel eintragen."); return { ...await standort(), ich: true }; }
+  const o = (await orte(t))[0]; if (!o) throw new Error(`„${t}“ wurde nicht gefunden.`); return o;
+}
+let lauf = 0;
+async function rechne() {
+  const nr = ++lauf, knopf = $("#los"), sag = t => { if (nr === lauf && $("#erg")) $("#erg").innerHTML = `<p class="meldung">${t}</p>`; };
+  for (const k of ["ziel", "reserve", "maxSoc", "aufschlag", "minKw"]) { const n = $("#p-" + k).valueAsNumber; if (n >= 0) M.plan[k] = n; }
+  const soc = $("#p-soc").valueAsNumber || M.auto.soc; if (!M.ha) M.auto.soc = soc; merke();
+  R.ab = $("#ab").value ? new Date($("#ab").value) : null; knopf.disabled = true;
+  try {
+    sag("Route wird berechnet …");
+    R.ziel = await ortAus("#nach", R.ziel); R.start = await ortAus("#von", R.start.ich ? null : R.start);
+    const A = [R.start.lon, R.start.lat], Z = [R.ziel.lon, R.ziel.lat], key = [A, Z, M.plan.minKw].join();
+    if (R.key !== key) {
+      const r = await strecke([A, Z], "full"), voll = r.geometry.coordinates, laenge = r.distance / 1000;
+      const pts = K.vereinfache(voll, .1), cum = K.kumuliert(pts, laenge), grob = K.vereinfache(voll, .8);
+      sag("Ladesäulen entlang der Strecke werden gesucht …");
+      const teile = []; let akt = [grob[0]], l = 0; // lange Strecken in Stücken abfragen
+      for (let i = 1; i < grob.length; i++) { l += K.km(grob[i - 1], grob[i]); akt.push(grob[i]); if (l > 200 && i < grob.length - 1) { teile.push(akt); akt = [grob[i]]; l = 0; } } teile.push(akt);
+      const f = (await Promise.all(teile.map(t => register(`Nennleistung_Ladeeinrichtung__kW_>=${M.plan.minKw}`, { geometry: JSON.stringify({ paths: [t], spatialReference: { wkid: 4326 } }), geometryType: "esriGeometryPolyline", distance: 4000, units: "esriSRUnit_Meter" })))).flat();
+      const einmal = [...new Map(f.map(x => [x.attributes.OBJECTID, x])).values()];
+      const kaesten = []; let k0 = null, k1 = 0; // Kästen von rund 40 km Länge entlang der Strecke
+      pts.forEach(([x, y], i) => { if (!k0 || cum[i] - k1 > 40) { if (k0) kaesten.push(k0); k1 = cum[i]; const v = pts[Math.max(0, i - 1)]; k0 = [Math.min(x, v[0]), Math.min(y, v[1]), Math.max(x, v[0]), Math.max(y, v[1])]; } else k0 = [Math.min(k0[0], x), Math.min(k0[1], y), Math.max(k0[2], x), Math.max(k0[3], y)]; }); kaesten.push(k0);
+      Object.assign(R, { key, r, voll, kaesten: kaesten.map(k => [k[0] - .07, k[1] - .045, k[2] + .07, k[3] + .045]), laenge, cumVoll: K.kumuliert(voll, laenge), sts: K.verorte(K.stationen(einmal), pts, cum).filter(s => s.dc >= M.plan.minKw && s.off < 4) });
+    }
+    sag("Freie Ladepunkte werden abgefragt …"); const liveOk = await belegungLaden(R.sts, R.kaesten);
+    sag("Günstigste Ladestopps werden ausgewählt …");
+    const start = R.ab || new Date(), o = { strecke: R.laenge, akku: M.auto.akku, soc, verbrauch: M.auto.verbrauch * (1 + M.plan.aufschlag / 100), reserve: M.plan.reserve, ziel: M.plan.ziel, maxSoc: Math.max(50, Math.min(100, M.plan.maxSoc)), stundenwert: M.plan.modus };
+    const tempo = R.r.duration / 60 / R.laenge, zu = new Set(), besetzt = new Map(), echt = o.verbrauch;
+    // Unbekannte Preise mit dem mittleren Ad-hoc-Preis (Dezember 2026: 0,79 €) ansetzen, damit die Reise nicht an Lücken scheitert
+    const preis = s => K.allePreise(aktive, s, "dc", start)[0] || { karte: { name: "Preis nicht bekannt" }, preis: .79, rang: .79, start: 0, block: null, geschaetzt: true };
+    let p, erg, voller = false, egal = false;
+    for (let n = 0; n < 20; n++) {
+      const v = R.sts.filter(s => !zu.has(s.id)).map(s => ({ ...s, preis: preis(s) }));
+      p = K.plane(v, o);
+      if (!p && besetzt.size && !egal) { egal = true; besetzt.forEach((_, id) => zu.delete(id)); continue; } // lieber eine volle Säule als gar kein Plan
+      if (!p && !voller && o.maxSoc < 100) { voller = true; o.maxSoc = 100; continue; }
+      if (!p) throw new Error(`Mit ${soc} % und ${M.plan.reserve} % Reserve ist die Strecke so nicht zu schaffen. Senk die Reserve oder die Mindestleistung der Säulen${R.sts.length < R.laenge / 25 ? ". Säulen im Ausland kennt die App noch nicht" : ""}.`);
+      let neu = false;
+      for (const s of p.stopps) { // echten Umweg messen statt Luftlinie
+        const org = R.sts.find(x => x.id === s.st.id); if (org.umwegKm != null) continue;
+        const a = Math.max(0, org.km - 5), b = Math.min(R.laenge, org.km + 5);
+        const u = await strecke([K.punktBei(R.voll, R.cumVoll, a), [org.lon, org.lat], K.punktBei(R.voll, R.cumVoll, b)]);
+        org.umwegKm = Math.max(0, u.distance / 1000 - (b - a)); org.umwegMin = Math.max(0, u.duration / 60 - (b - a) * tempo);
+        if (Math.abs(org.umwegKm - s.st.umwegKm) > 1.5) neu = true;
+      }
+      if (neu) continue;
+      let pos = 0; const grob = p.stopps.map(s => { const d = s.st.km - pos; pos = s.st.km; return { km: d, min: d * tempo + s.st.umwegMin }; }); grob.push({ km: R.laenge - pos, min: (R.laenge - pos) * tempo });
+      const halte = K.nachrechnen(p, grob, o, start).stopps;
+      // Belegung sagt nur etwas über die nächste Zeit aus, eine Störung etwas länger
+      const dicht = egal ? [] : halte.filter(s => { const b = K.belegung(s.st), h = (s.ankunft - Date.now()) / 36e5; return b === "voll" && h < .75 || b === "defekt" && h < 12; });
+      if (dicht.length) { dicht.forEach(s => { zu.add(s.st.id); besetzt.set(s.st.id, `${s.st.name} in ${s.st.ort.replace(/^\d+ /, "")}`); }); continue; }
+      const zuhaben = halte.filter(s => !K.istOffen(s.st, s.ankunft)); if (zuhaben.length) { zuhaben.forEach(s => zu.add(s.st.id)); continue; }
+      const ganz = p.stopps.length ? await strecke([A, ...p.stopps.map(s => [s.st.lon, s.st.lat]), Z], "full") : R.r;
+      erg = K.nachrechnen(p, ganz.legs.map(l => ({ km: l.distance / 1000, min: l.duration / 60 })), { ...o, verbrauch: echt }, start); erg.linie = ganz.geometry.coordinates;
+      if ((p.stopps.length && erg.tief < o.reserve - 1.5 || erg.ankunftSoc < o.ziel - 1.5) && n < 18) { o.verbrauch *= 1.03; erg = null; continue; }
+      break;
+    }
+    if (nr !== lauf) return;
+    if (!erg) throw new Error("Es wurde kein sicherer Ladeplan gefunden. Versuch es mit mehr Reserve oder einem anderen Zwischenziel.");
+    const drin = new Set(erg.stopps.map(s => s.st.id));
+    erg.stopps.forEach(s => { s.alt = R.sts.filter(x => !drin.has(x.id) && !zu.has(x.id) && Math.abs(x.km - s.st.km) < 20 && K.istOffen(x, s.ankunft)).map(x => ({ ...x, preis: K.allePreise(aktive, x, "dc", start)[0] })).filter(x => x.preis).sort((a, b) => blockiert(a) - blockiert(b) || a.preis.rang - b.preis.rang || a.off - b.off).slice(0, 3); });
+    plan = Object.assign(erg, { liveOk, gemieden: egal ? [] : [...besetzt.values()], startSoc: soc, start, voller, von: R.start, nach: R.ziel }); blatt.classList.add("gross"); if (seite === "route") { zeigeRoute(); $("#erg").scrollIntoView({ block: "start" }); maleRoute(); }
+  } catch (e) { if (nr === lauf) { plan = null; weg.clearLayers(); if (seite === "route") zeigeRoute(e.message); } }
+  finally { if (nr === lauf && $("#los")) $("#los").disabled = false; }
+}
+let halte;
+const maleHalte = () => { halte.clearLayers(); plan.stopps.forEach((s, i) => pin(s.st, `${i + 1} · ${s.st.preis.geschaetzt ? "?" : preisZahl(s.st.preis)}`, "halt", 0, liveKurz(s.st)).on("click", () => zeigeStation(s.st)).addTo(halte)); };
+function maleRoute() {
+  weg.clearLayers(); saeulen.clearLayers(); hinweis(""); if (!plan) return;
+  const l = L.polyline(plan.linie.map(p => [p[1], p[0]]), { color: "#0b7fa3", weight: 6, opacity: .85 }).addTo(weg);
+  halte = L.layerGroup().addTo(weg); maleHalte();
+  L.circleMarker([plan.nach.lat, plan.nach.lon], { radius: 8, color: "#fff", weight: 3, fillColor: "#0b4a5a", fillOpacity: 1 }).addTo(weg);
+  karte.fitBounds(l.getBounds(), { paddingTopLeft: [40, 40], paddingBottomRight: [40, 40] });
+}
+function zeigePlan() {
+  const p = plan, tagAnders = p.ankunft.toDateString() !== p.start.toDateString();
+  const zwischen = p.stopps.map(s => `${s.st.lat},${s.st.lon}`).join("|");
+  $("#erg").innerHTML = `<div class="summe"><div><b>${p.stopps.length ? euro(p.euro) : "0 €"}</b><span>Laden, ${Math.round(p.kwh)} kWh</span></div><div><b>${uhr(p.ankunft)}</b><span>Ankunft${tagAnders ? " " + p.ankunft.toLocaleDateString("de-DE", { day: "numeric", month: "numeric" }) : ""}</span></div><div><b>${Math.round(p.ankunftSoc)} %</b><span>am Ziel</span></div></div>
+    <p class="leise">${Math.round(p.km)} km, ${dauer(p.fahrMin)} Fahrt ohne Verkehr${p.stopps.length ? ` und ${dauer(p.ladeMin)} an der Säule` : ". Du kommst ohne Laden an"}.</p>
+    ${p.voller ? `<p class="meldung">Mit deiner Obergrenze geht es nicht. Dieser Plan lädt deshalb auch über ${M.plan.maxSoc} %.</p>` : ""}
+    ${p.gemieden.length ? `<p class="meldung">Übersprungen, weil gerade voll oder gestört: ${p.gemieden.map(h).join(", ")}.</p>` : ""}
+    <ol class="plan"><li><b>${uhr(p.start)} ${h(p.von.name)}</b><div class="akku"><i style="left:0;width:${p.startSoc}%"></i></div><small class="leise">Start mit ${p.startSoc} %</small></li>
+    ${p.stopps.map((s, i) => `<li><div class="kopf"><div><b>${uhr(s.ankunft)} ${h(s.st.name)}</b><br><small class="leise">${h(s.st.adresse)}, ${h(s.st.ort)} · ${s.st.dc} kW, ${s.st.punkte} Ladepunkte</small><div data-live="${i}">${liveZeile(s.st)}</div></div>${s.st.preis.geschaetzt ? `<span class="preis">?</span>` : chip(s.st.preis)}</div>
+      <div class="akku"><i class="alt" style="left:0;width:${Math.max(0, s.von)}%"></i><i style="left:${Math.max(0, s.von)}%;width:${s.bis - Math.max(0, s.von)}%"></i></div>
+      <p><b>${Math.round(s.von)} auf ${Math.round(s.bis)} % in ${Math.round(s.min)} Min., ${s.st.preis.geschaetzt ? "geschätzt " : "ca. "}${euro(s.euro)}</b><br>${s.st.preis.geschaetzt ? "Preis nicht bekannt, vorher prüfen" : "Mit " + h(s.st.preis.karte.name) + (s.st.preis.roaming ? ` (${fremdText(s.st.preis)})` : "")}${Array.isArray(s.st.preis.preis) || s.st.preis.teils ? ", vorsichtig gerechnet" : ""}</p>
+      <a href="${navi(s.st)}" target="_blank" rel="noopener">Hierhin navigieren</a>
+      ${s.alt.length ? `<details><summary>Alternativen in der Nähe</summary>${s.alt.map((x, n) => zeileSt(x, i + "-" + n, ` · ${Math.abs(x.km - s.st.km) < 1 ? "gleiche Stelle" : Math.round(Math.abs(x.km - s.st.km)) + " km " + (x.km < s.st.km ? "vorher" : "danach")}, ${h(x.ort)}`)).join("")}</details>` : ""}</li>`).join("")}
+    <li><b>${uhr(p.ankunft)} ${h(p.nach.name)}</b><div class="akku"><i style="left:0;width:${Math.max(0, p.ankunftSoc)}%"></i></div></li></ol>
+    <a class="knopf" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&travelmode=driving${p.von.ich ? "" : `&origin=${p.von.lat},${p.von.lon}`}&destination=${p.nach.lat},${p.nach.lon}${zwischen ? "&waypoints=" + encodeURIComponent(zwischen) : ""}">Ganze Route in Google Maps</a>
+    <p class="leise"><small>${p.liveOk ? "Die Belegung gilt für jetzt und wird jede Minute erneuert. Bis du ankommst, kann sie sich ändern: Schau kurz vorher noch einmal nach." : "Die Belegung ist gerade nicht abrufbar."}</small></p>`;
+  $("#erg").querySelectorAll(".zeile").forEach(b => b.onclick = () => { const [i, n] = b.dataset.i.split("-"), s = p.stopps[i].alt[n]; karte.setView([s.lat, s.lon], 14); zeigeStation(s); });
+}
+
+async function livePlan() {
+  const p = plan; if (!p?.stopps.length) return; const ok = await belegungLaden(R.sts, R.kaesten); if (!ok || p !== plan) return;
+  p.stopps.forEach((s, i) => { const neu = R.sts.find(x => x.id === s.st.id); if (!neu) return; s.st.live = neu.live; const e = document.querySelector(`[data-live="${i}"]`); if (e) e.innerHTML = liveZeile(s.st); });
+  if (seite === "route" && !offen) maleHalte();
+}
+
+/* ---------- Ladekarten ---------- */
+function preisKurz(k) {
+  const r = k.regeln.filter(r => (!r.bis || K.tagText(new Date()) <= r.bis) && (!r.von || K.tagText(new Date()) >= r.von)), t = [], op = new Set();
+  for (const x of r) { const n = x.op ? BETREIBER[x.op][0] : x.name; if (op.has(n)) continue; op.add(n); const p = [x.dc, x.hpc].filter(y => y != null).map(K.preisText); if (p.length || x.ac != null) t.push(`${n} ${[...new Set(p)].join("/") || K.preisText(x.ac)}`); }
+  if (k.fremd?.dc != null || k.fremd?.ac != null) t.push((k.fremd.teils ? "Partner " : "andere ") + K.preisText(k.fremd.dc ?? k.fremd.ac)); return t.join(", ") || (k.nurApp ? "Preis je Säule" : "noch kein Preis hinterlegt");
+}
+function zeigeTarife() {
+  const g = new Map(); for (const k of alleKarten()) { const n = k.gruppe || "Eigene Karten"; (g.get(n) || g.set(n, []).get(n)).push(k); }
+  const alt = (Date.now() - new Date(STAND)) / 864e5 > 45;
+  inhalt.innerHTML = `<h1>Meine Ladekarten</h1><p>Schalte ein, was du hast. Die Landkarte zeigt dann an jeder Säule deinen günstigsten Preis.</p>
+    <p class="${alt ? "meldung fehler" : "leise"}">Preise Stand ${datumText(STAND)}, laut ADAC-Übersicht${alt ? ". Das ist schon länger her, prüf sie bitte" : ""}. Du kannst jeden Preis ändern.</p>
+    <button class="knopf zweit" id="neu">Eigene Karte anlegen, z. B. vom Stadtwerk</button>
+    ${[...g].map(([n, l]) => `<h2>${h(n)}</h2>${l.map(k => `<div class="zeile"><div><label for="k-${h(k.id)}" style="margin:0;font-size:16px;color:var(--ink)"><b>${h(k.name)}${k.angepasst ? " (angepasst)" : ""}</b><small>${h(preisKurz(k))}${k.gebuehr ? " · " + euro(k.gebuehr) + " im Monat" : ""}${k.hinweis ? "<br>" + h(k.hinweis) : ""}</small></label></div><button class="text" data-e="${h(k.id)}" aria-label="Preise von ${h(k.name)} ändern">Preise</button><input type="checkbox" role="switch" class="schalter" id="k-${h(k.id)}" data-k="${h(k.id)}" ${M.aktiv.includes(k.id) ? "checked" : ""}></div>`).join("")}`).join("")}`;
+  inhalt.querySelectorAll(".schalter").forEach(c => c.onchange = () => { M.aktiv = c.checked ? [...M.aktiv, c.dataset.k] : M.aktiv.filter(x => x !== c.dataset.k); tarifeNeu(); });
+  inhalt.querySelectorAll("[data-e]").forEach(b => b.onclick = () => bearbeite(alleKarten().find(k => k.id === b.dataset.e)));
+  $("#neu").onclick = () => bearbeite(null);
+}
+function tarifeNeu() { merke(); ladeKarten(); plan = null; weg.clearLayers(); }
+function bearbeite(k) {
+  const d = $("#dialog"), eigen = !k || M.eigene.some(x => x.id === k.id), regeln = structuredClone(k?.regeln.length ? k.regeln : [{}]);
+  const ops = Object.entries(BETREIBER);
+  const zeile = (r, i) => `<div class="regel" data-r="${i}"><label>Betreiber<input list="ops" data-f="name" value="${h(r.op ? BETREIBER[r.op][0] : r.name || "")}" placeholder="z. B. Stadtwerke Kassel"></label>${[["ac", "AC"], ["dc", `DC bis ${r.dcBis ?? 50} kW`], ["hpc", "darüber"]].map(([f, t]) => `<label>${t}<input data-f="${f}" value="${h(K.preisText(r[f]))}" placeholder="0,00"></label>`).join("")}${r.bis ? `<small class="leise" style="grid-column:1/-1">Gilt bis ${datumText(r.bis)}</small>` : ""}</div>`;
+  d.innerHTML = `<form method="dialog"><h1>${k ? h(k.name) : "Eigene Karte"}</h1>${eigen ? `<label>Name der Karte<input id="d-name" value="${h(k?.name || "")}" maxlength="40"></label>` : ""}
+    <p class="leise">Preise in € je kWh. Auch „0,54–0,89“ oder „ab 0,74“ geht.</p><datalist id="ops">${ops.map(([, [n]]) => `<option value="${h(n)}">`).join("")}</datalist><div id="d-r">${regeln.map(zeile).join("")}</div>
+    <button type="button" class="text" id="d-mehr">Weiterer Betreiber</button><h2>Bei allen anderen (Roaming)</h2><div class="paar"><label>AC<input id="d-fac" value="${h(K.preisText(k?.fremd?.ac))}" placeholder="unbekannt"></label><label>DC<input id="d-fdc" value="${h(K.preisText(k?.fremd?.dc))}" placeholder="unbekannt"></label></div>
+    <p id="d-f" class="meldung fehler" hidden></p><button type="button" class="knopf" id="d-ok">Speichern</button>${k && (eigen || M.aender[k.id]) ? `<button type="button" class="knopf zweit" id="d-weg">${eigen ? "Karte löschen" : "Auf Standardpreise zurücksetzen"}</button>` : ""}<button class="knopf zweit">Abbrechen</button></form>`;
+  $("#d-mehr").onclick = () => { regeln.push({}); $("#d-r").insertAdjacentHTML("beforeend", zeile({}, regeln.length - 1)); };
+  $("#d-ok").onclick = () => {
+    let fehler = ""; const lies = v => { const p = K.lesePreis(v); if (p === null) fehler = `„${v}“ ist kein Preis. Schreib zum Beispiel 0,54.`; return p ?? undefined; };
+    const neu = [...d.querySelectorAll(".regel")].map(z => {
+      const f = n => z.querySelector(`[data-f=${n}]`).value.trim(), name = f("name"), alt = regeln[z.dataset.r]; if (!name) return null;
+      const op = ops.find(([, [n]]) => n.toLowerCase() === name.toLowerCase())?.[0], r = { ...alt, op, name: op ? undefined : name, ac: lies(f("ac")), dc: lies(f("dc")), hpc: lies(f("hpc")) }; return JSON.parse(JSON.stringify(r));
+    }).filter(Boolean);
+    const fac = lies($("#d-fac").value), fdc = lies($("#d-fdc").value), fremd = fac == null && fdc == null ? null : { ...k?.fremd, ac: fac, dc: fdc }, name = $("#d-name")?.value.trim();
+    if (eigen && !name) fehler = "Gib der Karte bitte einen Namen."; if (eigen && !fehler && !neu.length && !fremd) fehler = "Trag mindestens einen Preis ein.";
+    if (fehler) { $("#d-f").hidden = false; $("#d-f").textContent = fehler; return; }
+    if (eigen) { const id = k?.id || "e" + Date.now(), x = { id, name, regeln: neu, fremd }; M.eigene = k ? M.eigene.map(y => y.id === id ? x : y) : [...M.eigene, x]; if (!k) M.aktiv.push(id); } else M.aender[k.id] = { regeln: neu, fremd };
+    d.close(); tarifeNeu(); zeigeTarife();
+  };
+  const w = $("#d-weg"); if (w) w.onclick = () => { if (eigen) { M.eigene = M.eigene.filter(x => x.id !== k.id); M.aktiv = M.aktiv.filter(x => x !== k.id); } else delete M.aender[k.id]; d.close(); tarifeNeu(); zeigeTarife(); };
+  d.showModal();
+}
+
+/* ---------- Mein Buzz ---------- */
+let haFehler = "", haLaeuft = false, states = [];
+const BUZZ = soc => `<svg class="buzz" viewBox="0 0 420 200" role="img" aria-label="ID. Buzz, Akku ${soc} Prozent"><ellipse cx="208" cy="182" rx="180" ry="8" fill="#000" opacity=".15"/><path d="M26 160V82c0-38 20-60 58-60h196c34 0 56 12 74 40l28 42c10 14 12 30 12 44v12z" fill="#f7f9f9" stroke="#b9c8cc" stroke-width="2"/><path d="M26 98h352l4 6c10 14 12 30 12 44 0 14-8 20-20 20H46c-13 0-20-7-20-20z" fill="#f3c21b"/><path d="M26 98h352l4 6H26z" fill="#fff" opacity=".7"/><path d="M42 88V80c0-26 12-42 36-42h38v50zM126 38h84v50h-84zM220 38h58c24 0 40 8 54 28l15 22H220z" fill="#12404d"/><path d="M290 40l-26 48h-14l26-49zM170 38l-26 50h-12l26-50z" fill="#fff" opacity=".18"/><path d="M121 38v124M215 38v124" stroke="#000" stroke-opacity=".18" stroke-width="2"/><path d="M188 108h16M282 108h16" stroke="#8a6b00" stroke-width="4" stroke-linecap="round"/><path d="M372 122l18 4c3 6 4 12 4 16h-16c-6 0-9-6-6-20z" fill="#fff"/><path d="M26 112h9v22h-9z" fill="#c8331f"/><rect x="126" y="142" width="164" height="18" rx="5" fill="#0f2a33"/><rect x="129" y="145" width="${158 * Math.max(0, Math.min(100, soc)) / 100}" height="12" rx="3" fill="${soc < 20 ? "#e2553b" : "#38c172"}"/><g fill="#17262b" stroke="#dfe7e9" stroke-width="7"><circle cx="88" cy="162" r="25"/><circle cx="330" cy="162" r="25"/></g><g fill="#dfe7e9"><circle cx="88" cy="162" r="9"/><circle cx="330" cy="162" r="9"/></g></svg>`;
+function zeigeAuto() {
+  const a = M.auto;
+  inhalt.innerHTML = `<h1>Mein Buzz</h1>${BUZZ(a.soc)}<div class="summe"><div><b>${a.soc} %</b><span>${M.ha && a.zeit ? "Stand " + alter(a.zeit) : "von Hand"}</span></div><div><b>${a.reichweite && M.ha ? a.reichweite : Math.round(a.soc / 100 * a.akku / a.verbrauch * 100)} km</b><span>Reichweite</span></div><div><b>${String(a.verbrauch).replace(".", ",")}</b><span>kWh je 100 km</span></div></div>
+    ${haFehler ? `<p class="meldung fehler">${h(haFehler)}</p>` : ""}
+    ${M.ha ? `<p>Verbunden mit Home Assistant.</p><button class="knopf" id="frisch" ${haLaeuft ? "disabled" : ""}>${haLaeuft ? "Wird gelesen …" : "Jetzt aktualisieren"}</button>
+      <label>Sensor für den Ladestand<select id="haSoc"><option value="">Automatisch${a.sensor && !M.haSoc ? " (" + h(a.sensor) + ")" : ""}</option>${states.filter(s => s.attributes?.unit_of_measurement === "%" && s.entity_id.startsWith("sensor.") && (s.attributes.device_class === "battery")).map(s => `<option value="${h(s.entity_id)}" ${s.entity_id === M.haSoc ? "selected" : ""}>${h(s.attributes.friendly_name || s.entity_id)}</option>`).join("")}</select></label>
+      <button class="knopf zweit" id="trennen">Verbindung trennen</button>`
+    : `<h2>Mit Home Assistant verbinden</h2><p>Akkustand und Verbrauch kommen dann automatisch von deinem Buzz. Du meldest dich auf deiner eigenen Home-Assistant-Seite an.</p><form id="hf" novalidate><label>Adresse deines Home Assistant<input id="haUrl" type="url" inputmode="url" placeholder="https://…" autocomplete="url"></label><button class="knopf">Verbinden</button></form>
+      <h2>Oder von Hand</h2><div class="paar">${[["soc", "Akkustand (%)"], ["verbrauch", "Verbrauch (kWh/100 km)"]].map(([k, t]) => `<label>${t}<input type="number" step="any" id="a-${k}" value="${a[k]}"></label>`).join("")}</div>`}`;
+  if (M.ha) {
+    $("#frisch").onclick = liesAuto; $("#haSoc").onchange = e => { M.haSoc = e.target.value; merke(); liesAuto(); };
+    $("#trennen").onclick = () => { HA.abmelden(M.ha); M.ha = null; haFehler = ""; merke(); zeigeAuto(); };
+  } else {
+    $("#hf").onsubmit = e => { e.preventDefault(); try { const u = HA.saubereUrl($("#haUrl").value); if (location.protocol === "https:" && u.startsWith("http:")) throw 0; HA.anmelden(u); } catch { haFehler = "Bitte die Adresse mit https:// eintragen, unter der du Home Assistant auch unterwegs erreichst."; zeigeAuto(); } };
+    for (const [k, lo, hi] of [["soc", 1, 100], ["verbrauch", 12, 60]]) $("#a-" + k).onchange = e => { const n = e.target.valueAsNumber; if (n >= lo && n <= hi) { M.auto[k] = n; merke(); leisteAuto(); } zeigeAuto(); };
+  }
+}
+const leisteAuto = () => { $("#leisteAuto").textContent = M.ha ? `Buzz ${M.auto.soc} %` : "Mein Buzz"; };
+async function liesAuto() {
+  if (!M.ha || haLaeuft) return; haLaeuft = true; if (seite === "auto") zeigeAuto(); const ha = M.ha;
+  try {
+    states = await HA.lese(ha); const f = HA.fahrzeug(states, M.haSoc);
+    if (!f) throw new Error("In Home Assistant wurde kein Ladestand vom ID. Buzz gefunden. Wähl den Sensor unten selbst aus.");
+    if (M.ha) M.auto = { soc: f.soc, reichweite: f.reichweite, zeit: f.zeit, sensor: f.sensor, akku: f.akku || M.auto.akku, verbrauch: f.verbrauch || M.auto.verbrauch }; haFehler = "";
+  } catch (e) { haFehler = e instanceof TypeError ? "Home Assistant ist nicht erreichbar. Gezeigt wird der letzte bekannte Stand." : e.message; }
+  haLaeuft = false; merke(); leisteAuto(); if (seite === "auto") zeigeAuto(); else if (seite === "route" && !plan && !$("#nach")?.value && document.activeElement?.tagName !== "INPUT") zeigeRoute();
+}
+
+/* ---------- Seiten ---------- */
+function wechsle(s) {
+  seite = s; offen = null; document.querySelectorAll("#leiste button").forEach(b => b.dataset.seite === s ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+  blatt.className = s === "tarife" || s === "auto" ? "voll" : s === "route" ? "gross" : ""; inhalt.scrollTop = 0; $("#oben").hidden = s === "route" || (blatt.classList.contains("voll") && innerWidth < 900);
+  if (s === "route") { zeigeRoute(); if (plan) maleRoute(); } else { weg.clearLayers(); if (s === "karte") { zeigeListe(); aktualisiere(); } else if (s === "tarife") zeigeTarife(); else { zeigeAuto(); liesAuto(); } }
+}
+document.querySelectorAll("#leiste button").forEach(b => b.onclick = () => wechsle(b.dataset.seite));
+$("#griff").onclick = () => blatt.classList.toggle("gross");
+$("#filter").outerHTML = wahl("filter", [[0, "Alle"], [50, "ab 50 kW"], [150, "ab 150 kW"]], M.minKw);
+$("#filter").insertAdjacentHTML("afterend", `<button id="nurFrei" type="button" aria-pressed="${M.nurFrei}">Nur freie</button>`);
+$("#nurFrei").onclick = e => { M.nurFrei = !M.nurFrei; e.currentTarget.setAttribute("aria-pressed", M.nurFrei); merke(); offen = null; zeichne(); };
+amWahl("filter", w => { M.minKw = w; merke(); offen = null; aktualisiere(); });
+suchfeld($("#ort"), o => { offen = null; karte.setView([o.lat, o.lon], 13); });
+async function orten(leise) {
+  try { const p = await standort(); ich?.remove(); ich = L.circleMarker([p.lat, p.lon], { radius: 8, color: "#fff", weight: 3, fillColor: "#1677ff", fillOpacity: 1 }).addTo(karte); karte.setView([p.lat, p.lon], Math.max(12, minZoom())); } catch (e) { if (!leise) hinweis(e.message); }
+}
+$("#orten").onclick = () => orten();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { liesAuto(); frisch(); } });
+const frisch = () => { if (seite === "karte" && karte.getZoom() >= minZoom()) liveKarte(); else if (seite === "route") livePlan(); };
+setInterval(() => { if (!document.hidden) frisch(); }, 6e4);
+setInterval(() => { if (!document.hidden) liesAuto(); }, 5 * 6e4);
+
+leisteAuto();
+try { const neu = await HA.rueckkehr(); if (neu) { M.ha = neu; merke(); wechsle("auto"); } else { wechsle("karte"); liesAuto(); if (!M.blick) orten(true); } }
+catch (e) { haFehler = e instanceof TypeError ? "Home Assistant ist nicht erreichbar." : e.message; wechsle("auto"); }
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
