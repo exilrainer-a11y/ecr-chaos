@@ -253,7 +253,7 @@ function zeigeRoute(meldung) {
     <details id="heim"><summary>${M.zuhause ? "Zu Hause ändern" : "Zu Hause festlegen"}</summary><div class="feld"><label for="heimOrt">Adresse</label><input id="heimOrt" type="search" placeholder="Straße, Hausnummer, Ort"><div class="vorschlag" hidden></div></div>
       <p class="leise" id="heimText"><small>${M.zuhause ? h(M.zuhause.zusatz) + ". " : ""}Wird nur auf diesem Gerät gespeichert.</small></p>${M.zuhause ? `<button type="button" class="text" id="heimWeg">Zu Hause löschen</button>` : ""}</details>
     <p>${autoZeile()}</p>${wahl("modus", MODI, M.plan.modus)}
-    <p class="leise" style="margin:12px 0 4px">Nur Säulen mit mindestens</p>${wahl("routeKw", [[50, "50 kW"], [100, "100 kW"], [150, "150 kW"]], M.plan.minKw)}
+    <p class="leise" style="margin:12px 0 4px">Nur Säulen mit mindestens</p>${wahl("routeKw", [[50, "50 kW"], [100, "100 kW"], [150, "150 kW"], [300, "300 kW"]], M.plan.minKw)}
     <p class="leise" style="margin:12px 0 4px">Höchstens von der Route entfernt</p>${wahl("routeWeg", [[1, "1 km"], [2, "2 km"], [5, "5 km"], [10, "10 km"]], M.plan.maxWeg)}
     <p class="leise" style="margin:12px 0 4px">Ladestopps</p>${wahl("routeLive", [[0, "Alle Säulen"], [1, "Nur mit Belegungsanzeige"]], M.plan.nurLive ? 1 : 0)}
     <label for="p-ziel" class="regler">Am Ziel noch im Akku<b id="zielwert">${M.plan.ziel} %</b></label><input type="range" id="p-ziel" min="5" max="80" step="5" value="${M.plan.ziel}">
@@ -557,7 +557,7 @@ document.querySelectorAll("#leiste button").forEach(b => b.onclick = () => wechs
     von = null; };
   griff.onclick = () => { if (zug) { zug = false; return; } setzeBlatt(jetzt() === mitte() ? "gross" : mitte()); };
   $("#kartegross").onclick = () => setzeBlatt(jetzt() === "klein" ? mitte() : "klein"); }
-$("#filter").outerHTML = wahl("filter", [[0, "Alle"], [50, "ab 50 kW"], [150, "ab 150 kW"]], M.minKw);
+$("#filter").outerHTML = wahl("filter", [[0, "Alle"], [50, "ab 50"], [150, "ab 150"], [300, "ab 300 kW"]], M.minKw);
 $("#filter").insertAdjacentHTML("afterend", `<button id="nurFrei" type="button" aria-pressed="${M.nurFrei}">Nur freie</button>`);
 $("#nurFrei").onclick = e => { M.nurFrei = !M.nurFrei; e.currentTarget.setAttribute("aria-pressed", M.nurFrei); merke(); offen = null; zeichne(); };
 amWahl("filter", w => { M.minKw = w; merke(); offen = null; aktualisiere(); });
