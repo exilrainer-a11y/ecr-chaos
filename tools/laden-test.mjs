@@ -115,3 +115,12 @@ test("Umgebung: nahe Säulen teilen sich einen Kasten, ferne nicht", async () =>
   assert.deepEqual(k.map(x => x.sts.length), [2, 1]); assert.ok(k[0].k[0] < 49 - .0055 && k[0].k[2] > 49.001 + .0055);
   const f = U.umFrage(k.map(x => x.k)); assert.equal(f.split("(").length, f.split(")").length); assert.ok(!/NaN|undefined/.test(f));
 });
+test("Auto-Ansicht: im Browser aus, in der Android-App passt sie auf jeden Autobildschirm", async () => {
+  const { readFileSync } = await import("node:fs"), { runInNewContext } = await import("node:vm"), lies = f => readFileSync(new URL("../web/laden/" + f, import.meta.url), "utf8");
+  const lauf = (kennung, width = 0, height = 0) => { const meta = { content: "alt" }, klassen = [], sicht = { width, height, scale: 1, addEventListener() {} }, window = { visualViewport: sicht };
+    runInNewContext(lies("bord.js"), { window, navigator: { userAgent: "Mozilla/5.0 Chrome/140 " + kennung }, document: { querySelector: () => meta, documentElement: { classList: { add: k => klassen.push(k) } } }, localStorage: { getItem: () => null }, addEventListener() {} }); return { ...window, klassen, meta: meta.content }; };
+  for (const k of ["Mobile Safari/537.36", "BuzzLaedtApp/1"]) { const r = lauf(k, 412, 800); assert.equal(r.BORD, false); assert.deepEqual([r.klassen, r.meta], [[], "alt"]); }
+  for (const [b, h, breite] of [[800, 480, 800], [1280, 720, 943], [1920, 1080, 942], [1920, 484, 1920], [1042, 1080, 940]]) { const r = lauf("BuzzLaedtApp/1 BuzzLaedtBord", b, h); assert.deepEqual(r.klassen, ["bord"]); assert.match(r.meta, new RegExp(`^width=${breite},`)); }
+  const fremd = lies("style.css").split("/* Bildschirm im Auto")[1].replace(/\/\*.*?\*\//g, "").split("}").map(z => z.split("{")[0].split("*/").at(-1).trim()).filter(Boolean).flatMap(z => z.split(",")).filter(z => !/^(\.bord\b|#aufHandy)/.test(z.trim()));
+  assert.deepEqual(fremd, [], "Regeln für den Autobildschirm gelten nur dort");
+});

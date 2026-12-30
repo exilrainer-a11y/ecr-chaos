@@ -26,7 +26,7 @@ der eigenen Ladekarten und Ladeplanung für den ID. Buzz mit Akkustand aus Home 
 
 ### Android-App für den Bildschirm im Auto (`android-laden/`)
 
-Dünne Hülle um dieselbe Webseite. Android Auto zeigt sie, solange das Auto steht. Die Browser-Version läuft unverändert weiter,
+Dünne Hülle um dieselbe Webseite, auf dem Handy heißt sie „Buzz lädt Auto“. Android Auto zeigt sie, solange das Auto steht. Die Browser-Version läuft unverändert weiter,
 und Änderungen an `web/laden/` kommen ohne neue APK in der App an.
 
 - **Voraussetzung:** Android 15 oder neuer; in Android Auto unter „Entwicklereinstellungen“ die Option „Unbekannte Quellen“
