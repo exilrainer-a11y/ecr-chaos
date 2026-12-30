@@ -1,0 +1,42 @@
+name: Probe Android 17
+
+# Nur vorübergehend: sucht eine Einstellung, mit der das simulierte Android 17 stabil läuft
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/laden-geraet-probe.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: ${{ matrix.wahl }} ${{ matrix.gpu }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        wahl: [erstes, letztes]
+        gpu: [swiftshader_indirect, swangle_indirect, lavapipe, "off"]
+    steps:
+      - name: Probe
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          export ANDROID_AVD_HOME="$HOME/.android/avd" && mkdir -p "$ANDROID_AVD_HOME"
+          sdkmanager --list 2>/dev/null | grep -oE 'system-images;android-37[^ ]*x86_64' | sort -u | tee alle.txt
+          ABBILD=$(grep -E ';google_apis;' alle.txt | sort -u | ${{ matrix.wahl == 'erstes' && 'head' || 'tail' }} -1); echo "@@ Abbild $ABBILD"
+          yes | sdkmanager --install emulator platform-tools "$ABBILD" > /dev/null || true
+          emulator -version | head -1; emulator -help-gpu | head -40
+          echo no | avdmanager create avd -n test -k "$ABBILD" -d pixel_7 --force > /dev/null
+          nohup emulator -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu ${{ matrix.gpu }} -memory 6144 -cores 4 -partition-size 8000 > emulator.log 2>&1 &
+          sleep 15; grep -iE 'gpu|vulkan|gles|renderer|angle' emulator.log | head -20; pgrep -f qemu-system > /dev/null || { tail -30 emulator.log; echo "@@ startet nicht"; exit 1; }
+          timeout 200 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 2; done' || { echo "@@ fährt nicht hoch"; tail -30 emulator.log; exit 1; }
+          echo "@@ hochgefahren nach $SECONDS s"
+          for i in 1 2 3 4 5 6 7 8; do
+            sleep 12; echo "@@ $SECONDS s: surfaceflinger $(adb shell pidof surfaceflinger) system_server $(adb shell pidof system_server) Bild $(timeout 20 adb exec-out screencap -p 2>/dev/null | wc -c) Start $(timeout 20 adb shell am start -W -a android.settings.SETTINGS 2>&1 | grep -E 'Status|Error|Fail' | head -1)"
+          done || true
+          echo "@@ Abbruchmeldungen:"; adb logcat -d -b crash | grep -iE 'Abort message|>>> ' | sort | uniq -c | sort -rn | head -12
