@@ -1,0 +1,174 @@
+package de.buzzlaedt.app;
+
+import android.app.Activity;
+import android.app.KeyguardManager;
+import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+/**
+ * Brücke vom Bildschirm im Auto zum Handy. Auf einem gesperrten Handy öffnet sich Google Maps zwar, die Navigation
+ * startet aber nicht. Deshalb kommt auf dem Handy zuerst die Entsperr-Abfrage, und erst danach öffnet sich das Ziel.
+ */
+public class Uebergabe extends Activity {
+    private static final String MAPS = "com.google.android.apps.maps";
+    private static final long GILT_MS = 15 * 60_000; // danach soll beim Entsperren keine alte Route mehr aufgehen
+    private static Uebergabe letzte; // nur sie meldet sich im Auto, eine abgelöste schweigt
+
+    private final long seit = SystemClock.elapsedRealtime();
+    private KeyguardManager sperre;
+    private boolean gefragt; // die Entsperr-Abfrage ist gerade offen
+    private boolean fertig;
+    private boolean lauscht;
+    private final BroadcastReceiver entsperrt = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            weiter();
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle zustand) {
+        super.onCreate(zustand);
+        letzte = this;
+        sperre = getSystemService(KeyguardManager.class);
+        if (!sperre.isKeyguardLocked()) {
+            oeffne();
+            return;
+        }
+        setContentView(ansicht());
+        registerReceiver(entsperrt, new IntentFilter(Intent.ACTION_USER_PRESENT), Context.RECEIVER_NOT_EXPORTED);
+        lauscht = true;
+        MainActivity.melde("gesperrt");
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        weiter();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (lauscht) unregisterReceiver(entsperrt);
+        if (letzte == this) {
+            letzte = null;
+            if (!fertig) MainActivity.melde("abgebrochen");
+        }
+        super.onDestroy();
+    }
+
+    /** Fragt nach Fingerabdruck, Gesicht oder PIN. Hält „Extend Unlock“ das Handy offen, geht es ohne Frage weiter. */
+    private void weiter() {
+        if (fertig || gefragt) return;
+        if (SystemClock.elapsedRealtime() - seit > GILT_MS) {
+            finishAndRemoveTask();
+            return;
+        }
+        if (!sperre.isKeyguardLocked()) {
+            oeffne();
+            return;
+        }
+        gefragt = true;
+        sperre.requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() {
+            @Override
+            public void onDismissSucceeded() {
+                gefragt = false;
+                oeffne();
+            }
+
+            @Override
+            public void onDismissCancelled() { // Bildschirm aus oder weggewischt: Beim nächsten Einschalten kommt die Frage wieder
+                gefragt = false;
+            }
+
+            @Override
+            public void onDismissError() {
+                gefragt = false;
+            }
+        });
+    }
+
+    private void oeffne() {
+        if (fertig) return;
+        fertig = true;
+        MainActivity.melde(oeffne(this, getIntent().getData()) ? "offen" : "fehlt");
+        finishAndRemoveTask();
+    }
+
+    /** Öffnet die Adresse, eine Navigation immer in Google Maps. */
+    static boolean oeffne(Activity von, Uri ziel) {
+        Intent i = new Intent(Intent.ACTION_VIEW, ziel).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (navigation(ziel)) try {
+            von.startActivity(new Intent(i).setPackage(MAPS));
+            return true;
+        } catch (ActivityNotFoundException e) {
+            // Google Maps fehlt oder ist abgeschaltet: dann im Browser
+        }
+        try {
+            von.startActivity(i);
+            return true;
+        } catch (ActivityNotFoundException e) {
+            return false;
+        }
+    }
+
+    /** Startet der Link gleich die Führung? Der Fußweg zum WC zum Beispiel nicht. */
+    static boolean navigation(Uri ziel) {
+        return ziel != null && ziel.isHierarchical() && "www.google.com".equals(ziel.getHost()) && "navigate".equals(ziel.getQueryParameter("dir_action"));
+    }
+
+    /** Steht über dem Sperrbildschirm, solange das Handy gesperrt ist. */
+    private View ansicht() {
+        int p = Math.round(28 * getResources().getDisplayMetrics().density);
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        l.setGravity(Gravity.CENTER);
+        l.setPadding(p, p, p, p);
+        l.setBackgroundColor(getColor(R.color.marke));
+        l.addView(text("Entsperre dein Handy", 28));
+        l.addView(text(navigation(getIntent().getData()) ? "Danach startet Google Maps mit deiner Route." : "Danach öffnet sich die Seite.", 18));
+        l.addView(knopf("Entsperren", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                weiter();
+            }
+        }));
+        l.addView(knopf("Abbrechen", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                finishAndRemoveTask();
+            }
+        }));
+        return l;
+    }
+
+    private TextView text(String t, int groesse) {
+        TextView v = new TextView(this);
+        v.setText(t);
+        v.setTextSize(groesse);
+        v.setTextColor(0xffffffff);
+        v.setGravity(Gravity.CENTER);
+        v.setPadding(0, 0, 0, Math.round(20 * getResources().getDisplayMetrics().density));
+        return v;
+    }
+
+    private Button knopf(String t, View.OnClickListener tun) {
+        Button b = new Button(this);
+        b.setText(t);
+        b.setAllCaps(false);
+        b.setTextSize(18);
+        b.setOnClickListener(tun);
+        return b;
+    }
+}

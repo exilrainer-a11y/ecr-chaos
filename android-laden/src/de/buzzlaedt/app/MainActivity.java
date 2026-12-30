@@ -10,6 +10,8 @@ import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Display;
 import android.view.View;
 import android.view.WindowInsets;
@@ -45,6 +47,27 @@ public class MainActivity extends Activity {
     private int abstuerze;
     private boolean bord; // läuft gerade auf dem Bildschirm im Auto
     private boolean vorn;
+    private static MainActivity uebergibt; // die Ansicht im Auto, die gerade etwas an das Handy übergibt
+    private Uri uebergeben;
+    private final Handler uhr = new Handler(Looper.getMainLooper());
+    private final Runnable ersatz = new Runnable() {
+        @Override
+        public void run() { // Das Handy meldet sich nicht. Webseiten leitet Android Auto auch von sich aus dorthin um
+            String stand = "ersatz";
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, uebergeben).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            } catch (ActivityNotFoundException | SecurityException e) {
+                stand = "fehlt";
+            }
+            stand(stand);
+        }
+    };
+    private final Runnable schluss = new Runnable() {
+        @Override
+        public void run() { // macht den Bildschirm im Auto für die Navigation frei
+            schliesse();
+        }
+    };
     private String ortFuer;
     private GeolocationPermissions.Callback ortAntwort;
 
@@ -95,7 +118,7 @@ public class MainActivity extends Activity {
         s.setUseWideViewPort(true); // die Seite legt ihre Breite selbst fest, siehe bord.js
         s.setLoadWithOverviewMode(true);
         s.setTextZoom(100);
-        s.setUserAgentString(s.getUserAgentString() + " BuzzLaedtApp/1" + (bord ? " BuzzLaedtBord" : ""));
+        s.setUserAgentString(s.getUserAgentString() + " BuzzLaedtApp/2" + (bord ? " BuzzLaedtBord" : ""));
         web.setWebViewClient(new Seiten());
         web.setWebChromeClient(new Ortung());
         rahmen.addView(web, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
@@ -114,17 +137,23 @@ public class MainActivity extends Activity {
                 WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS | WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS);
     }
 
-    /** Zurück schließt erst, was in der Seite offen ist. Danach verschwindet die App in den Hintergrund. */
+    /** Zurück schließt erst, was in der Seite offen ist. Danach verschwindet die App. */
     private void zurueck() {
         String hier = web.getUrl();
         if (hier != null && hier.startsWith(SEITE)) web.evaluateJavascript("!!(window.zurueck && window.zurueck())", new ValueCallback<String>() {
             @Override
             public void onReceiveValue(String erledigt) {
-                if (!"true".equals(erledigt)) moveTaskToBack(true);
+                if (!"true".equals(erledigt)) schliesse();
             }
         });
         else if (hier != null && hier.startsWith("http")) zeige(SEITE); // von der Anmeldung bei Home Assistant
-        else moveTaskToBack(true); // von der Fehlerseite
+        else schliesse(); // von der Fehlerseite
+    }
+
+    /** Auf dem Handy bleibt die App im Hintergrund. Im Auto muss sie sich beenden, sonst bliebe dort ein leeres Bild stehen. */
+    private void schliesse() {
+        if (bord) finishAndRemoveTask();
+        else moveTaskToBack(true);
     }
 
     /** Link aus „Für die Familie freigeben“: trägt die Adresse von Home Assistant ein. Fremde Links zählen nicht. */
@@ -170,7 +199,15 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onUserInteraction() {
+        super.onUserInteraction();
+        uhr.removeCallbacks(schluss); // wer gerade tippt, will noch hierbleiben
+    }
+
+    @Override
     protected void onDestroy() {
+        uhr.removeCallbacksAndMessages(null);
+        if (uebergibt == this) uebergibt = null;
         rahmen.removeView(web);
         web.destroy();
         super.onDestroy();
@@ -190,16 +227,31 @@ public class MainActivity extends Activity {
 
     /** Fremde Seiten und Google Maps öffnen sich immer auf dem Handy, denn im Auto lässt Android Auto keine anderen Apps zu. */
     private void aufDemHandy(Uri ziel) {
-        Intent oeffnen = new Intent(Intent.ACTION_VIEW, ziel).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        try {
-            try {
-                startActivity(oeffnen, ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY).toBundle());
-            } catch (SecurityException e) {
-                startActivity(oeffnen); // Android Auto leitet Webseiten auch von sich aus auf das Handy um
-            }
-        } catch (ActivityNotFoundException | SecurityException e) {
-            Toast.makeText(this, "Dafür wurde auf dem Handy keine App gefunden.", Toast.LENGTH_LONG).show();
+        if (!bord) {
+            if (!Uebergabe.oeffne(this, ziel)) Toast.makeText(this, "Dafür wurde auf dem Handy keine App gefunden.", Toast.LENGTH_LONG).show();
+            return;
         }
+        uebergibt = this;
+        uebergeben = ziel;
+        uhr.removeCallbacksAndMessages(null);
+        try {
+            startActivity(new Intent(this, Uebergabe.class).setData(ziel).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK),
+                    ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY).toBundle());
+            uhr.postDelayed(ersatz, 4000);
+        } catch (SecurityException e) {
+            ersatz.run();
+        }
+    }
+
+    /** Vom Handy: „gesperrt“, „offen“, „fehlt“ oder „abgebrochen“ */
+    static void melde(String stand) {
+        if (uebergibt != null) uebergibt.stand(stand);
+    }
+
+    private void stand(String stand) {
+        uhr.removeCallbacks(ersatz);
+        web.evaluateJavascript("window.uebergabe && window.uebergabe('" + stand + "')", null);
+        if ("offen".equals(stand) && Uebergabe.navigation(uebergeben)) uhr.postDelayed(schluss, 4000);
     }
 
     private class Seiten extends WebViewClient {

@@ -1,8 +1,9 @@
 // Prüft die Android-App „Buzz lädt“ auf einem simulierten Handy mit zweitem Bildschirm, wie Android Auto ihn anlegt.
 // Läuft auf GitHub über .github/workflows/laden-app-test.yml. Karten- und Säulendaten kommen von den echten Diensten,
-// die Seite aus diesem Repo und Home Assistant ist nachgestellt.
-import { execFileSync, execFile } from "node:child_process";
-import http from "node:http"; import fs from "node:fs"; import path from "node:path"; import assert from "node:assert/strict";
+// die Seite aus diesem Repo und Home Assistant ist nachgestellt. TEIL=uebergabe prüft statt der App selbst nur, wie sie die
+// Route an Google Maps auf dem Handy übergibt, auch wenn es gesperrt ist.
+import { execFileSync, execFile, spawn } from "node:child_process";
+import http from "node:http"; import net from "node:net"; import fs from "node:fs"; import path from "node:path"; import assert from "node:assert/strict";
 import { WebSocket, WebSocketServer } from "ws";
 
 const PAKET = "de.buzzlaedt.app", START = PAKET + "/.MainActivity", BILDER = process.env.BILDER || "bilder", WEB = new URL("../web", import.meta.url).pathname;
@@ -82,11 +83,85 @@ async function tagNacht(name) { // wie am Abend: hell und dunkel wechseln, ohne 
   } finally { sh("cmd uimode night no"); await pause(800); }
 }
 
+/* ---------- Übergabe an Google Maps auf dem Handy ---------- */
+const MAPS = "com.google.android.apps.maps", PIN = "1234", ROUTE = ".plan a.knopf[href*='/maps/dir']";
+const gesperrt = () => /(?:mShowingLockscreen|isKeyguardShowing|mKeyguardShowing|showing)=true/.test(sh("dumpsys window policy; dumpsys activity activities | grep -i keyguard"));
+const fuehrt = () => { const d = sh(`dumpsys activity services ${MAPS}`); return /navcore\.service\.base\.NavigationService/.test(d) && /isForeground=true/.test(d); }; // Google Maps leitet gerade
+const hinweis = () => js("(e=>e&&!e.hidden?e.textContent:'')(document.querySelector('#aufHandy'))"), imAuto = () => /de\.buzzlaedt/.test(oben(anzeige));
+function knoepfe() { // was auf dem Handy zu sehen ist, ohne den Bildschirm im Auto
+  sh("uiautomator dump --windows /sdcard/x.xml || uiautomator dump /sdcard/x.xml"); const x = sh("cat /sdcard/x.xml"), t = x.split(/<display id="/).find(z => z.startsWith("0")) || x;
+  return [...t.matchAll(/<node[^>]*? text="([^"]*)"[^>]*? content-desc="([^"]*)"[^>]*? bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/g)].filter(m => m[1] || m[2]).map(m => ({ text: m[1] || m[2], x: (+m[3] + +m[5]) >> 1, y: (+m[4] + +m[6]) >> 1 }));
+}
+async function drueckeAufHandy(muster) { const k = knoepfe(), z = k.find(q => muster.test(q.text.trim())); if (z) sh(`input -d 0 tap ${z.x} ${z.y}`); return z && z.text; }
+const EINMAL = /^(skip|got it|no thanks|not now|ok|okay|continue|accept|agree|dismiss|close|i agree|not interested)$/i; // Hinweise beim ersten Start von Google Maps
+async function bestaetige(ms) { const bis = Date.now() + ms, t = []; while (Date.now() < bis) { const z = await drueckeAufHandy(EINMAL); if (z) t.push(z); await pause(1500); } return t; }
+// Android Auto zeigt Apps auf einem eigenen Bildschirm, der auch bei gesperrtem Handy weiterläuft. Einen solchen legt der Server von scrcpy an.
+async function bordAnzeige(groesse) {
+  adb("push", process.env.SCRCPY, "/data/local/tmp/scrcpy.jar"); let text = "";
+  const p = spawn("adb", ["shell", `CLASSPATH=/data/local/tmp/scrcpy.jar app_process / com.genymobile.scrcpy.Server 4.0 tunnel_forward=true audio=false control=false cleanup=false raw_stream=true max_fps=4 vd_system_decorations=false new_display=${groesse}`]);
+  p.stdout.on("data", x => { text += x; }); p.stderr.on("data", x => { text += x; }); p.unref(); await pause(1500); adb("forward", "tcp:1234", "localabstract:scrcpy");
+  const id = await warte("Bildschirm wie im Auto", async () => { const z = text.match(/New display:[^\n]*id=(\d+)/); if (z) return z[1]; const s = net.connect(1234, "127.0.0.1"); s.on("data", () => {}).on("error", () => {}); await pause(1500); }, 30000).catch(e => { throw new Error(e.message + " " + text.slice(-1500)); });
+  return anzeige = +id;
+}
+async function planImAuto(knopf) { // Ladeplan mit den echten Diensten, wie vor der Abfahrt
+  await tippe(knopf);
+  for (let v = 1; ; v++) {
+    await warte("Plan", () => js(`!!document.querySelector(${JSON.stringify(ROUTE)})||!!document.querySelector('.fehler')`), 90000); await pause(1500); const f = await js("document.querySelector('.fehler')?.innerText"); if (!f) return js(`document.querySelector(${JSON.stringify(ROUTE)}).href`);
+    console.log(`  Versuch ${v}: ${f}`); assert.ok(v < 3, f); await pause(5000); await tippe("#los");
+  }
+}
+async function wiederAuf() { starte(anzeige, "CAR_LAUNCHER"); await warte("Auto-Ansicht mit der Fahrt von vorhin", () => js("window.BORD&&!!document.querySelector('#neuAb')")); return planImAuto("#neuAb"); }
+async function sperre(pin) { // so liegt das Handy während der Fahrt da: dunkel und gesperrt
+  sh(`am force-stop ${MAPS}`); sh("input -d 0 keyevent 3"); if (pin) sh(`locksettings set-pin ${PIN}`); sh("input -d 0 keyevent 223"); await warte("Handy gesperrt", gesperrt, 15000); await pause(3000);
+  assert.ok(imAuto(), "Die App im Auto läuft bei gesperrtem Handy weiter"); assert.ok(await js("document.visibilityState==='visible'"), "Seite im Auto sichtbar"); assert.ok(!fuehrt());
+}
+const pinEingeben = async () => { sh(`input -d 0 text ${PIN}`); sh("input -d 0 keyevent 66"); await pause(1000); };
+async function navigiert(name) { // Führung läuft, der Bildschirm im Auto ist frei
+  const t = Date.now(); await warte("Google Maps leitet", fuehrt, 40000); const s = ((Date.now() - t) / 1000).toFixed(0); await warte("App im Auto geschlossen", () => !imAuto(), 15000); await pause(4000); bild(name); assert.ok(!gesperrt()); assert.match(oben(0), /android\.apps\.maps/); assert.ok(fuehrt());
+  return `Führung nach ${s} s, auf dem Handy steht ` + knoepfe().map(k => k.text).filter(k => /\d+ (?:min|hr)|toward|km/i.test(k)).slice(0, 4).join(" | ");
+}
+async function uebergabe() {
+  await pruefe("Vorbereitung: Google Maps leitet zum ersten Mal, die Hinweise dabei sind bestätigt", async () => {
+    for (const r of ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "POST_NOTIFICATIONS", "ACTIVITY_RECOGNITION"]) sh(`pm grant ${MAPS} android.permission.${r} || true`);
+    for (const r of ["FINE", "COARSE"]) sh(`pm grant ${PAKET} android.permission.ACCESS_${r}_LOCATION`);
+    sh(`monkey -p ${MAPS} -c android.intent.category.LAUNCHER 1`); await pause(6000); const t = await bestaetige(16000);
+    sh(`am start -a android.intent.action.VIEW -d 'https://www.google.com/maps/dir/?api=1&travelmode=driving&dir_action=navigate&destination=50.55,9.70' ${MAPS}`); await pause(5000); t.push(...await bestaetige(14000)); await warte("Google Maps leitet", fuehrt); return sh(`dumpsys package ${MAPS} | grep -m1 versionName`).trim() + (t.length ? ", bestätigt: " + t.join(", ") : "");
+  });
+  await pruefe("Ladeplan auf einem Bildschirm wie bei Android Auto", async () => {
+    sh(`am force-stop ${MAPS}`); sh("input keyevent 3"); starte(await bordAnzeige("1036x482/160"), "CAR_LAUNCHER"); await warte("Auto-Ansicht", () => js("window.BORD&&!!document.querySelector('#leiste button[aria-current]')"));
+    await js("(()=>{const m=JSON.parse(localStorage.laden||'{}');m.plan??={};m.strecken=[{von:{name:'Mein Standort',ich:true},nach:{name:'Würzburg',zusatz:'Bayern',lat:49.7939,lon:9.9333}}];m.plan.ziel=60;m.plan.start=60;localStorage.laden=JSON.stringify(m);location.reload()})()"); await pause(2500);
+    await tippe("[data-seite=route]"); const ziel = await planImAuto(".strecke button"); assert.match(ziel, /dir_action=navigate/); return `Anzeige ${anzeige}, ${ziel.match(/waypoints=[^&]*/)?.[0].slice(0, 60) || "ohne Ladestopp"}`;
+  });
+  await pruefe("Handy entsperrt: Google Maps leitet sofort, danach macht die App im Auto Platz", async () => { assert.ok(!gesperrt()); await tippe(ROUTE, 1200); const h = await hinweis(); await seitenbild("u1-auto-offen"); assert.match(h, /startet auf dem Handy/); return await navigiert("u1-handy"); });
+  await pruefe("Handy dunkel und mit PIN gesperrt: Es wacht auf und fragt danach, erst dann startet Google Maps", async () => {
+    await wiederAuf(); await sperre(true); await tippe(ROUTE, 300); await warte("Frage auf dem Handy", () => /Uebergabe/.test(oben(0)), 10000); await pause(2500); const h = await hinweis(); await seitenbild("u2-auto-gesperrt"); bild("u2-handy-frage");
+    assert.match(h, /Entsperre jetzt dein Handy/); assert.ok(!/android\.apps\.maps/.test(oben(0))); assert.ok(gesperrt()); await pause(5000); assert.ok(imAuto(), "wartet im Auto"); await pinEingeben(); return await navigiert("u2-handy-navigation");
+  });
+  await pruefe("Handy geht zwischendurch wieder aus: Beim Einschalten fragt es noch einmal", async () => {
+    await wiederAuf(); await sperre(); await tippe(ROUTE, 300); await warte("Frage auf dem Handy", () => /Uebergabe/.test(oben(0)), 10000); await pause(2500); sh("input -d 0 keyevent 223"); await pause(4000); assert.ok(gesperrt()); assert.ok(!fuehrt()); assert.match(await hinweis(), /Entsperre jetzt/);
+    sh("input -d 0 keyevent 224"); await pause(3000); bild("u3-handy-wieder-an"); await pinEingeben(); return await navigiert("u3-handy-navigation");
+  });
+  await pruefe("Auf dem Handy abgebrochen: Hinweis im Auto, der zweite Versuch klappt", async () => {
+    await wiederAuf(); await sperre(); await tippe(ROUTE, 300); await warte("Frage auf dem Handy", () => /Uebergabe/.test(oben(0)), 10000); await pause(2500); sh("input -d 0 keyevent 4"); await pause(1500); bild("u4-handy-abbrechen"); // Zurück schließt nur die PIN-Eingabe
+    await warte("Abbrechen", () => drueckeAufHandy(/^Abbrechen$/), 12000); const h = await warte("Hinweis", async () => /noch gesperrt/.test(await hinweis()) && await hinweis(), 8000); await seitenbild("u4-auto-abgebrochen"); assert.ok(imAuto()); assert.ok(!fuehrt());
+    await tippe(ROUTE, 300); await warte("Frage auf dem Handy", () => /Uebergabe/.test(oben(0)), 10000); await pause(2500); assert.match(await hinweis(), /Entsperre jetzt/); await pinEingeben(); return h + " Danach: " + await navigiert("u4-handy-navigation");
+  });
+  await pruefe("Sperre ohne PIN, so wie „Extend Unlock“ das Handy offen hält: Google Maps startet ganz ohne Zutun", async () => { await wiederAuf(); sh(`locksettings clear --old ${PIN}`); await sperre(); await tippe(ROUTE, 300); return await navigiert("u5-handy-navigation"); });
+  await pruefe("Andere Seite bei gesperrtem Handy: öffnet sich nach dem Entsperren, die App bleibt im Auto", async () => {
+    await wiederAuf(); await sperre(true); await js("document.body.insertAdjacentHTML('beforeend','<a id=fremd target=_blank rel=noopener href=https://example.com/ style=\"position:fixed;z-index:9999;top:0;left:0;padding:24px;background:#fff\">Seite</a>')"); await tippe("#fremd", 300); await warte("Frage auf dem Handy", () => /Uebergabe/.test(oben(0)), 10000); await pause(2500); assert.match(await hinweis(), /öffnet sich die Seite/); await pinEingeben();
+    const wer = await warte("Seite auf dem Handy", () => { const x = oben(0); return x && !/buzzlaedt|launcher/i.test(x) && x; }, 20000); await pause(6000); bild("u6-handy-seite"); assert.ok(imAuto()); sh(`locksettings clear --old ${PIN}`); return wer;
+  });
+  await pruefe("Android hat die App nie wegen eines Fehlers beendet", async () => { const g = ende(); assert.ok(!g.some(x => /CRASH|ANR/.test(x)), g.join(", ")); return g.join(", ") || "nie beendet"; });
+}
+
 /* ---------- Ablauf ---------- */
 setInterval(() => execFile("adb", ["emu", "geo", "fix", "9.4797", "51.3127"], () => {}), 1500).unref(); // laufend dieselbe Position, wie ein echtes GPS
 adb("reverse", "tcp:8000", "tcp:8000"); adb("reverse", "tcp:8123", "tcp:8123");
 console.log("Gerät: Android", sh("getprop ro.build.version.release"), "API", sh("getprop ro.build.version.sdk"), "Webansicht", sh("dumpsys webviewupdate | grep -m1 -o 'com[^)]*'"));
 sh("logcat -c");
+
+const fazit = () => { console.log(schlecht ? `${schlecht} von ${n} Prüfungen fehlgeschlagen` : `Alle ${n} Prüfungen bestanden`); process.exit(schlecht ? 1 : 0); };
+if (process.env.TEIL === "uebergabe") { await uebergabe(); fazit(); }
 
 await pruefe("Funkloch beim ersten Start: Fehlerseite, danach geht es weiter", async () => {
   adb("reverse", "--remove", "tcp:8000"); starte(0, "LAUNCHER"); await warte("Fehlerseite", () => js("/Keine Verbindung/.test(document.body.innerText)")); await pause(1500); bild("01-funkloch");
@@ -131,12 +206,12 @@ await pruefe("Wechsel auf den Bildschirm im Auto: große Ansicht, Anmeldung blei
   await warte("Akkustand", () => js("/71 %/.test(document.querySelector('#leisteAuto').textContent)")); await warte("Säulen mit Kilometern", () => js("document.querySelectorAll('#inhalt .zeile .km').length"), 45000); await pause(3500); bild("10-auto"); await seitenbild("11-auto-karte");
   assert.match(oben(d), /de\.buzzlaedt/); return `Anzeige ${d}, Seite ${await js("innerWidth+' × '+innerHeight+', Faktor '+visualViewport.scale.toFixed(2)")}`;
 });
-await pruefe("Tippen auf eine Säule, Google Maps geht auf dem Handy auf, die App bleibt im Auto", async () => {
-  await tippe("#inhalt .zeile", 1500); await warte("Säule", () => js("!!document.querySelector('#planHin')")); await seitenbild("12-auto-saeule"); const vorher = oben(0);
-  await tippe(".paar a.knopf", 400); const hinweis = await js("!document.querySelector('#aufHandy').hidden"); await seitenbild("13-auto-hinweis");
-  const wer = await warte("Karten-App auf dem Handy", () => { const x = oben(0); return x && x !== vorher && x; }, 20000); assert.match(oben(anzeige), /de\.buzzlaedt/); assert.ok(hinweis); await pause(2500); bild("14-handy-maps"); return wer;
+const saeule = () => tippe("#inhalt .zeile", 1500).then(() => warte("Säule", () => js("!!document.querySelector('#planHin')")));
+await pruefe("Zurück schließt erst die Säule", async () => { await saeule(); await seitenbild("12-auto-saeule"); sh(`input -d ${anzeige} keyevent 4`); await warte("Liste", () => js("!document.querySelector('#planHin')")); assert.match(oben(anzeige), /de\.buzzlaedt/); });
+await pruefe("Säule in Google Maps öffnen: geht auf dem Handy auf, danach macht die App im Auto Platz und lässt sich wieder öffnen", async () => {
+  await saeule(); const vorher = oben(0); await tippe(".paar a.knopf", 400); await seitenbild("13-auto-hinweis"); const wer = await warte("Karten-App auf dem Handy", () => { const x = oben(0); return x && x !== vorher && !/buzzlaedt/.test(x) && x; }, 20000);
+  await warte("App im Auto geschlossen", () => !/de\.buzzlaedt/.test(oben(anzeige)), 15000); bild("14-handy-maps"); starte(anzeige, "CAR_LAUNCHER"); await warte("Liste", () => js("document.querySelectorAll('#inhalt .zeile .km').length"), 45000); return wer;
 });
-await pruefe("Zurück schließt erst die Säule", async () => { sh(`input -d ${anzeige} keyevent 4`); await warte("Liste", () => js("!document.querySelector('#planHin')")); assert.match(oben(anzeige), /de\.buzzlaedt/); });
 await pruefe("Ladeplan mit echten Daten auf dem Bildschirm im Auto", async () => {
   await js("(()=>{const m=JSON.parse(localStorage.laden||'{}');m.plan??={};m.strecken=[{von:{name:'Mein Standort',ich:true},nach:{name:'Würzburg',zusatz:'Bayern',lat:49.7939,lon:9.9333}}];m.plan.ziel=60;localStorage.laden=JSON.stringify(m);location.reload()})()"); await pause(2500);
   // Verlauf mitschreiben: Was steht wann im Ergebnis, wo steht die Liste, welcher Dienst hat nicht geantwortet
@@ -197,4 +272,4 @@ if (process.env.ECHT) await pruefe("Fertige App zeigt die veröffentlichte Seite
   starte(0, "LAUNCHER"); await pause(12000); bild("40-echt"); assert.match(oben(0), /de\.buzzlaedt/);
   const d = await autoAnzeige("1280x720/160"); starte(d, "CAR_LAUNCHER"); await pause(15000); bild("41-echt-auto"); assert.match(oben(d), /de\.buzzlaedt/); assert.ok(!ende().some(x => /CRASH|ANR/.test(x)), ende().join(", ")); await autoAnzeige(null);
 });
-console.log(schlecht ? `${schlecht} von ${n} Prüfungen fehlgeschlagen` : `Alle ${n} Prüfungen bestanden`); process.exit(schlecht ? 1 : 0);
+fazit();
