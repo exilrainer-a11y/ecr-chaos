@@ -156,6 +156,17 @@ await pruefe("Tastatur auf dem Bildschirm im Auto: Feld bleibt sichtbar, Größe
   await tippe("[data-seite=karte]"); const f = await js("visualViewport.scale"); await tippe("#ort", 2500); bild("19-auto-tastatur"); const w = sh("dumpsys input_method | grep -m3 -E 'mInputShown|mCurTokenDisplayId|mImeDisplayId|displayId='").replace(/\s+/g, " ").slice(0, 60);
   assert.equal(await js("visualViewport.scale"), f); assert.ok(await js("document.activeElement.id==='ort'&&document.activeElement.getBoundingClientRect().bottom<=innerHeight")); sh(`input -d ${anzeige} text Kassel`); await pause(1500); assert.equal(await js("document.querySelector('#ort').value"), "Kassel"); bild("20-auto-suche"); sh(`input -d ${anzeige} keyevent 111`); return w;
 });
+await pruefe("Route im Auto eintippen und mit Enter suchen: Tastatur geht zu, die Strecke füllt die ganze Karte", async () => {
+  const hoch = () => js("document.querySelector('#karte').clientHeight"), zoom = () => js("JSON.parse(localStorage.laden).blick[2]"), t = [];
+  await tippe("[data-seite=route]", 2000); const h = await hoch(), z = await zoom(); await tippe("#nach", 3000); const klein = await hoch(); assert.ok(klein < h * .8, `Tastatur nicht offen: ${klein} von ${h}`); t.push(`Zoom ${z}, mit Tastatur ${await zoom()}`);
+  sh(`input -d ${anzeige} keyevent 111`); await warte("Karte wieder groß", async () => await hoch() === h, 8000); await pause(1500); assert.equal(await zoom(), z, "Zoom nach dem Schließen der Tastatur");
+  for (let v = 1; ; v++) {
+    await js("document.querySelector('#nach').value=''"); await tippe("#nach", 2500); sh(`input -d ${anzeige} text Wuerzbu`); await warte("Vorschläge", () => js("/rzburg/.test(document.querySelector('#nach').closest('.feld').querySelector('.vorschlag:not([hidden])')?.innerText)"), 20000);
+    sh(`input -d ${anzeige} keyevent 66`); await warte("Tastatur zu", async () => await hoch() === h, 8000); t.push("Tastatur zu " + (await js("!!document.querySelector('.plan')") ? "erst mit dem Plan" : "noch vor dem Plan"));
+    await warte("Plan", () => js("!!document.querySelector('.plan')||!!document.querySelector('.fehler')"), 90000); await pause(2500); const f = await js("document.querySelector('.fehler')?.innerText"); if (!f) break; assert.ok(v < 3, f); await pause(4000);
+  }
+  await seitenbild("18-auto-route"); const nachher = await zoom(); await tippe("[data-seite=karte]", 1500); await tippe("[data-seite=route]", 2000); assert.equal(nachher, await zoom(), "Zoom nach der Suche"); t.push(`nach der Suche ${nachher}`); return t.join(", ");
+});
 await pruefe("Bildschirm im Auto weg (Zündung aus): kein Absturz, auf dem Handy geht es weiter", async () => { const pid = sh(`pidof ${PAKET}`); await autoAnzeige(null); starte(0, "LAUNCHER"); await warte("Handy-Ansicht", () => js("window.BORD===false&&!!document.querySelector('#leiste button[aria-current]')")); assert.equal(sh(`pidof ${PAKET}`), pid); bild("21-wieder-handy"); });
 await pruefe("Handy: Kilometer stehen beim Öffnen gleich in der Liste, ohne Nachfrage", async () => {
   const vorher = fragen(); await js("(()=>{const m=JSON.parse(localStorage.laden);m.blick=[51.3127,9.4797,13];localStorage.laden=JSON.stringify(m);location.reload()})()"); await pause(2500);
