@@ -357,7 +357,7 @@ function zeigeRoute(meldung) {
   amWahl("routeLive", w => { M.plan.nurLive = !!w; merke(); neuRechnen(); });
   $("#p-ziel").oninput = e => { $("#zielwert").textContent = e.target.value + " %"; };
   $("#p-ziel").onchange = e => { if (R.ziel?.saeule) R.zielSoc = e.target.valueAsNumber; else M.plan.ziel = e.target.valueAsNumber; merke(); neuRechnen(); };
-  $("#rf").onsubmit = e => { e.preventDefault(); rechne(); };
+  $("#rf").onsubmit = e => { e.preventDefault(); document.activeElement.blur(); rechne(); }; // die Tastatur soll nicht über Karte und Plan stehen bleiben
   if (meldung) $("#erg").innerHTML = `<p class="meldung fehler">${h(meldung)}</p>`; else if (plan) zeigePlan();
 }
 async function ortAus(id, r) {
@@ -485,15 +485,22 @@ const maleHalte = () => { halte.clearLayers();
   plan.stopps.forEach((s, i) => pin(s.st, `${i + 1} · ${s.st.preis.geschaetzt ? "?" : preisZahl(s.st.preis)}`, "halt", 0, liveKurz(s.st)).on("click", () => zeigeStation(s.st)).addTo(halte)); };
 function maleRoute(einpassen = true) { // wer die Karte gerade groß ansieht, behält seinen Ausschnitt
   weg.clearLayers(); saeulen.clearLayers(); hinweis(""); if (!plan) return;
-  const l = L.polyline(plan.linie.map(p => [p[1], p[0]]), { color: "#0b7fa3", weight: 6, opacity: .85 }).addTo(weg);
+  const l = L.polyline(plan.linie.map(p => [p[1], p[0]]), { color: nacht.matches ? "#54cdf0" : "#0b7fa3", weight: 6, opacity: .85 }).addTo(weg);
   halte = L.layerGroup().addTo(weg); maleHalte();
   L.circleMarker([plan.nach.lat, plan.nach.lon], { radius: 8, color: "#fff", weight: 3, fillColor: "#0b4a5a", fillOpacity: 1 }).addTo(weg);
   $("#legende").hidden = false; linie = l; if (einpassen) passeEin();
 }
-let linie = null;
+const nacht = matchMedia("(prefers-color-scheme:dark)"); nacht.addEventListener("change", () => { if (seite === "route" && plan) maleRoute(false); });
+let linie = null, ganz = null, passUhr; // ganz: Mitte und Zoom, bei denen die ganze Route ins Bild passt
 function passeEin() {
-  if (plan && linie) karte.fitBounds(linie.getBounds(), { paddingTopLeft: [40, 40], paddingBottomRight: [40, 40] });
+  if (!plan || !linie) return;
+  const g = linie.getBounds(), k = karte.getSize().multiplyBy(.45), z = karte.getBoundsZoom(g, false, [Math.min(80, k.x), Math.min(80, k.y)]); // 40 Punkte Rand je Seite, bei sehr wenig Platz weniger
+  ganz = [karte.unproject(karte.project(g.getSouthWest(), z).add(karte.project(g.getNorthEast(), z)).divideBy(2), z), z]; karte.setView(...ganz);
 }
+// Tastatur zu oder Handy gedreht: Die Karte hat jetzt anders viel Platz. Wer sie selbst bewegt hat, behält seinen Ausschnitt
+karte.on("resize", () => { clearTimeout(passUhr); passUhr = setTimeout(() => {
+  if (seite === "route" && ganz && karte.getZoom() === ganz[1] && karte.project(karte.getCenter()).distanceTo(karte.project(ganz[0])) < 20) passeEin();
+}, 300); });
 // Ein Kästchen je Ladepunkt: grün frei, rot belegt, grau gestört oder unklar
 function platzBild(st) {
   const l = st.live, b = K.belegung(st); if (!b) return `<div class="plaetze unbekannt"><b>Belegung unbekannt</b><small>${warum(st)}</small></div>`;
