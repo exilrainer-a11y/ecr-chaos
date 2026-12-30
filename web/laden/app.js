@@ -129,7 +129,7 @@ const standort = (genau = false) => new Promise((ok, nein) => {
   const uhrwerk = setTimeout(() => nein(new Error(`Dein Standort wurde nicht gefunden. Erlaube ihn ${APP ? "der App" : "im Browser"} oder tippe beim Start einen Ort ein.`)), 15000);
   navigator.geolocation.getCurrentPosition(p => { clearTimeout(uhrwerk); zuletzt = { um: Date.now(), ort: { name: "Mein Standort", lat: p.coords.latitude, lon: p.coords.longitude } }; ok(zuletzt.ort); },
     e => { clearTimeout(uhrwerk); nein(new Error(e.code === 1 ? "Dein Standort ist nicht freigegeben. " + (BORD ? "Öffne die App einmal auf dem Handy und erlaube ihn dort." : "Tippe beim Start stattdessen einen Ort ein.") : "Dein Standort wurde nicht gefunden. Tippe beim Start stattdessen einen Ort ein.")); },
-    { enableHighAccuracy: genau, timeout: 12000, maximumAge: genau ? 5000 : 18e4 });
+    { enableHighAccuracy: genau || APP, timeout: 12000, maximumAge: genau ? 5000 : 18e4 });
 });
 
 /* ---------- Ortssuche mit Vorschlägen ---------- */

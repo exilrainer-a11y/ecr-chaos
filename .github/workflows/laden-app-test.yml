@@ -34,13 +34,14 @@ jobs:
           echo "Abbild: $ABBILD"
           yes | sdkmanager --install emulator platform-tools "$ABBILD" > /dev/null
           echo no | avdmanager create avd -n test -k "$ABBILD" -d pixel_7 --force > /dev/null
-          nohup emulator -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 -partition-size 8000 > emulator.log 2>&1 &
+          nohup emulator -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 6144 -cores 4 -partition-size 8000 > emulator.log 2>&1 &
           sleep 15; tail -25 emulator.log; pgrep -f qemu-system > /dev/null || { echo "Testgerät startet nicht"; exit 1; }
       - name: App bauen
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq aapt apksigner zipalign dalvik-exchange python3-pil > /dev/null
           keytool -genkeypair -keystore weg.p12 -storetype PKCS12 -storepass wegwerf -alias test -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Test"
           export SCHLUESSEL=$PWD/weg.p12 PASSWORT=wegwerf
+          [ -f "$ANDROID_HOME/platforms/android-34/android.jar" ] && export ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
           AUSGABE=$PWD/echt.apk ./android-laden/build.sh && unzip -v echt.apk
           TESTSEITE=http://localhost:8000/laden/ AUSGABE=$PWD/test.apk ./android-laden/build.sh
           npm install --no-save --silent ws@8.18.0
@@ -54,7 +55,6 @@ jobs:
       - name: Bilder ins Protokoll
         if: ${{ !cancelled() }}
         run: |
-          timeout 20 adb logcat -d -t 400 '*:E' | grep -iE 'buzzlaedt|AndroidRuntime|chromium' | tail -40 || true
           python3 - <<'PY'
           import base64, glob, io, os
           from PIL import Image

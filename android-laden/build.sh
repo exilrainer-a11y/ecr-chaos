@@ -16,9 +16,11 @@ AUSGABE=${AUSGABE:-../Buzz-laedt.apk}
 # Bausatz von Android 14 zum Übersetzen, vom Robolectric-Projekt (Google) auf Maven Central. Neuere liest aapt2 aus Ubuntu nicht.
 VON=https://repo1.maven.org/maven2/org/robolectric/android-all/14-robolectric-10818077/android-all-14-robolectric-10818077.jar
 SUMME=6be2218c6a53fe3c57bc22ebdc723edcb7270a8a6f187545708aa5c0ed813977
-JAR=${ANDROID_JAR:-$HOME/.cache/buzz-laedt/android-14.jar}
-if [ ! -f "$JAR" ]; then mkdir -p "$(dirname "$JAR")"; curl -fsSL --retry 3 -o "$JAR.teil" "$VON"; mv "$JAR.teil" "$JAR"; fi
-echo "$SUMME  $JAR" | sha256sum -c --quiet
+JAR=${ANDROID_JAR:-$HOME/.cache/buzz-laedt/android-14.jar} # ANDROID_JAR: android.jar aus einem vorhandenen Android-SDK
+if [ ! -f "$JAR" ]; then
+  mkdir -p "$(dirname "$JAR")"; curl -fsSL --retry 3 -o "$JAR.teil" "$VON"
+  echo "$SUMME  $JAR.teil" | sha256sum -c --quiet; mv "$JAR.teil" "$JAR"
+fi
 
 rm -rf build && mkdir -p build/quelle build/klassen
 cp -r src/. build/quelle/ && cp AndroidManifest.xml build/

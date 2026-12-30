@@ -10,7 +10,6 @@ import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Bundle;
-import android.os.SystemClock;
 import android.view.Display;
 import android.view.View;
 import android.view.WindowInsets;
@@ -43,7 +42,7 @@ public class MainActivity extends Activity {
     private LinearLayout rahmen;
     private View statusstreifen;
     private WebView web;
-    private long gebaut;
+    private int abstuerze;
     private boolean bord; // läuft gerade auf dem Bildschirm im Auto
     private boolean vorn;
     private String ortFuer;
@@ -89,7 +88,6 @@ public class MainActivity extends Activity {
             rahmen.removeView(web);
             web.destroy();
         }
-        gebaut = SystemClock.elapsedRealtime();
         web = new WebView(this);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -110,6 +108,8 @@ public class MainActivity extends Activity {
         rahmen.setBackgroundColor(grund);
         web.setBackgroundColor(grund);
         boolean nacht = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        // Erst eine geänderte Einstellung lässt die Webansicht hell und dunkel neu auswerten. Die Anmeldeseite wird nachts so auch dunkel.
+        web.getSettings().setAlgorithmicDarkeningAllowed(nacht);
         getWindow().getInsetsController().setSystemBarsAppearance(nacht ? 0 : WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
                 WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS | WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS);
     }
@@ -225,8 +225,8 @@ public class MainActivity extends Activity {
 
         @Override
         public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail warum) { // Absturz oder Speichermangel
-            // Im Hintergrund nichts neu laden und nach einem Absturz nicht endlos neu starten
-            if (vorn && !(warum.didCrash() && SystemClock.elapsedRealtime() - gebaut < 10000)) zeige(SEITE);
+            // Im Hintergrund nichts neu laden und bei immer neuen Abstürzen aufhören
+            if (vorn && !(warum.didCrash() && ++abstuerze > 3)) zeige(SEITE);
             else finish();
             return true;
         }
