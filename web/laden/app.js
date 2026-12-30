@@ -168,9 +168,10 @@ let geladen = null, sicht = [], offen = null, seite = "karte", abbruch, plan = n
 const blockiert = st => /voll|defekt/.test(K.belegung(st) || ""); // volle und gestörte Säulen ans Ende
 const mitPreis = st => { const p = K.allePreise(aktive, st, art(st)); return { ...st, preise: p, preis: p[0] || null }; };
 const minZoom = () => M.minKw === 0 ? 12 : M.minKw === 50 ? 9 : 8;
-let ortHinweis = "", ortUhr; // warum der Standort fehlt: steht zwölf Sekunden da, auch wenn die Karte inzwischen fertig lädt
-const hinweis = t => { t ||= ortHinweis; $("#hinweis").hidden = !t; $("#hinweis").textContent = t; };
-const ortMeldung = t => { clearTimeout(ortUhr); const alt = ortHinweis; ortHinweis = t; if (t) { hinweis(t); ortUhr = setTimeout(ortMeldung, 12000, ""); } else if (alt && $("#hinweis").textContent === alt) hinweis(""); };
+let kartenHinweis = "", ortHinweis = "", ortUhr; // warum der Standort fehlt, hat zwölf Sekunden Vorrang
+const zeigeHinweis = () => { const t = ortHinweis || kartenHinweis; $("#hinweis").hidden = !t; $("#hinweis").textContent = t; };
+const hinweis = t => { kartenHinweis = t || ""; zeigeHinweis(); };
+const ortMeldung = t => { clearTimeout(ortUhr); ortHinweis = t; zeigeHinweis(); if (t) ortUhr = setTimeout(ortMeldung, 12000, ""); };
 
 async function aktualisiere() {
   if (seite === "route" && plan) return;

@@ -101,9 +101,10 @@ await pruefe("Standort abgelehnt: Android fragt nicht von selbst noch einmal, da
 });
 await pruefe("Im Auto ohne freigegebenen Standort: Hinweis auf das Handy statt einer Frage", async () => {
   const vorher = fragen(), d = await autoAnzeige("1280x720/160"); starte(d, "CAR_LAUNCHER"); await warte("Auto-Ansicht", () => js("document.documentElement.className==='bord'&&!!document.querySelector('#leiste button[aria-current]')"));
-  const h = await warte("Hinweis", () => js("document.querySelector('#hinweis').textContent.match(/.*nicht freigegeben.*Handy.*/)?.[0]")); await seitenbild("09-auto-ohne-ort"); assert.equal(fragen(), vorher);
-  await autoAnzeige(null); sh("pm clear " + PAKET); starte(0, "LAUNCHER"); return h; // weiter wie beim ersten Start
+  await tippe("#orten"); // der Hinweis vom Start kann schon wieder weg sein
+  const h = await warte("Hinweis", () => js("document.querySelector('#hinweis').textContent.match(/.*nicht freigegeben.*Handy.*/)?.[0]")); await seitenbild("09-auto-ohne-ort"); assert.equal(fragen(), vorher); return h;
 });
+await autoAnzeige(null); sh("pm clear " + PAKET); starte(0, "LAUNCHER"); // weiter wie beim ersten Start
 await pruefe("Standort: Android fragt auf dem Handy nach, danach steht er auf der Karte", async () => {
   await warte("Nachfrage", () => /GrantPermissions/.test(oben(0)));
   await pause(16000); bild("02-standortfrage"); // die Frage in Ruhe lesen: Der Standort muss danach trotzdem noch ankommen
