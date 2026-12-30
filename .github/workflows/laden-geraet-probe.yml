@@ -12,14 +12,13 @@ permissions:
 
 jobs:
   probe:
-    name: ${{ matrix.wahl }} ${{ matrix.gpu }}
+    name: ${{ matrix.art }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
-        wahl: [erstes, letztes]
-        gpu: [swiftshader_indirect, swangle_indirect, lavapipe, "off"]
+        art: [ohne-dma, ohne-dma-2, neuer-emulator]
     steps:
       - name: Probe
         run: |
@@ -28,12 +27,15 @@ jobs:
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           export ANDROID_AVD_HOME="$HOME/.android/avd" && mkdir -p "$ANDROID_AVD_HOME"
           sdkmanager --list 2>/dev/null | grep -oE 'system-images;android-37[^ ]*x86_64' | sort -u | tee alle.txt
-          ABBILD=$(grep -E ';google_apis;' alle.txt | sort -u | ${{ matrix.wahl == 'erstes' && 'head' || 'tail' }} -1); echo "@@ Abbild $ABBILD"
-          yes | sdkmanager --install emulator platform-tools "$ABBILD" > /dev/null || true
-          emulator -version | head -1; emulator -help-gpu | head -40
+          ABBILD=$(grep -E ';google_apis;' alle.txt | sort -u | tail -1); echo "@@ Abbild $ABBILD"
+          [ ${{ matrix.art }} = neuer-emulator ] && KANAL=--channel=3 || KANAL=
+          yes | sdkmanager $KANAL --install emulator platform-tools > /dev/null || true; yes | sdkmanager --install "$ABBILD" > /dev/null || true
+          echo "@@ $(emulator -version | grep -i 'emulator version' | head -1)"
+          echo "@@ Merkmale: $(grep -rhoiE '^ *[A-Za-z]*ReadColorBuffer[A-Za-z]* *= *[a-z]+' "$ANDROID_HOME/emulator/lib/"*.ini "$ANDROID_HOME"/system-images/*/*/*/advancedFeatures.ini 2>/dev/null | sort | uniq -c | tr '\n' ';')"
+          case ${{ matrix.art }} in ohne-dma) ZUSATZ="-feature -ReadColorBufferDma";; ohne-dma-2) ZUSATZ="-feature -HasReadColorBufferDma";; *) ZUSATZ=;; esac
           echo no | avdmanager create avd -n test -k "$ABBILD" -d pixel_7 --force > /dev/null
-          nohup emulator -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu ${{ matrix.gpu }} -memory 6144 -cores 4 -partition-size 8000 > emulator.log 2>&1 &
-          sleep 15; grep -iE 'gpu|vulkan|gles|renderer|angle' emulator.log | head -20; pgrep -f qemu-system > /dev/null || { tail -30 emulator.log; echo "@@ startet nicht"; exit 1; }
+          nohup emulator -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect $ZUSATZ -memory 6144 -cores 4 -partition-size 8000 > emulator.log 2>&1 &
+          sleep 15; grep -iE 'feature|gles|renderer|dma' emulator.log | head -20; pgrep -f qemu-system > /dev/null || { tail -30 emulator.log; echo "@@ startet nicht"; exit 1; }
           timeout 200 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 2; done' || { echo "@@ fährt nicht hoch"; tail -30 emulator.log; exit 1; }
           echo "@@ hochgefahren nach $SECONDS s"
           for i in 1 2 3 4 5 6 7 8; do
