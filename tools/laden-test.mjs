@@ -90,6 +90,16 @@ test("Verspätete Quellen gelten nicht als live, geteilte Standorte zeigen dense
   K.belege([a], Array.from({ length: 20 }, () => f[0]), {}, jetzt); assert.equal(K.belegung(a), null); // Quellenliste nicht erreichbar
 });
 
+test("Alte Meldungen: Der letzte Stand hilft drei Stunden, danach ist die Belegung unbekannt", () => {
+  const jetzt = Date.now(), l = (std, x = {}) => K.letzterStand({ live: { frei: 1, belegt: 1, defekt: 0, unklar: 0, gesamt: 2, alt: true, zeit: new Date(jetzt - std * 36e5).toISOString(), ...x } }, jetzt);
+  assert.equal(l(2).frei, 1); assert.equal(l(25), null); assert.equal(l(1, { alt: false }), null); assert.equal(l(1, { unklar: 2 }), null); assert.equal(l(1, { zeit: null }), null); assert.equal(K.letzterStand({ live: null }), null);
+});
+test("Liste: günstigste zuerst, bei gleichem Preis die nächste, volle und gestörte ans Ende", () => {
+  const s = (id, rang, lon, x) => ({ id, lat: 51, lon, preis: rang && { rang }, live: x && { frei: 0, belegt: 0, defekt: 0, unklar: 0, ...x } }), alle = [s("weit", .47, 9.2, { frei: 1 }), s("teuer", .62, 9), s("nah", .47, 9.01, { unklar: 2 }), s("voll", .3, 9, { belegt: 2 }), s("ohne Preis", null, 9), s("mittel", .47, 9.1)];
+  const l = K.reihe(alle, { lat: 51, lon: 9 }); assert.deepEqual(l.map(x => x.id), ["nah", "mittel", "weit", "teuer", "ohne Preis", "voll"]); assert.ok(Math.abs(l[0].weit - .7) < .01, l[0].weit);
+  assert.equal(K.reihe(alle, { lat: 51, lon: 9.3 })[0].id, "weit"); assert.equal(alle[0].weit, undefined);
+});
+
 test("Andere Autos: Ladezeit 10–80 % trifft den Richtwert, langsame Säule bremst", async () => {
   const { AUTOS } = await import("../web/laden/autos.js");
   assert.equal(new Set(AUTOS.map(a => a.id)).size, AUTOS.length);

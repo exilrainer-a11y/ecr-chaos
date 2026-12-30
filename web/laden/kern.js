@@ -136,6 +136,12 @@ export function belegung(st) {
   const l = st.live; if (!l || l.alt) return null;
   return l.frei ? "frei" : l.unklar ? null : l.belegt ? "voll" : "defekt";
 }
+export const blockiert = st => /voll|defekt/.test(belegung(st) || "");
+// Der letzte Stand einer verspäteten Quelle hilft nur kurz. Nach drei Stunden sagt er nichts mehr aus, dann ist die Belegung einfach unbekannt
+export const letzterStand = (st, jetzt = Date.now()) => { const l = st.live; return l?.alt && l.unklar < l.gesamt && jetzt - new Date(l.zeit) < 3 * 36e5 ? l : null; };
+// Reihenfolge der Liste: volle und gestörte Säulen ans Ende, sonst nach Preis, bei gleichem Preis die nächste zuerst. .weit ist die Luftlinie in km
+export const reihe = (sts, von) => sts.map(s => ({ ...s, weit: km([von.lon, von.lat], [s.lon, s.lat]) }))
+  .sort((a, b) => blockiert(a) - blockiert(b) || (a.preis?.rang ?? 9) - (b.preis?.rang ?? 9) || a.weit - b.weit);
 
 /* ---------- Strecke ---------- */
 const RAD = Math.PI / 180;

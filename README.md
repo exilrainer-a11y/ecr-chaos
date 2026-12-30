@@ -30,6 +30,6 @@ Dünne Hülle um dieselbe Webseite, auf dem Handy heißt sie „Buzz lädt Auto�
 und Änderungen an `web/laden/` kommen ohne neue APK in der App an.
 
 - **Voraussetzung:** Android 15 oder neuer; in Android Auto unter „Entwicklereinstellungen“ die Option „Unbekannte Quellen“
-- **Auto-Ansicht:** `web/laden/bord.js` und die Regeln mit `.bord` in `style.css`, nur aktiv, wenn die App sie über die Browserkennung anfordert
+- **Auto-Ansicht:** `web/laden/bord.js` und die Regeln mit `.bord` in `style.css`, nur aktiv, wenn die App sie über die Browserkennung anfordert. Im ID. Buzz hat sie rund 1036 × 482 Bildpunkte Platz
 - **Bauen:** `android-laden/build.sh` (Schlüssel und Passwort als Umgebungsvariablen, nie im Repo). Für Updates denselben Schlüssel nehmen und `versionCode` im Manifest erhöhen
 - **Prüfen:** `.github/workflows/laden-app-test.yml` probiert die App auf einem simulierten Handy mit zweitem Bildschirm aus

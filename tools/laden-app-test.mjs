@@ -128,7 +128,7 @@ await pruefe("Fremder Text in „Teilen“ öffnet nichts Fremdes", async () => 
 
 await pruefe("Wechsel auf den Bildschirm im Auto: große Ansicht, Anmeldung bleibt", async () => {
   const d = await autoAnzeige("1280x720/160"); starte(d, "CAR_LAUNCHER"); await warte("Auto-Ansicht", () => js("document.documentElement.className==='bord'&&!!document.querySelector('#leiste button[aria-current]')"));
-  await warte("Akkustand", () => js("/71 %/.test(document.querySelector('#leisteAuto').textContent)")); await warte("Säulen", () => js("document.querySelectorAll('#inhalt .zeile').length"), 45000); await pause(3500); bild("10-auto"); await seitenbild("11-auto-karte");
+  await warte("Akkustand", () => js("/71 %/.test(document.querySelector('#leisteAuto').textContent)")); await warte("Säulen mit Kilometern", () => js("document.querySelectorAll('#inhalt .zeile .km').length"), 45000); await pause(3500); bild("10-auto"); await seitenbild("11-auto-karte");
   assert.match(oben(d), /de\.buzzlaedt/); return `Anzeige ${d}, Seite ${await js("innerWidth+' × '+innerHeight+', Faktor '+visualViewport.scale.toFixed(2)")}`;
 });
 await pruefe("Tippen auf eine Säule, Google Maps geht auf dem Handy auf, die App bleibt im Auto", async () => {
@@ -157,9 +157,15 @@ await pruefe("Tastatur auf dem Bildschirm im Auto: Feld bleibt sichtbar, Größe
   assert.equal(await js("visualViewport.scale"), f); assert.ok(await js("document.activeElement.id==='ort'&&document.activeElement.getBoundingClientRect().bottom<=innerHeight")); sh(`input -d ${anzeige} text Kassel`); await pause(1500); assert.equal(await js("document.querySelector('#ort').value"), "Kassel"); bild("20-auto-suche"); sh(`input -d ${anzeige} keyevent 111`); return w;
 });
 await pruefe("Bildschirm im Auto weg (Zündung aus): kein Absturz, auf dem Handy geht es weiter", async () => { const pid = sh(`pidof ${PAKET}`); await autoAnzeige(null); starte(0, "LAUNCHER"); await warte("Handy-Ansicht", () => js("window.BORD===false&&!!document.querySelector('#leiste button[aria-current]')")); assert.equal(sh(`pidof ${PAKET}`), pid); bild("21-wieder-handy"); });
-for (const [g, name] of [["800x480/160", "klein"], ["1920x1080/160", "gross"], ["1042x1080/160", "hoch"]]) await pruefe("Bildschirm im Auto " + g, async () => {
+await pruefe("Handy: Kilometer stehen beim Öffnen gleich in der Liste, ohne Nachfrage", async () => {
+  const vorher = fragen(); await js("(()=>{const m=JSON.parse(localStorage.laden);m.blick=[51.3127,9.4797,13];localStorage.laden=JSON.stringify(m);location.reload()})()"); await pause(2500);
+  const km = await warte("Kilometer", () => js("[...document.querySelectorAll('#inhalt .zeile .km')].map(e=>e.innerText).slice(0,4).join(', ')"), 45000); assert.equal(fragen(), vorher); bild("22-handy-km"); return km;
+});
+for (const [g, name] of [["1036x482/160", "buzz"], ["800x480/160", "klein"], ["1920x1080/160", "gross"], ["1042x1080/160", "hoch"]]) // buzz: so viel Platz ist im ID. Buzz
+  await pruefe("Bildschirm im Auto " + g, async () => {
   const d = await autoAnzeige(g); starte(d, "CAR_LAUNCHER"); await warte("Auto-Ansicht", () => js("window.BORD&&!!document.querySelector('#leiste button[aria-current]')")); await js("document.querySelector('[data-seite=karte]').click()"); await warte("Liste", () => js("document.querySelectorAll('#inhalt .zeile').length"), 45000); await pause(2500); await seitenbild("30-" + name);
-  assert.equal(await js("[...document.querySelectorAll('#oben *, #leiste *')].filter(e=>e.offsetParent&&e.getBoundingClientRect().right>innerWidth+1).length"), 0); return await js("innerWidth+' × '+innerHeight+', Faktor '+visualViewport.scale.toFixed(2)");
+  assert.equal(await js("[...document.querySelectorAll('#oben *, #leiste *')].filter(e=>e.offsetParent&&e.getBoundingClientRect().right>innerWidth+1).length"), 0);
+  if (name === "buzz") assert.equal(await js("new Set([...document.querySelectorAll('.suche,#orten,#filter,#nurFrei,#nahe')].map(e=>Math.round(e.getBoundingClientRect().top))).size"), 2, "Suche und Filter in zwei Zeilen"); return await js("innerWidth+' × '+innerHeight+', Faktor '+visualViewport.scale.toFixed(2)");
 });
 await autoAnzeige(null);
 await pruefe("Android beendet die Webansicht bei Speichermangel: die App baut sie neu auf", async () => {
