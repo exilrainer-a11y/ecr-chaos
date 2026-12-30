@@ -1,5 +1,5 @@
 // Offline-Start: erst Netz, bei Funkloch der zuletzt gespeicherte Stand. Kartenbilder und Stationsdaten werden nicht gespeichert.
-const C="laden-v5";
+const C="laden-v6";
 const FILES=["./","style.css","app.js","kern.js","tarife.js","ha.js","leaflet/leaflet.js","leaflet/leaflet.css","manifest.webmanifest","icon.svg","icon-192.png"];
 self.addEventListener("install",e=>{e.waitUntil(caches.open(C).then(c=>c.addAll(FILES)));self.skipWaiting();});
 self.addEventListener("activate",e=>e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k.startsWith("laden-")&&k!==C).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));

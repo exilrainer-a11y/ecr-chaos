@@ -25,16 +25,22 @@ const chip = p => p ? `<span class="preis ${klasse(p.rang)}">${preisZahl(p)}</sp
 
 /* ---------- Dienste ---------- */
 const REGISTER = "https://services2.arcgis.com/jUpNdisbWqRpMo35/arcgis/rest/services/Ladesaeulen_in_Deutschland/FeatureServer/0/query";
-async function hole(url, opt) {
-  let r; try { r = await fetch(url, opt); } catch (e) { if (e.name === "AbortError") throw e; throw new Error("Keine Verbindung. Bist du online?"); }
-  if (!r.ok) throw new Error(r.status === 429 ? "Der Dienst ist gerade überlastet. Versuch es in einer Minute noch einmal." : "Der Dienst antwortet nicht (Fehler " + r.status + ").");
-  return r.json();
+async function hole(url, opt = {}, ms = 12000) { // wartet nie länger als ms
+  const ab = new AbortController(), uhrwerk = setTimeout(() => ab.abort(), ms); opt.signal?.addEventListener("abort", () => ab.abort());
+  try {
+    const r = await fetch(url, { ...opt, signal: ab.signal });
+    if (!r.ok) throw Object.assign(new Error(r.status === 429 ? "Der Dienst ist gerade überlastet. Versuch es in einer Minute noch einmal." : "Der Dienst antwortet nicht (Fehler " + r.status + ")."), { fertig: true });
+    return await r.json();
+  } catch (e) {
+    if (e.fertig || opt.signal?.aborted) throw e;
+    throw new Error(!navigator.onLine ? "Keine Verbindung. Bist du online?" : `${new URL(url).hostname} antwortet gerade nicht. Versuch es gleich noch einmal.`);
+  } finally { clearTimeout(uhrwerk); }
 }
 async function register(where, geo, signal) {
   const alle = [];
   for (let seite = 0; seite < 5; seite++) {
     const d = await hole(REGISTER, { method: "POST", signal, body: new URLSearchParams({ where: `Status='In Betrieb' AND ${where}`, ...geo, inSR: 4326, outSR: 4326, spatialRel: "esriSpatialRelIntersects",
-      outFields: K.FELDER.join(","), orderByFields: "OBJECTID", resultOffset: seite * 2000, resultRecordCount: 2000, f: "json" }) });
+      outFields: K.FELDER.join(","), orderByFields: "OBJECTID", resultOffset: seite * 2000, resultRecordCount: 2000, f: "json" }) }, 25000);
     if (d.error) throw new Error("Das Ladesäulenregister antwortet mit einem Fehler.");
     alle.push(...d.features); if (!d.exceededTransferLimit) break;
   }
@@ -45,21 +51,37 @@ const LIVE = "https://api.mobidata-bw.de/geoserver/MobiData-BW/wfs";
 async function belegungLaden(sts, kaesten, mitAc) {
   const cql = `(${kaesten.map(k => `BBOX(geometry,${k.map(x => x.toFixed(4)).join(",")},'EPSG:4326')`).join(" OR ")}) AND source<>'bnetza_api'${mitAc ? "" : " AND max_electric_power>=43000"}`;
   try {
-    const quellen = hole("https://api.mobidata-bw.de/ocpdb/api/public/v1/sources?limit=200", { signal: AbortSignal.timeout?.(20000) }).then(q => Object.fromEntries(q.items.map(x => [x.uid, x.realtime_data_updated_at]))).catch(() => ({}));
-    const d = await hole(LIVE + "?" + new URLSearchParams({ service: "WFS", version: "2.0.0", request: "GetFeature", typeNames: "MobiData-BW:charge_points", outputFormat: "application/json", srsName: "EPSG:4326", count: 6000, propertyName: K.LIVE_FELDER.join(","), cql_filter: cql }), { signal: AbortSignal.timeout?.(20000) });
+    const quellen = hole("https://api.mobidata-bw.de/ocpdb/api/public/v1/sources?limit=200").then(q => Object.fromEntries(q.items.map(x => [x.uid, x.realtime_data_updated_at]))).catch(() => ({}));
+    const d = await hole(LIVE + "?" + new URLSearchParams({ service: "WFS", version: "2.0.0", request: "GetFeature", typeNames: "MobiData-BW:charge_points", outputFormat: "application/json", srsName: "EPSG:4326", count: 6000, propertyName: K.LIVE_FELDER.join(","), cql_filter: cql }), {}, 35000);
     K.belege(sts, d.features, await quellen); return true;
   } catch { return false; }
 }
-const strecke = async (pts, form = "false") => {
-  const d = await hole(`https://router.project-osrm.org/route/v1/driving/${pts.map(p => p.map(x => x.toFixed(6)).join(",")).join(";")}?overview=${form}&geometries=geojson`);
+// Zwei gleichartige Routendienste: fällt einer aus, übernimmt der andere
+let router = ["https://router.project-osrm.org", "https://routing.openstreetmap.de/routed-car"];
+async function strecke(pts, form = "false") {
+  const pfad = `/route/v1/driving/${pts.map(p => p.map(x => x.toFixed(6)).join(",")).join(";")}?overview=${form}&geometries=geojson`; let d;
+  try { d = await hole(router[0] + pfad, {}, 8000); } catch { router = [router[1], router[0]]; d = await hole(router[0] + pfad, {}, 12000); }
   if (d.code !== "Ok") throw new Error("Für diese Strecke gibt es keine Route."); return d.routes[0];
-};
+}
 const orte = async (q, signal) => (await hole("https://photon.komoot.io/api/?limit=5&lang=de&q=" + encodeURIComponent(q), { signal })).features.map(f => {
   const p = f.properties, str = [p.street, p.housenumber].filter(Boolean).join(" ");
   return { name: p.name || str || p.city, zusatz: [p.name && str, [p.postcode, p.city].filter(Boolean).join(" "), p.state, p.countrycode !== "DE" && p.country].filter(x => x && x !== p.name).join(", "), lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] };
 });
-const standort = () => new Promise((ok, nein) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(p => ok({ name: "Mein Standort", lat: p.coords.latitude, lon: p.coords.longitude }),
-  () => nein(new Error("Dein Standort ist nicht freigegeben. Tippe stattdessen einen Ort ein.")), { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }) : nein(new Error("Dieses Gerät liefert keinen Standort.")));
+async function ortSicher(q) { // für die Suche beim Rechnen, mit Ersatzdienst
+  try { return (await orte(q))[0]; } catch {
+    const o = (await hole("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=de&q=" + encodeURIComponent(q)))[0]; return o && { name: o.name || q, zusatz: o.display_name, lon: +o.lon, lat: +o.lat };
+  }
+}
+let zuletzt = null; // letzter Standort, gilt 3 Minuten
+const standort = () => new Promise((ok, nein) => {
+  if (zuletzt && Date.now() - zuletzt.um < 18e4) return ok(zuletzt.ort);
+  if (!navigator.geolocation) return nein(new Error("Dieses Gerät liefert keinen Standort."));
+  // Die eigene Uhr ist nötig: Solange die Freigabefrage offen ist, zählt die Zeitgrenze des Browsers nicht
+  const uhrwerk = setTimeout(() => nein(new Error("Dein Standort wurde nicht gefunden. Erlaube ihn im Browser oder tippe beim Start einen Ort ein.")), 15000);
+  navigator.geolocation.getCurrentPosition(p => { clearTimeout(uhrwerk); zuletzt = { um: Date.now(), ort: { name: "Mein Standort", lat: p.coords.latitude, lon: p.coords.longitude } }; ok(zuletzt.ort); },
+    e => { clearTimeout(uhrwerk); nein(new Error(e.code === 1 ? "Dein Standort ist nicht freigegeben. Tippe beim Start stattdessen einen Ort ein." : "Dein Standort wurde nicht gefunden. Tippe beim Start stattdessen einen Ort ein.")); },
+    { enableHighAccuracy: false, timeout: 12000, maximumAge: 18e4 });
+});
 
 /* ---------- Ortssuche mit Vorschlägen ---------- */
 function suchfeld(input, gewaehlt) {
@@ -184,14 +206,17 @@ function zeigeRoute(meldung) {
     <p>${autoZeile()}</p>${wahl("modus", MODI, M.plan.modus)}
     <p class="leise" style="margin:12px 0 4px">Nur Säulen mit mindestens</p>${wahl("routeKw", [[50, "50 kW"], [100, "100 kW"], [150, "150 kW"]], M.plan.minKw)}
     <p class="leise" style="margin:12px 0 4px">Höchstens von der Route entfernt</p>${wahl("routeWeg", [[1, "1 km"], [2, "2 km"], [5, "5 km"], [10, "10 km"]], M.plan.maxWeg)}
+    <label for="p-ziel" class="regler">Am Ziel noch im Akku<b id="zielwert">${M.plan.ziel} %</b></label><input type="range" id="p-ziel" min="5" max="80" step="5" value="${M.plan.ziel}">
     <details><summary>Abfahrt und Reserven</summary><label>Abfahrt<input id="ab" type="datetime-local" value="${R.ab ? lokalZeit(R.ab) : ""}"></label><small class="leise">Leer lassen für jetzt</small><div class="paar">
-      ${[["soc", "Akku beim Start (%)", M.auto.soc], ["ziel", "Am Ziel übrig (%)", M.plan.ziel], ["reserve", "Unterwegs mindestens (%)", M.plan.reserve], ["maxSoc", "Laden höchstens bis (%)", M.plan.maxSoc], ["aufschlag", "Autobahn-Aufschlag (%)", M.plan.aufschlag]].map(([k, t, v]) => `<label>${t}<input type="number" inputmode="numeric" id="p-${k}" value="${v}" min="0" max="100"></label>`).join("")}</div></details>
+      ${[["soc", "Akku beim Start (%)", M.auto.soc], ["reserve", "Unterwegs mindestens (%)", M.plan.reserve], ["maxSoc", "Laden höchstens bis (%)", M.plan.maxSoc], ["aufschlag", "Autobahn-Aufschlag (%)", M.plan.aufschlag]].map(([k, t, v]) => `<label>${t}<input type="number" inputmode="numeric" id="p-${k}" value="${v}" min="0" max="100"></label>`).join("")}</div></details>
     <button class="knopf" id="los">Ladestopps suchen</button></form><div id="erg" aria-live="polite"></div>`;
   suchfeld($("#von"), o => { R.start = o; }); suchfeld($("#nach"), o => { R.ziel = o; });
   $("#von").onfocus = e => e.target.select();
-  amWahl("modus", w => { M.plan.modus = w; merke(); if (plan) rechne(); });
-  amWahl("routeKw", w => { M.plan.minKw = w; merke(); if (plan) rechne(); });
-  amWahl("routeWeg", w => { M.plan.maxWeg = w; merke(); if (plan) rechne(); });
+  amWahl("modus", w => { M.plan.modus = w; merke(); neuRechnen(); });
+  amWahl("routeKw", w => { M.plan.minKw = w; merke(); neuRechnen(); });
+  amWahl("routeWeg", w => { M.plan.maxWeg = w; merke(); neuRechnen(); });
+  $("#p-ziel").oninput = e => { $("#zielwert").textContent = e.target.value + " %"; };
+  $("#p-ziel").onchange = e => { M.plan.ziel = e.target.valueAsNumber; merke(); neuRechnen(); };
   $("#rf").onsubmit = e => { e.preventDefault(); rechne(); };
   if (meldung) $("#erg").innerHTML = `<p class="meldung fehler">${h(meldung)}</p>`; else if (plan) zeigePlan();
 }
@@ -199,17 +224,19 @@ async function ortAus(id, r) {
   const t = $(id).value.trim();
   if (r?.name === t && r.lat != null) return r;
   if (!t || /^mein standort$/i.test(t)) { if (id === "#nach") throw new Error("Wohin soll es gehen? Bitte ein Ziel eintragen."); return { ...await standort(), ich: true }; }
-  const o = (await orte(t))[0]; if (!o) throw new Error(`„${t}“ wurde nicht gefunden.`); return o;
+  const o = await ortSicher(t); if (!o) throw new Error(`„${t}“ wurde nicht gefunden.`); return o;
 }
 let lauf = 0;
-async function rechne() {
-  const nr = ++lauf, knopf = $("#los"), sag = t => { if (nr === lauf && $("#erg")) $("#erg").innerHTML = `<p class="meldung">${t}</p>`; };
+const neuRechnen = () => { if (plan || R.key || $("#los")?.disabled) rechne(false); }; // sobald einmal gesucht wurde, wirkt jede Änderung sofort
+async function rechne(springen = true) {
+  const nr = ++lauf, knopf = $("#los"), sag = t => { if (nr !== lauf || !$("#erg")) return; if (!springen && plan) $("#erg").classList.add("rechnet"); else $("#erg").innerHTML = `<p class="meldung">${t}</p>`; };
   for (const k of ["ziel", "reserve", "maxSoc", "aufschlag"]) { const n = $("#p-" + k).valueAsNumber; if (n >= 0) M.plan[k] = n; }
   const soc = $("#p-soc").valueAsNumber || M.auto.soc; if (!M.ha) M.auto.soc = soc; merke();
   R.ab = $("#ab").value ? new Date($("#ab").value) : null; knopf.disabled = true;
   try {
+    sag("Ziel wird gesucht …"); R.ziel = await ortAus("#nach", R.ziel);
+    sag(R.start.ich ? "Dein Standort wird ermittelt …" : "Start wird gesucht …"); R.start = await ortAus("#von", R.start.ich ? null : R.start);
     sag("Route wird berechnet …");
-    R.ziel = await ortAus("#nach", R.ziel); R.start = await ortAus("#von", R.start.ich ? null : R.start);
     const A = [R.start.lon, R.start.lat], Z = [R.ziel.lon, R.ziel.lat], maxWeg = M.plan.maxWeg, key = [A, Z, M.plan.minKw, maxWeg].join();
     if (R.key !== key) {
       const r = await strecke([A, Z], "full"), voll = r.geometry.coordinates, laenge = r.distance / 1000;
@@ -223,7 +250,11 @@ async function rechne() {
       pts.forEach(([x, y], i) => { if (!k0 || cum[i] - k1 > 40) { if (k0) kaesten.push(k0); k1 = cum[i]; const v = pts[Math.max(0, i - 1)]; k0 = [Math.min(x, v[0]), Math.min(y, v[1]), Math.max(x, v[0]), Math.max(y, v[1])]; } else k0 = [Math.min(k0[0], x), Math.min(k0[1], y), Math.max(k0[2], x), Math.max(k0[3], y)]; }); kaesten.push(k0);
       Object.assign(R, { key, r, voll, kaesten: kaesten.map(k => [k[0] - maxWeg / 60 - .01, k[1] - maxWeg / 111 - .005, k[2] + maxWeg / 60 + .01, k[3] + maxWeg / 111 + .005]), laenge, cumVoll: K.kumuliert(voll, laenge), sts: K.verorte(K.stationen(einmal), pts, cum).filter(s => s.dc >= M.plan.minKw && s.off <= maxWeg) });
     }
-    sag("Freie Ladepunkte werden abgefragt …"); const liveOk = await belegungLaden(R.sts, R.kaesten);
+    sag("Freie Ladepunkte werden abgefragt …"); 
+    if (R.liveKey !== key || Date.now() - R.liveUm > 6e4) { R.liveKey = key; R.liveUm = Date.now(); R.liveOk = null; const p = R.live = belegungLaden(R.sts, R.kaesten).then(ok => { if (R.live === p) { R.liveOk = ok; if (!ok) R.liveUm = 0; } return ok; }); }
+    // Der Dienst braucht manchmal über 20 Sekunden: nach 6 Sekunden ohne ihn planen und nachbessern, sobald er da ist
+    const frage = R.live, spaet = R.liveOk == null && !await Promise.race([frage.then(() => true), new Promise(f => setTimeout(f, 6000))]), liveOk = !!R.liveOk;
+    if (spaet) frage.then(ok => { if (nr === lauf && seite === "route" && R.live === frage) { if (ok) rechne(false); else if (plan) { plan.spaet = false; zeigeRoute(); } } });
     sag("Günstigste Ladestopps werden ausgewählt …");
     const start = R.ab || new Date(), o = { strecke: R.laenge, akku: M.auto.akku, soc, verbrauch: M.auto.verbrauch * (1 + M.plan.aufschlag / 100), reserve: M.plan.reserve, ziel: M.plan.ziel, maxSoc: Math.max(50, Math.min(100, M.plan.maxSoc)), stundenwert: M.plan.modus };
     const tempo = R.r.duration / 60 / R.laenge, zu = new Set(), besetzt = new Map(), echt = o.verbrauch;
@@ -235,7 +266,7 @@ async function rechne() {
       p = K.plane(v, o);
       if (!p && besetzt.size && !egal) { egal = true; besetzt.forEach((_, id) => zu.delete(id)); continue; } // lieber eine volle Säule als gar kein Plan
       if (!p && !voller && o.maxSoc < 100) { voller = true; o.maxSoc = 100; continue; }
-      if (!p) throw new Error(`Mit ${soc} % und ${M.plan.reserve} % Reserve ist die Strecke so nicht zu schaffen. Senk die Reserve oder die Mindestleistung, oder erlaube mehr Abstand zur Route${R.sts.length < R.laenge / 25 ? ". Säulen im Ausland kennt die App noch nicht" : ""}.`);
+      if (!p) throw new Error(`Mit ${soc} % beim Start, ${M.plan.reserve} % Reserve und ${o.ziel} % am Ziel ist die Strecke so nicht zu schaffen. Nimm am Ziel weniger Rest, senk die Reserve oder die Mindestleistung, oder erlaube mehr Abstand zur Route${R.sts.length < R.laenge / 25 ? ". Säulen im Ausland kennt die App noch nicht" : ""}.`);
       let neu = false;
       for (const s of p.stopps) { // echten Umweg messen statt Luftlinie
         const org = R.sts.find(x => x.id === s.st.id); if (org.umwegKm != null) continue;
@@ -261,7 +292,7 @@ async function rechne() {
     erg.stopps.forEach(s => { const o = R.sts.find(x => x.id === s.st.id); s.st.umwegKm = o.umwegKm; s.st.umwegMin = o.umwegMin; });
     const drin = new Set(erg.stopps.map(s => s.st.id));
     erg.stopps.forEach(s => { s.alt = R.sts.filter(x => !drin.has(x.id) && !zu.has(x.id) && Math.abs(x.km - s.st.km) < 20 && K.istOffen(x, s.ankunft)).map(x => ({ ...x, preis: K.allePreise(aktive, x, "dc", start)[0] })).filter(x => x.preis).sort((a, b) => blockiert(a) - blockiert(b) || a.preis.rang - b.preis.rang || a.off - b.off).slice(0, 3); });
-    plan = Object.assign(erg, { liveOk, gemieden: egal ? [] : [...besetzt.values()], startSoc: soc, start, voller, von: R.start, nach: R.ziel }); blatt.classList.add("gross"); if (seite === "route") { zeigeRoute(); $("#erg").scrollIntoView({ block: "start" }); maleRoute(); }
+    plan = Object.assign(erg, { liveOk, spaet: spaet && R.liveOk == null, gemieden: egal ? [] : [...besetzt.values()], startSoc: soc, start, voller, von: R.start, nach: R.ziel }); blatt.classList.add("gross"); if (seite === "route") { const oben = inhalt.scrollTop; zeigeRoute(); inhalt.scrollTop = oben; if (springen) $("#erg").scrollIntoView({ block: "start" }); maleRoute(); }
   } catch (e) { if (nr === lauf) { plan = null; weg.clearLayers(); if (seite === "route") zeigeRoute(e.message); } }
   finally { if (nr === lauf && $("#los")) $("#los").disabled = false; }
 }
@@ -289,7 +320,7 @@ function zeigePlan() {
       ${s.alt.length ? `<details><summary>Alternativen in der Nähe</summary>${s.alt.map((x, n) => zeileSt(x, i + "-" + n, ` · ${Math.abs(x.km - s.st.km) < 1 ? "gleiche Stelle" : Math.round(Math.abs(x.km - s.st.km)) + " km " + (x.km < s.st.km ? "vorher" : "danach")}, ${wegText(x)}, ${h(x.ort)}`)).join("")}</details>` : ""}</li>`).join("")}
     <li><b>${uhr(p.ankunft)} ${h(p.nach.name)}</b><div class="akku"><i style="left:0;width:${Math.max(0, p.ankunftSoc)}%"></i></div></li></ol>
     <a class="knopf" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&travelmode=driving${p.von.ich ? "" : `&origin=${p.von.lat},${p.von.lon}`}&destination=${p.nach.lat},${p.nach.lon}${zwischen ? "&waypoints=" + encodeURIComponent(zwischen) : ""}">Ganze Route in Google Maps</a>
-    <p class="leise"><small>${p.liveOk ? "Die Belegung gilt für jetzt und wird jede Minute erneuert. Bis du ankommst, kann sie sich ändern: Schau kurz vorher noch einmal nach." : "Die Belegung ist gerade nicht abrufbar."}</small></p>`;
+    <p class="leise"><small>${p.liveOk ? "Die Belegung gilt für jetzt und wird jede Minute erneuert. Bis du ankommst, kann sie sich ändern: Schau kurz vorher noch einmal nach." : p.spaet ? "Die Belegung lädt noch. Der Plan wird danach automatisch geprüft." : "Die Belegung ist gerade nicht abrufbar."}</small></p>`;
   $("#erg").querySelectorAll(".zeile").forEach(b => b.onclick = () => { const [i, n] = b.dataset.i.split("-"), s = p.stopps[i].alt[n]; karte.setView([s.lat, s.lon], 14); zeigeStation(s); });
 }
 
