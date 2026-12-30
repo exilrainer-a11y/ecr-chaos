@@ -56,6 +56,17 @@ async function pruefe(was, f) { n++; const t = Date.now(); try { const x = await
 const ende = () => [...sh(`dumpsys activity exit-info ${PAKET}`).matchAll(/process=de\.buzzlaedt\.app reason=\d+ \(([^)]*)\)(?: subreason=\d+ \(([^)]*)\))?/g)].map(m => m[1] + (m[2] && m[2] !== "UNKNOWN" ? "/" + m[2] : "")); // warum Android die App beendet hat
 const protokoll = () => sh("logcat -d -t 3000 -v time").split("\n").filter(z => /buzzlaedt|lowmemorykiller|Fatal signal|Renderer process/.test(z) && !/adbd|CompatChange|InputDispatcher|shared_image/.test(z)).slice(-14).map(z => "    " + z.slice(6, 230)).join("\n");
 
+async function tagNacht(name) { // wie am Abend: hell und dunkel wechseln, ohne dass die Seite neu lädt
+  await js("window.marke=7");
+  try {
+    for (const nacht of [true, false]) {
+      sh("cmd uimode night " + (nacht ? "yes" : "no"));
+      await warte(nacht ? "dunkel" : "hell", () => js(`matchMedia('(prefers-color-scheme: dark)').matches===${nacht}`), 12000).catch(e => { throw new Error(e.message + " Aktivität: " + (sh(`dumpsys activity ${PAKET}`).match(/mCurrentConfig=\{[^\n]*/)?.[0].slice(0, 160) || "?") + " Gerät: " + sh("cmd uimode night")); });
+      assert.equal(await js("window.marke"), 7, "Seite wurde neu geladen"); if (nacht) { await pause(1200); await seitenbild(name); }
+    }
+  } finally { sh("cmd uimode night no"); await pause(800); }
+}
+
 /* ---------- Ablauf ---------- */
 setInterval(() => execFile("adb", ["emu", "geo", "fix", "9.4797", "51.3127"], () => {}), 1500).unref(); // laufend dieselbe Position, wie ein echtes GPS
 adb("reverse", "tcp:8000", "tcp:8000"); adb("reverse", "tcp:8123", "tcp:8123");
@@ -74,6 +85,7 @@ await pruefe("Standort: Android fragt auf dem Handy nach, danach steht er auf de
   await warte("Karte am Standort", () => js("Math.abs((JSON.parse(localStorage.laden||'{}').blick||[0])[0]-51.3127)<.05")); const z = await warte("Säulen mit Preis", () => js("document.querySelectorAll('.pin').length"), 45000); await pause(2500); bild("03-handy"); return z + " Säulen auf der Karte, Ortung: " + (sh("dumpsys location").match(/\S+ provider \+registration[^\n]*buzzlaedt[^\n]*/)?.[0].slice(0, 130) || "?");
 });
 await pruefe("Auf dem Handy sieht die Seite aus wie im Browser", async () => { const r = await js("({bord:window.BORD,klasse:document.documentElement.className,breite:innerWidth,app:/BuzzLaedtApp/.test(navigator.userAgent)})"); assert.equal(r.bord, false); assert.equal(r.klasse, ""); assert.ok(r.app && r.breite < 500); return `Breite ${r.breite}`; });
+await pruefe("Nachtansicht auf dem Handy schaltet um", () => tagNacht("08-handy-nacht"));
 await pruefe("Geteilter Link trägt Home Assistant ein, Anmeldung läuft in der App", async () => {
   sh(`am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'Unsere Lade-App. http://localhost:8000/laden/#ha=http%3A%2F%2Flocalhost%3A8123' -n ${START}`);
   await warte("Adresse eingetragen", () => js("document.querySelector('#haUrl')?.value==='http://localhost:8123'")); bild("04-geteilt"); await tippe("#hf .knopf");
@@ -81,6 +93,10 @@ await pruefe("Geteilter Link trägt Home Assistant ein, Anmeldung läuft in der 
 });
 await pruefe("Für die Familie freigeben funktioniert auch ohne Teilen-Menü", async () => { await tippe("[data-seite=auto]"); await tippe("#teilen"); return warte("Rückmeldung", () => js("document.querySelector('#teilText').textContent")); });
 await pruefe("Fremder Text in „Teilen“ öffnet nichts Fremdes", async () => { sh(`am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'https://example.com/laden/' -n ${START}`); await pause(1500); assert.equal(await js("location.port"), "8000"); });
+await pruefe("Handy: Ziel eintippen, Feld und Vorschläge bleiben über der Tastatur", async () => {
+  await tippe("[data-seite=route]"); await tippe("#nach", 2500); sh("input text Wuerzbu"); await warte("Vorschläge", () => js("/rzburg/.test(document.querySelector('#nach').closest('.feld').querySelector('.vorschlag:not([hidden])')?.innerText)"), 20000); await pause(1000); bild("07-handy-tastatur");
+  const r = await js("(()=>{const f=document.querySelector('#nach').getBoundingClientRect(),v=document.querySelector('#nach').closest('.feld').querySelector('.vorschlag').getBoundingClientRect();return [f.top,v.top,innerHeight].map(Math.round)})()"); sh("input keyevent 4"); await pause(1000); assert.ok(r[0] >= 0 && r[1] + 40 < r[2], r.join()); return `Feld bei ${r[0]}, Vorschläge ab ${r[1]} von ${r[2]}`;
+});
 
 await pruefe("Wechsel auf den Bildschirm im Auto: große Ansicht, Anmeldung bleibt", async () => {
   const d = await autoAnzeige("1280x720/160"); starte(d, "CAR_LAUNCHER"); await warte("Auto-Ansicht", () => js("document.documentElement.className==='bord'&&!!document.querySelector('#leiste button[aria-current]')"));
@@ -95,13 +111,11 @@ await pruefe("Tippen auf eine Säule, Google Maps geht auf dem Handy auf, die Ap
 await pruefe("Zurück schließt erst die Säule", async () => { sh(`input -d ${anzeige} keyevent 4`); await warte("Liste", () => js("!document.querySelector('#planHin')")); assert.match(oben(anzeige), /de\.buzzlaedt/); });
 await pruefe("Ladeplan mit echten Daten auf dem Bildschirm im Auto", async () => {
   await js("(()=>{const m=JSON.parse(localStorage.laden||'{}');m.plan??={};m.strecken=[{von:{name:'Mein Standort',ich:true},nach:{name:'Würzburg',zusatz:'Bayern',lat:49.7939,lon:9.9333}}];m.plan.ziel=60;localStorage.laden=JSON.stringify(m);location.reload()})()"); await pause(2500);
-  await tippe("[data-seite=route]"); await tippe(".strecke button"); await warte("Plan", () => js("!!document.querySelector('.plan')||document.querySelector('.fehler')?.innerText"), 90000); await pause(4000); await seitenbild("15-auto-plan"); bild("16-auto-plan"); return (await js("(document.querySelector('.summe')||document.querySelector('.fehler')).innerText")).replace(/\n/g, " ");
+  await tippe("[data-seite=route]"); await tippe(".strecke button"); await warte("Plan", () => js("!!document.querySelector('.plan')||document.querySelector('.fehler')?.innerText"), 90000); await pause(4000);
+  const wo = await js("Math.round(document.querySelector('#erg').getBoundingClientRect().top)"); assert.ok(wo >= 0 && wo < 40, "Ergebnis steht nicht oben, sondern bei " + wo); await seitenbild("15-auto-plan"); bild("16-auto-plan"); return (await js("(document.querySelector('.summe')||document.querySelector('.fehler')).innerText")).replace(/\n/g, " ");
 });
 await pruefe("WC, Essen und Hunderunde kommen von OpenStreetMap", async () => { const t = await warte("Umgebung", () => js("[...document.querySelectorAll('.plan .umfeld summary')].map(e=>e.innerText).join(' | ')"), 40000); return t; });
-await pruefe("Nachtansicht schaltet um, der Ladeplan bleibt stehen", async () => {
-  await js("window.marke=7"); sh("cmd uimode night yes"); await warte("dunkel", () => js("matchMedia('(prefers-color-scheme: dark)').matches"), 15000); await pause(1200); await seitenbild("17-auto-nacht"); bild("18-auto-nacht"); assert.equal(await js("window.marke"), 7); assert.ok(await js("!!document.querySelector('.plan')"));
-  sh("cmd uimode night no"); await warte("hell", () => js("!matchMedia('(prefers-color-scheme: dark)').matches"), 15000); assert.equal(await js("window.marke"), 7);
-});
+await pruefe("Nachtansicht im Auto schaltet um, der Ladeplan bleibt stehen", async () => { await tagNacht("17-auto-nacht"); assert.ok(await js("!!document.querySelector('.plan')")); });
 await pruefe("Tastatur auf dem Bildschirm im Auto: Feld bleibt sichtbar, Größe unverändert", async () => {
   await tippe("[data-seite=karte]"); const f = await js("visualViewport.scale"); await tippe("#ort", 2500); bild("19-auto-tastatur"); const w = sh("dumpsys input_method | grep -m3 -E 'mInputShown|mCurTokenDisplayId|mImeDisplayId|displayId='").replace(/\s+/g, " ").slice(0, 60);
   assert.equal(await js("visualViewport.scale"), f); assert.ok(await js("document.activeElement.id==='ort'&&document.activeElement.getBoundingClientRect().bottom<=innerHeight")); sh(`input -d ${anzeige} text Kassel`); await pause(1500); assert.equal(await js("document.querySelector('#ort').value"), "Kassel"); bild("20-auto-suche"); sh(`input -d ${anzeige} keyevent 111`); return w;

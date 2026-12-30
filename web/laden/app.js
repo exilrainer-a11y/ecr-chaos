@@ -382,10 +382,10 @@ async function abHier() {
   $("#nf").onsubmit = ev => { ev.preventDefault(); setzeAkku($("#neuSoc").valueAsNumber); los(); };
   if (!BORD) $("#neuSoc").focus();
 }
-let lauf = 0;
+let lauf = 0, sprung = false; // sprung: Das Ergebnis soll noch nach oben rücken, auch wenn eine neuere Rechnung die erste ablöst
 const neuRechnen = () => { if (plan || R.key || $("#los")?.disabled) rechne(false, !!R.unterwegs); }; // sobald einmal gesucht wurde, wirkt jede Änderung sofort
 async function rechne(springen = true, unterwegs = false) {
-  R.unterwegs = unterwegs; R.nachholen = false; const nr = ++lauf, knopf = $("#los"), sag = t => { if (nr !== lauf || !$("#erg")) return; if (!springen && plan) $("#erg").classList.add("rechnet"); else $("#erg").innerHTML = `<p class="meldung">${t}</p>`; };
+  springen = sprung ||= springen; R.unterwegs = unterwegs; R.nachholen = false; const nr = ++lauf, knopf = $("#los"), sag = t => { if (nr !== lauf || !$("#erg")) return; if (!springen && plan) $("#erg").classList.add("rechnet"); else $("#erg").innerHTML = `<p class="meldung">${t}</p>`; };
   for (const k of ["reserve", "maxSoc", "aufschlag"]) { const n = $("#p-" + k).valueAsNumber; if (n >= 0) M.plan[k] = n; }
   const feld = $("#p-soc"), n = feld.valueAsNumber; if (feld.value !== feld.defaultValue && n > 0 && n <= 100) { setzeAkku(n); feld.defaultValue = feld.value; }
   const soc = akkuJetzt(); merke();
@@ -462,8 +462,8 @@ async function rechne(springen = true, unterwegs = false) {
     const drin = new Set(erg.stopps.map(s => s.st.id));
     erg.stopps.forEach(s => { s.alt = R.sts.filter(x => !drin.has(x.id) && !zu.has(x.id) && (!nahe || hatNahe(x, nahe)) && Math.abs(x.km - s.st.km) < 20 && K.istOffen(x, s.ankunft)).map(x => ({ ...x, preis: K.allePreise(aktive, x, "dc", start)[0] })).filter(x => x.preis).sort((a, b) => blockiert(a) - blockiert(b) || a.preis.rang - b.preis.rang || a.off - b.off);
       const frei = s.alt.filter(x => K.belegung(x) === "frei").slice(0, 3); s.alt = K.belegung(s.st) === "frei" ? s.alt.slice(0, 3) : [...frei, ...s.alt.filter(x => !frei.includes(x))].slice(0, 4); });
-    plan = Object.assign(erg, { liveOk, spaet: spaet && R.liveOk == null, gemieden: egal ? [] : [...besetzt.values()], startSoc: soc, start, voller, ohneLive, nahe, naheAus, naheTeil, ohneNahe, knapp, unterwegs, von: R.start, nach: R.ziel }); if (seite === "route") { if (springen) setzeBlatt("mitte"); const oben = inhalt.scrollTop; if (springen || $("#rf")) zeigeRoute(); inhalt.scrollTop = oben; if (springen) $("#erg").scrollIntoView({ block: "start" }); maleRoute(springen || !blatt.classList.contains("klein")); }
-  } catch (e) { if (nr === lauf) { plan = null; $("#legende").hidden = true; weg.clearLayers(); if (seite === "route") zeigeRoute(e.message); } }
+    sprung = false; plan = Object.assign(erg, { liveOk, spaet: spaet && R.liveOk == null, gemieden: egal ? [] : [...besetzt.values()], startSoc: soc, start, voller, ohneLive, nahe, naheAus, naheTeil, ohneNahe, knapp, unterwegs, von: R.start, nach: R.ziel }); if (seite === "route") { if (springen) setzeBlatt("mitte"); const oben = inhalt.scrollTop; if (springen || $("#rf")) zeigeRoute(); inhalt.scrollTop = oben; if (springen) $("#erg").scrollIntoView({ block: "start" }); maleRoute(springen || !blatt.classList.contains("klein")); }
+  } catch (e) { if (nr === lauf) { plan = null; sprung = false; $("#legende").hidden = true; weg.clearLayers(); if (seite === "route") zeigeRoute(e.message); } }
   finally { if (nr === lauf && $("#los")) $("#los").disabled = false; }
 }
 let halte;
