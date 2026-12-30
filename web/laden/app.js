@@ -708,7 +708,7 @@ window.zurueck = () => { if ($("#dialog").open) $("#dialog").close(); else if (o
 if (BORD) { // fremde Seiten öffnen sich auf dem Handy, im Auto steht dann, wie weit es ist
   let t, maps = false, notiz = []; document.body.insertAdjacentHTML("beforeend", `<p id="aufHandy" role="status" hidden></p>`);
   const sage = (text, sek) => { const e = $("#aufHandy"); e.textContent = text; e.hidden = false; clearTimeout(t); t = setTimeout(() => { e.hidden = true; }, sek * 1000); };
-  const merkeStand = stand => { notiz.push([Date.now(), stand]); localStorage.setItem("laden-uebergabe", JSON.stringify(notiz.slice(-6))); }; // steht unter „Mein Buzz“, falls etwas nicht klappt
+  const merkeStand = stand => { notiz.push([Date.now(), stand]); try { localStorage.setItem("laden-uebergabe", JSON.stringify(notiz.slice(-6))); } catch {} }; // steht unter „Mein Buzz“, falls etwas nicht klappt
   // Fassung 1 der App öffnet Google Maps auch auf einem gesperrten Handy. Dort geht der Auftrag verloren, auch nach dem Entsperren
   document.addEventListener("click", e => { const a = e.target.closest("a[target=_blank]"); if (!a) return; maps = a.href.includes("dir_action=navigate"); notiz = []; merkeStand("getippt"); sage(FASSUNG > 1 ? "Einen Moment, dein Handy übernimmt …" : "Das geht auf dem Handy auf. War es gesperrt? Dann entsperre es und tippe hier noch einmal.", 9); });
   window.uebergabe = stand => (merkeStand(stand), sage)(...{ // meldet die App ab Fassung 2
