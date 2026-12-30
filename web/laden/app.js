@@ -196,14 +196,23 @@ function zeigeStation(st) {
     <p>${h(st.adresse)}, ${h(st.ort)}</p><p class="leise">${[st.dc && "Schnellladen bis " + st.dc + " kW", st.ac && "AC bis " + st.ac + " kW"].filter(Boolean).join(" · ")} · ${st.punkte} Ladepunkt${st.punkte === 1 ? "" : "e"}<br>
     ${st.zeiten === "247" ? "Rund um die Uhr offen" : st.zeiten ? (offenJetzt ? "Jetzt offen" : "Jetzt geschlossen") : offenJetzt ? "Öffnungszeiten nicht gemeldet" : "Vermutlich geschlossen (Marktzeiten)"}</p>
     ${st.off != null ? `<p class="leise">${wegText(st)}</p>` : ""}<p id="live">${liveZeile(st)}</p>
+    <div class="paar">${seite === "karte" ? `<button class="knopf" id="planHin">Route planen</button>` : ""}<a class="knopf ${seite === "karte" ? "zweit" : ""}" href="${navi(st)}" target="_blank" rel="noopener">Google Maps</a></div>
     <h2>Deine Karten hier</h2>${preise.map(p => `<div class="zeile">${chip(p)}<div><strong>${h(p.karte.name)}</strong><small>20 auf 80 % ${p.preis !== p.rang ? "bis ca." : "ca."} ${euro(kwh * p.rang + p.start)}${p.roaming ? " · " + fremdText(p) : ""}${p.block ? ` · ab ${p.block[1]} Min. ${K.preisText(p.block[0])} €/Min.` : ""}${p.bis ? " · Aktion bis " + datumText(p.bis) : ""}</small></div></div>`).join("") || `<p class="leise">Für ${h(st.betreiber)} ist bei deinen Karten kein Preis hinterlegt. Unter „Ladekarten“ kannst du ihn ergänzen.</p>`}
     ${OHNE_ROAMING.includes(st.op) ? "" : aktive.filter(k => k.nurApp && !preise.some(p => p.karte.id === k.id)).map(k => `<div class="zeile">${chip()}<div><strong>${h(k.name)}</strong><small>Preis je Säule, nur in der App zu sehen</small></div></div>`).join("")}
     ${tipp && (!best || tipp.rang < best.rang - .005) ? `<p class="meldung">Günstiger ginge es mit <b>${h(tipp.karte.name)}</b>: ${K.preisText(tipp.preis)} €/kWh${tipp.karte.gebuehr ? ", dafür " + euro(tipp.karte.gebuehr) + " im Monat" : ", ohne Grundgebühr"}${tipp.karte.hinweis ? " (" + h(tipp.karte.hinweis) + ")" : ""}.</p>` : ""}
-    <a class="knopf" href="${navi(st)}" target="_blank" rel="noopener">Hierhin navigieren</a>`;
+`;
+  if ($("#planHin")) $("#planHin").onclick = () => planeZu(st);
   inhalt.scrollTop = 0; $("#zu").onclick = () => { offen = null; if (seite === "route") { zeigeRoute(); if (R.nachholen) rechne(false, !!R.unterwegs); } else zeichne(); }; if (seite === "karte") zeichne();
 }
 
 /* ---------- Route ---------- */
+// Von der Karte aus: Route vom Standort zur gewählten Säule. Dort wird ja geladen, also genügt die Reserve bei der Ankunft
+function planeZu(st) {
+  const { preise, preis, ...saeule } = st;
+  R.start = { ...ICH }; R.ziel = { name: st.name, zusatz: `${st.adresse}, ${st.ort}`, lat: st.lat, lon: st.lon, saeule }; R.zielSoc = null; R.ab = null; plan = null; weg.clearLayers();
+  wechsle("route"); rechne();
+}
+const zielSoc = () => R.ziel?.saeule ? R.zielSoc ?? Math.max(5, M.plan.reserve) : M.plan.ziel;
 const R = { start: { name: "Mein Standort", ich: true }, ziel: null };
 const ICH = { name: "Mein Standort", ich: true };
 const heim = () => M.zuhause && { ...M.zuhause, name: "Zu Hause", heim: true };
@@ -256,7 +265,7 @@ function zeigeRoute(meldung) {
     <p class="leise" style="margin:12px 0 4px">Nur Säulen mit mindestens</p>${wahl("routeKw", [[50, "50 kW"], [100, "100 kW"], [150, "150 kW"], [300, "300 kW"]], M.plan.minKw)}
     <p class="leise" style="margin:12px 0 4px">Höchstens von der Route entfernt</p>${wahl("routeWeg", [[1, "1 km"], [2, "2 km"], [5, "5 km"], [10, "10 km"]], M.plan.maxWeg)}
     <p class="leise" style="margin:12px 0 4px">Ladestopps</p>${wahl("routeLive", [[0, "Alle Säulen"], [1, "Nur mit Belegungsanzeige"]], M.plan.nurLive ? 1 : 0)}
-    <label for="p-ziel" class="regler">Am Ziel noch im Akku<b id="zielwert">${M.plan.ziel} %</b></label><input type="range" id="p-ziel" min="5" max="80" step="5" value="${M.plan.ziel}">
+    <label for="p-ziel" class="regler">Am Ziel noch im Akku<b id="zielwert">${zielSoc()} %</b></label><input type="range" id="p-ziel" min="5" max="80" step="5" value="${zielSoc()}">
     <details><summary>Abfahrt und Reserven</summary><label>Abfahrt<input id="ab" type="datetime-local" value="${R.ab ? lokalZeit(R.ab) : ""}"></label><small class="leise">Leer lassen für jetzt</small><div class="paar">
       ${[["soc", "Akku beim Start (%)", akkuJetzt()], ["reserve", "Unterwegs mindestens (%)", M.plan.reserve], ["maxSoc", "Laden höchstens bis (%)", M.plan.maxSoc], ["aufschlag", "Autobahn-Aufschlag (%)", M.plan.aufschlag]].map(([k, t, v]) => `<label>${t}<input type="number" inputmode="numeric" id="p-${k}" value="${v}" min="0" max="100"></label>`).join("")}</div></details>
     <button class="knopf" id="los">Ladestopps suchen</button></form><div id="erg" aria-live="polite"></div>`;
@@ -280,7 +289,7 @@ function zeigeRoute(meldung) {
   amWahl("routeWeg", w => { M.plan.maxWeg = w; merke(); neuRechnen(); });
   amWahl("routeLive", w => { M.plan.nurLive = !!w; merke(); neuRechnen(); });
   $("#p-ziel").oninput = e => { $("#zielwert").textContent = e.target.value + " %"; };
-  $("#p-ziel").onchange = e => { M.plan.ziel = e.target.valueAsNumber; merke(); neuRechnen(); };
+  $("#p-ziel").onchange = e => { if (R.ziel?.saeule) R.zielSoc = e.target.valueAsNumber; else M.plan.ziel = e.target.valueAsNumber; merke(); neuRechnen(); };
   $("#rf").onsubmit = e => { e.preventDefault(); rechne(); };
   if (meldung) $("#erg").innerHTML = `<p class="meldung fehler">${h(meldung)}</p>`; else if (plan) zeigePlan();
 }
@@ -312,7 +321,7 @@ let lauf = 0;
 const neuRechnen = () => { if (plan || R.key || $("#los")?.disabled) rechne(false, !!R.unterwegs); }; // sobald einmal gesucht wurde, wirkt jede Änderung sofort
 async function rechne(springen = true, unterwegs = false) {
   R.unterwegs = unterwegs; R.nachholen = false; const nr = ++lauf, knopf = $("#los"), sag = t => { if (nr !== lauf || !$("#erg")) return; if (!springen && plan) $("#erg").classList.add("rechnet"); else $("#erg").innerHTML = `<p class="meldung">${t}</p>`; };
-  for (const k of ["ziel", "reserve", "maxSoc", "aufschlag"]) { const n = $("#p-" + k).valueAsNumber; if (n >= 0) M.plan[k] = n; }
+  for (const k of ["reserve", "maxSoc", "aufschlag"]) { const n = $("#p-" + k).valueAsNumber; if (n >= 0) M.plan[k] = n; }
   const feld = $("#p-soc"), n = feld.valueAsNumber; if (feld.value !== feld.defaultValue && n > 0 && n <= 100) { setzeAkku(n); feld.defaultValue = feld.value; }
   const soc = akkuJetzt(); merke();
   R.ab = $("#ab").value ? new Date($("#ab").value) : null; knopf.disabled = true;
@@ -339,7 +348,7 @@ async function rechne(springen = true, unterwegs = false) {
     const frage = R.live, spaet = R.liveOk == null && !await Promise.race([frage.then(() => true), new Promise(f => setTimeout(f, 6000))]), liveOk = !!R.liveOk;
     if (spaet) frage.then(ok => { if (nr === lauf && seite === "route" && R.live === frage) { if (ok && !$("#rf")) R.nachholen = true; else if (ok) rechne(false, unterwegs); else if (plan) { plan.spaet = false; if ($("#rf")) zeigeRoute(); } } });
     sag("Günstigste Ladestopps werden ausgewählt …");
-    const start = R.ab || new Date(), o = { strecke: R.laenge, akku: M.auto.akku, zehn80: zehn80(), soc, verbrauch: M.auto.verbrauch * (1 + M.plan.aufschlag / 100), reserve: M.plan.reserve, ziel: M.plan.ziel, maxSoc: Math.max(50, Math.min(100, M.plan.maxSoc)), stundenwert: M.plan.modus };
+    const start = R.ab || new Date(), o = { strecke: R.laenge, akku: M.auto.akku, zehn80: zehn80(), soc, verbrauch: M.auto.verbrauch * (1 + M.plan.aufschlag / 100), reserve: M.plan.reserve, ziel: zielSoc(), maxSoc: Math.max(50, Math.min(100, M.plan.maxSoc)), stundenwert: M.plan.modus };
     const tempo = R.r.duration / 60 / R.laenge, zu = new Set(), besetzt = new Map(), echt = o.verbrauch;
     // Unbekannte Preise mit dem mittleren Ad-hoc-Preis (Dezember 2026: 0,79 €) ansetzen, damit die Reise nicht an Lücken scheitert
     const preis = s => K.allePreise(aktive, s, "dc", start)[0] || { karte: { name: "Preis nicht bekannt" }, preis: .79, rang: .79, start: 0, block: null, geschaetzt: true };
@@ -414,6 +423,10 @@ function maleFreiListe() { // eigene Liste, damit die Minutenaktualisierung nur 
   e.innerHTML = `<p class="leise"><small>${gemeldet} von ${R.sts.length} Säulen melden ihre Belegung aktuell. Sortiert nach Entfernung vom Start.</small></p>` + l.slice(0, 60).map((s, i) => zeileSt(s, i, ` · bei km ${Math.round(s.km)}, ${wegText(s)}, ${h(s.ort)}`)).join("");
   e.querySelectorAll(".zeile").forEach(b => b.onclick = () => { const s = l[b.dataset.i]; karte.setView([s.lat, s.lon], 14); zeigeStation(s); });
 }
+function zielSaeule(p) { // Ziel ist selbst eine Säule: Belegung und bester Preis
+  const s = p.nach.saeule; if (!s) return ""; const b = K.allePreise(aktive, s, art(s), p.ankunft)[0];
+  return `<small class="leise">${h(p.nach.zusatz)} · ${kw(s)}</small><div id="zielLive">${platzBild(s)}</div>${b ? `<p>${chip(b)} Mit ${h(b.karte.name)}</p>` : ""}`;
+}
 function zeigePlan() {
   const p = plan, tagAnders = p.ankunft.toDateString() !== p.start.toDateString();
   const zwischen = p.stopps.map(s => `${s.st.lat},${s.st.lon}`).join("|");
@@ -430,7 +443,7 @@ function zeigePlan() {
       <p><b>${Math.round(s.von)} auf ${Math.round(s.bis)} % in ${Math.round(s.min)} Min., ${s.st.preis.geschaetzt ? "geschätzt " : "ca. "}${euro(s.euro)}</b><br>${s.st.preis.geschaetzt ? "Preis nicht bekannt, vorher prüfen" : "Mit " + h(s.st.preis.karte.name) + (s.st.preis.roaming ? ` (${fremdText(s.st.preis)})` : "")}${Array.isArray(s.st.preis.preis) || s.st.preis.teils ? ", vorsichtig gerechnet" : ""}</p>
       <a href="${navi(s.st)}" target="_blank" rel="noopener">Hierhin navigieren</a>
       ${s.alt.length ? `<details ${K.belegung(s.st) !== "frei" && K.belegung(s.alt[0]) === "frei" ? "open" : ""}><summary>${K.belegung(s.st) !== "frei" && K.belegung(s.alt[0]) === "frei" ? "In der Nähe ist gerade frei" : "Alternativen in der Nähe"}</summary>${s.alt.map((x, n) => zeileSt(x, i + "-" + n, ` · ${Math.abs(x.km - s.st.km) < 1 ? "gleiche Stelle" : Math.round(Math.abs(x.km - s.st.km)) + " km " + (x.km < s.st.km ? "vorher" : "danach")}, ${wegText(x)}, ${h(x.ort)}`)).join("")}</details>` : ""}</li>`).join("")}
-    <li><b>${uhr(p.ankunft)} ${h(p.nach.name)}</b><div class="akku"><i style="left:0;width:${Math.max(0, p.ankunftSoc)}%"></i></div></li></ol>
+    <li><b>${uhr(p.ankunft)} ${h(p.nach.name)}</b><div class="akku"><i style="left:0;width:${Math.max(0, p.ankunftSoc)}%"></i></div>${zielSaeule(p)}</li></ol>
     <details id="freiAlle"><summary id="freiTitel"></summary><div id="freiListe"></div></details>
     <a class="knopf" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&travelmode=driving${p.von.ich ? "" : `&origin=${p.von.lat},${p.von.lon}`}&destination=${p.nach.lat},${p.nach.lon}${zwischen ? "&waypoints=" + encodeURIComponent(zwischen) : ""}">Ganze Route in Google Maps</a>
     ${p.stopps.length ? `<p class="leise"><small>Google Maps kennt deine Ladezeit nicht. Zur Ankunftszeit dort kommen rund ${dauer(p.ladeMin)} für ${p.stopps.length === 1 ? "den Ladestopp" : "die Ladestopps"} dazu.${p.stopps.length > 3 ? " Im Handybrowser nimmt Google nur drei Zwischenziele an. Prüfe, ob alle Ladestopps da sind." : ""}</small></p>` : ""}
@@ -442,7 +455,8 @@ function zeigePlan() {
 async function livePlan() {
   const p = plan; if (!p) return; const ok = await belegungLaden(R.sts, R.kaesten); if (!ok || p !== plan) return;
   p.stopps.forEach((s, i) => { const neu = R.sts.find(x => x.id === s.st.id); if (!neu) return; s.st.live = neu.live; const e = document.querySelector(`[data-live="${i}"]`); if (e) e.innerHTML = platzBild(s.st); });
-  if (seite === "route") { maleHalte(); maleFreiListe(); }
+  if (p.nach.saeule) { const s = p.nach.saeule; if (await belegungLaden([s], [[s.lon - .01, s.lat - .006, s.lon + .01, s.lat + .006]], true) && p === plan && $("#zielLive")) $("#zielLive").innerHTML = platzBild(s); }
+  if (p === plan && seite === "route") { maleHalte(); maleFreiListe(); }
 }
 
 /* ---------- Ladekarten ---------- */
