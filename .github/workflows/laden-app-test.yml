@@ -40,7 +40,8 @@ jobs:
           sleep 15; tail -25 emulator.log; pgrep -f qemu-system > /dev/null || { echo "Testgerät startet nicht"; exit 1; }
       - name: App bauen
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq aapt apksigner zipalign dalvik-exchange python3-pil > /dev/null
+          NETZ="-o Acquire::http::Timeout=15 -o Acquire::Retries=4" # der Paketserver hängt manchmal
+          sudo apt-get $NETZ update -qq && sudo apt-get $NETZ install -y -qq aapt apksigner zipalign dalvik-exchange python3-pil > /dev/null
           keytool -genkeypair -keystore weg.p12 -storetype PKCS12 -storepass wegwerf -alias test -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Test"
           export SCHLUESSEL=$PWD/weg.p12 PASSWORT=wegwerf
           [ -f "$ANDROID_HOME/platforms/android-34/android.jar" ] && export ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
@@ -51,7 +52,7 @@ jobs:
         run: |
           timeout 120 adb wait-for-device || { tail -30 emulator.log; exit 1; }
           timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done' || { tail -30 emulator.log; exit 1; }
-          # Android 17 startet sein System kurz nach dem Hochfahren noch einmal neu: warten, bis es 15 Sekunden lang dasselbe bleibt
+          # Weitermachen, wenn das System 15 Sekunden lang dasselbe bleibt
           ruhig() { for i in $(seq 1 20); do a=$(adb shell pidof system_server); sleep 15; [ -n "$a" ] && [ "$a" = "$(adb shell pidof system_server)" ] && adb shell pm path android > /dev/null 2>&1 && return 0; done; return 1; }
           ruhig || { tail -30 emulator.log; exit 1; }
           for x in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $x 0 || true; done

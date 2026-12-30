@@ -54,11 +54,16 @@ async function autoAnzeige(groesse) { // zweiter Bildschirm wie im Auto
   return anzeige = +await warte("zweite Anzeige", () => [...sh("dumpsys display").matchAll(/mDisplayId=(\d+)/g)].map(m => +m[1]).filter(Boolean).sort((a, b) => b - a)[0]);
 }
 let n = 0, schlecht = 0;
-async function pruefe(was, f) { n++; const t = Date.now(); try { const x = await f(); console.log(`ok ${n} ${was}${x ? ": " + x : ""} (${Math.round((Date.now() - t) / 1000)} s)`); } catch (e) { schlecht++; console.log(`FEHLER ${n} ${was}: ${e.message.slice(0, 1400)}`); try { bild("fehler-" + n); console.log("  App beendet: " + (ende().join(", ") || "nie") + "\n" + protokoll()); } catch {} } }
+async function pruefe(was, f) { n++; if (n > (+process.env.NUR || 99)) return; const t = Date.now(); try { const x = await f(); console.log(`ok ${n} ${was}${x ? ": " + x : ""} (${Math.round((Date.now() - t) / 1000)} s)`); } catch (e) { schlecht++; console.log(`FEHLER ${n} ${was}: ${e.message.slice(0, 6000)}`); try { bild("fehler-" + n); console.log("  App beendet: " + (ende().join(", ") || "nie") + "\n" + protokoll()); } catch {} } }
 
 const ende = () => [...sh(`dumpsys activity exit-info ${PAKET}`).matchAll(/process=de\.buzzlaedt\.app reason=\d+ \(([^)]*)\)(?: subreason=\d+ \(([^)]*)\))?/g)].map(m => m[1] + (m[2] && m[2] !== "UNKNOWN" ? "/" + m[2] : "")); // warum Android die App beendet hat
 const protokoll = () => sh("logcat -d -t 3000 -v time").split("\n").filter(z => /buzzlaedt|lowmemorykiller|Fatal signal|Renderer process/.test(z) && !/adbd|CompatChange|InputDispatcher|shared_image/.test(z)).slice(-14).map(z => "    " + z.slice(6, 230)).join("\n");
 
+async function ortLage() { // warum der Standort fehlt: Rechte, Anmeldung beim System und ein eigener Versuch der Seite
+  const rechte = [...sh(`dumpsys package ${PAKET}`).matchAll(/ACCESS_(FINE|COARSE)_LOCATION: granted=(\w+)/g)].map(m => m[1] + " " + m[2]).join(", "), system = sh("dumpsys location").split("\n").filter(z => /buzzlaedt|last location=|location mode|GMS|enabled=/.test(z)).slice(0, 40).map(z => "    " + z.trim().slice(0, 220)).join("\n");
+  const seite = await js("(async()=>{const t=performance.now(),s=()=>((performance.now()-t)/1000).toFixed(1)+' s',r=(await navigator.permissions.query({name:'geolocation'})).state,v=o=>new Promise(f=>navigator.geolocation.getCurrentPosition(p=>f('ok '+s()+' ±'+Math.round(p.coords.accuracy)),e=>f('Fehler '+e.code+' '+e.message+' '+s()),o));return r+'; genau: '+await v({enableHighAccuracy:true,timeout:6000,maximumAge:0})+'; grob: '+await v({enableHighAccuracy:false,timeout:6000,maximumAge:0})})()").catch(e => e.message);
+  return `Rechte: ${rechte}; Seite: ${seite}\n${system}`;
+}
 async function tagNacht(name) { // wie am Abend: hell und dunkel wechseln, ohne dass die Seite neu lädt
   await js("window.marke=7");
   try {
@@ -82,13 +87,13 @@ await pruefe("Funkloch beim ersten Start: Fehlerseite, danach geht es weiter", a
   adb("reverse", "tcp:8000", "tcp:8000"); await tippe("a"); await warte("Seite", () => js("!!document.querySelector('#leiste button[aria-current]')"));
 });
 await pruefe("Standort: Android fragt auf dem Handy nach, danach steht er auf der Karte", async () => {
-  await warte("Nachfrage", () => /GrantPermissions/.test(oben(0))); bild("02-standortfrage");
-  await pause(16000); // die Frage in Ruhe lesen: Der Standort muss danach trotzdem noch ankommen
+  await warte("Nachfrage", () => /GrantPermissions/.test(oben(0)));
+  await pause(16000); bild("02-standortfrage"); // die Frage in Ruhe lesen: Der Standort muss danach trotzdem noch ankommen
   await warte("Freigabe", async () => { // zu frühe Tipps verwirft Android, deshalb so lange, bis die Frage weg ist
     sh("uiautomator dump /sdcard/x.xml"); const m = sh("cat /sdcard/x.xml").match(/permission_allow_foreground_only_button"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]/);
     if (m) sh(`input tap ${(+m[1] + +m[3]) / 2 | 0} ${(+m[2] + +m[4]) / 2 | 0}`); await pause(1500); return !/GrantPermissions/.test(oben(0));
   });
-  await warte("Karte am Standort", () => js("Math.abs((JSON.parse(localStorage.laden||'{}').blick||[0])[0]-51.3127)<.05")); const z = await warte("Säulen mit Preis", () => js("document.querySelectorAll('.pin').length"), 45000); await pause(2500); bild("03-handy"); return z + " Säulen auf der Karte, Ortung: " + (sh("dumpsys location").match(/\S+ provider \+registration[^\n]*buzzlaedt[^\n]*/)?.[0].slice(0, 130) || "?");
+  const t = Date.now(); await warte("Karte am Standort", () => js("Math.abs((JSON.parse(localStorage.laden||'{}').blick||[0])[0]-51.3127)<.05")).catch(async e => { throw new Error(e.message + " " + await ortLage()); }); const s = ((Date.now() - t) / 1000).toFixed(1), z = await warte("Säulen mit Preis", () => js("document.querySelectorAll('.pin').length"), 45000); await pause(2500); bild("03-handy"); return s + " s nach der Freigabe, " + z + " Säulen auf der Karte, Ortung: " + (sh("dumpsys location").match(/\S+ provider \+registration[^\n]*buzzlaedt[^\n]*/)?.[0].slice(0, 130) || "?");
 });
 await pruefe("Auf dem Handy sieht die Seite aus wie im Browser", async () => { const r = await js("({bord:window.BORD,klasse:document.documentElement.className,breite:innerWidth,app:/BuzzLaedtApp/.test(navigator.userAgent)})"); assert.equal(r.bord, false); assert.equal(r.klasse, ""); assert.ok(r.app && r.breite < 500); return `Breite ${r.breite}`; });
 await pruefe("Nachtansicht auf dem Handy schaltet um", () => tagNacht("08-handy-nacht"));
