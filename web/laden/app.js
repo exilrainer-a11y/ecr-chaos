@@ -2,6 +2,7 @@ import { TARIFE, STAND, BETREIBER, OHNE_ROAMING } from "./tarife.js";
 import * as K from "./kern.js";
 import * as HA from "./ha.js";
 import { AUTOS } from "./autos.js";
+import { VERSION, VOM } from "./version.js";
 
 const $ = s => document.querySelector(s), inhalt = $("#inhalt"), blatt = $("#blatt");
 const h = t => String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -187,6 +188,7 @@ const umwegText = s => s.umwegKm < .3 ? "kein Umweg" : `Umweg ${kmText(s.umwegKm
 const datumText = t => t.split("-").reverse().join(".");
 const navi = st => `https://www.google.com/maps/dir/?api=1&destination=${st.lat},${st.lon}&travelmode=driving`;
 function zeigeStation(st) {
+  if (blatt.classList.contains("klein")) setzeBlatt(seite === "route" ? "mitte" : "");
   offen = st; const a = art(st), preise = K.allePreise(aktive, st, a), best = preise[0];
   const tipp = K.allePreise(alleKarten().filter(k => !M.aktiv.includes(k.id)), st, a)[0], kwh = M.auto.akku * .6 / (1 - K.VERLUST);
   const offenJetzt = K.istOffen(st, new Date());
@@ -198,7 +200,7 @@ function zeigeStation(st) {
     ${OHNE_ROAMING.includes(st.op) ? "" : aktive.filter(k => k.nurApp && !preise.some(p => p.karte.id === k.id)).map(k => `<div class="zeile">${chip()}<div><strong>${h(k.name)}</strong><small>Preis je Säule, nur in der App zu sehen</small></div></div>`).join("")}
     ${tipp && (!best || tipp.rang < best.rang - .005) ? `<p class="meldung">Günstiger ginge es mit <b>${h(tipp.karte.name)}</b>: ${K.preisText(tipp.preis)} €/kWh${tipp.karte.gebuehr ? ", dafür " + euro(tipp.karte.gebuehr) + " im Monat" : ", ohne Grundgebühr"}${tipp.karte.hinweis ? " (" + h(tipp.karte.hinweis) + ")" : ""}.</p>` : ""}
     <a class="knopf" href="${navi(st)}" target="_blank" rel="noopener">Hierhin navigieren</a>`;
-  inhalt.scrollTop = 0; $("#zu").onclick = () => { offen = null; if (seite === "route") zeigeRoute(); else zeichne(); }; if (seite === "karte") zeichne();
+  inhalt.scrollTop = 0; $("#zu").onclick = () => { offen = null; if (seite === "route") { zeigeRoute(); if (R.nachholen) rechne(false, !!R.unterwegs); } else zeichne(); }; if (seite === "karte") zeichne();
 }
 
 /* ---------- Route ---------- */
@@ -307,7 +309,7 @@ async function abHier() {
 let lauf = 0;
 const neuRechnen = () => { if (plan || R.key || $("#los")?.disabled) rechne(false, !!R.unterwegs); }; // sobald einmal gesucht wurde, wirkt jede Änderung sofort
 async function rechne(springen = true, unterwegs = false) {
-  R.unterwegs = unterwegs; const nr = ++lauf, knopf = $("#los"), sag = t => { if (nr !== lauf || !$("#erg")) return; if (!springen && plan) $("#erg").classList.add("rechnet"); else $("#erg").innerHTML = `<p class="meldung">${t}</p>`; };
+  R.unterwegs = unterwegs; R.nachholen = false; const nr = ++lauf, knopf = $("#los"), sag = t => { if (nr !== lauf || !$("#erg")) return; if (!springen && plan) $("#erg").classList.add("rechnet"); else $("#erg").innerHTML = `<p class="meldung">${t}</p>`; };
   for (const k of ["ziel", "reserve", "maxSoc", "aufschlag"]) { const n = $("#p-" + k).valueAsNumber; if (n >= 0) M.plan[k] = n; }
   const feld = $("#p-soc"), n = feld.valueAsNumber; if (feld.value !== feld.defaultValue && n > 0 && n <= 100) { setzeAkku(n); feld.defaultValue = feld.value; }
   const soc = akkuJetzt(); merke();
@@ -333,7 +335,7 @@ async function rechne(springen = true, unterwegs = false) {
     if (R.liveKey !== key || Date.now() - R.liveUm > 6e4) { R.liveKey = key; R.liveUm = Date.now(); R.liveOk = null; const p = R.live = belegungLaden(R.sts, R.kaesten).then(ok => { if (R.live === p) { R.liveOk = ok; if (!ok) R.liveUm = 0; } return ok; }); }
     // Der Dienst braucht manchmal über 20 Sekunden: nach 6 Sekunden ohne ihn planen und nachbessern, sobald er da ist
     const frage = R.live, spaet = R.liveOk == null && !await Promise.race([frage.then(() => true), new Promise(f => setTimeout(f, 6000))]), liveOk = !!R.liveOk;
-    if (spaet) frage.then(ok => { if (nr === lauf && seite === "route" && R.live === frage) { if (ok) rechne(false, unterwegs); else if (plan) { plan.spaet = false; zeigeRoute(); } } });
+    if (spaet) frage.then(ok => { if (nr === lauf && seite === "route" && R.live === frage) { if (ok && !$("#rf")) R.nachholen = true; else if (ok) rechne(false, unterwegs); else if (plan) { plan.spaet = false; if ($("#rf")) zeigeRoute(); } } });
     sag("Günstigste Ladestopps werden ausgewählt …");
     const start = R.ab || new Date(), o = { strecke: R.laenge, akku: M.auto.akku, zehn80: zehn80(), soc, verbrauch: M.auto.verbrauch * (1 + M.plan.aufschlag / 100), reserve: M.plan.reserve, ziel: M.plan.ziel, maxSoc: Math.max(50, Math.min(100, M.plan.maxSoc)), stundenwert: M.plan.modus };
     const tempo = R.r.duration / 60 / R.laenge, zu = new Set(), besetzt = new Map(), echt = o.verbrauch;
@@ -373,18 +375,22 @@ async function rechne(springen = true, unterwegs = false) {
     erg.stopps.forEach(s => { const o = R.sts.find(x => x.id === s.st.id); s.st.umwegKm = o.umwegKm; s.st.umwegMin = o.umwegMin; });
     const drin = new Set(erg.stopps.map(s => s.st.id));
     erg.stopps.forEach(s => { s.alt = R.sts.filter(x => !drin.has(x.id) && !zu.has(x.id) && Math.abs(x.km - s.st.km) < 20 && K.istOffen(x, s.ankunft)).map(x => ({ ...x, preis: K.allePreise(aktive, x, "dc", start)[0] })).filter(x => x.preis).sort((a, b) => blockiert(a) - blockiert(b) || a.preis.rang - b.preis.rang || a.off - b.off).slice(0, 3); });
-    plan = Object.assign(erg, { liveOk, spaet: spaet && R.liveOk == null, gemieden: egal ? [] : [...besetzt.values()], startSoc: soc, start, voller, knapp, unterwegs, von: R.start, nach: R.ziel }); blatt.classList.add("gross"); if (seite === "route") { const oben = inhalt.scrollTop; zeigeRoute(); inhalt.scrollTop = oben; if (springen) $("#erg").scrollIntoView({ block: "start" }); maleRoute(); }
+    plan = Object.assign(erg, { liveOk, spaet: spaet && R.liveOk == null, gemieden: egal ? [] : [...besetzt.values()], startSoc: soc, start, voller, knapp, unterwegs, von: R.start, nach: R.ziel }); if (seite === "route") { if (springen) setzeBlatt("mitte"); const oben = inhalt.scrollTop; if (springen || $("#rf")) zeigeRoute(); inhalt.scrollTop = oben; if (springen) $("#erg").scrollIntoView({ block: "start" }); maleRoute(springen || !blatt.classList.contains("klein")); }
   } catch (e) { if (nr === lauf) { plan = null; weg.clearLayers(); if (seite === "route") zeigeRoute(e.message); } }
   finally { if (nr === lauf && $("#los")) $("#los").disabled = false; }
 }
 let halte;
 const maleHalte = () => { halte.clearLayers(); plan.stopps.forEach((s, i) => pin(s.st, `${i + 1} · ${s.st.preis.geschaetzt ? "?" : preisZahl(s.st.preis)}`, "halt", 0, liveKurz(s.st)).on("click", () => zeigeStation(s.st)).addTo(halte)); };
-function maleRoute() {
+function maleRoute(einpassen = true) { // wer die Karte gerade groß ansieht, behält seinen Ausschnitt
   weg.clearLayers(); saeulen.clearLayers(); hinweis(""); if (!plan) return;
   const l = L.polyline(plan.linie.map(p => [p[1], p[0]]), { color: "#0b7fa3", weight: 6, opacity: .85 }).addTo(weg);
   halte = L.layerGroup().addTo(weg); maleHalte();
   L.circleMarker([plan.nach.lat, plan.nach.lon], { radius: 8, color: "#fff", weight: 3, fillColor: "#0b4a5a", fillOpacity: 1 }).addTo(weg);
-  karte.fitBounds(l.getBounds(), { paddingTopLeft: [40, 40], paddingBottomRight: [40, 40] });
+  linie = l; if (einpassen) passeEin();
+}
+let linie = null;
+function passeEin() {
+  if (plan && linie) karte.fitBounds(linie.getBounds(), { paddingTopLeft: [40, 40], paddingBottomRight: [40, 40] });
 }
 function zeigePlan() {
   const p = plan, tagAnders = p.ankunft.toDateString() !== p.start.toDateString();
@@ -459,7 +465,7 @@ function bearbeite(k) {
 /* ---------- Mein Buzz ---------- */
 let haVorschlag = (() => { try { const m = location.hash.match(/^#ha=(.+)$/); return m ? HA.saubereUrl(decodeURIComponent(m[1])) : ""; } catch { return ""; } })(); // aus einem Familienlink, nur vorausgefüllt
 let haFehler = "", haLaeuft = false, states = [];
-const BUZZ = soc => `<svg class="buzz" viewBox="0 0 420 200" role="img" aria-label="ID. Buzz, Akku ${soc} Prozent"><ellipse cx="208" cy="182" rx="180" ry="8" fill="#000" opacity=".15"/><path d="M26 160V82c0-38 20-60 58-60h196c34 0 56 12 74 40l28 42c10 14 12 30 12 44v12z" fill="#f7f9f9" stroke="#b9c8cc" stroke-width="2"/><path d="M26 98h352l4 6c10 14 12 30 12 44 0 14-8 20-20 20H46c-13 0-20-7-20-20z" fill="#f3c21b"/><path d="M26 98h352l4 6H26z" fill="#fff" opacity=".7"/><path d="M42 88V80c0-26 12-42 36-42h38v50zM126 38h84v50h-84zM220 38h58c24 0 40 8 54 28l15 22H220z" fill="#12404d"/><path d="M290 40l-26 48h-14l26-49zM170 38l-26 50h-12l26-50z" fill="#fff" opacity=".18"/><path d="M121 38v124M215 38v124" stroke="#000" stroke-opacity=".18" stroke-width="2"/><path d="M188 108h16M282 108h16" stroke="#8a6b00" stroke-width="4" stroke-linecap="round"/><path d="M372 122l18 4c3 6 4 12 4 16h-16c-6 0-9-6-6-20z" fill="#fff"/><path d="M26 112h9v22h-9z" fill="#c8331f"/><rect x="126" y="142" width="164" height="18" rx="5" fill="#0f2a33"/><rect x="129" y="145" width="${158 * Math.max(0, Math.min(100, soc)) / 100}" height="12" rx="3" fill="${soc < 20 ? "#e2553b" : "#38c172"}"/><g fill="#17262b" stroke="#dfe7e9" stroke-width="7"><circle cx="88" cy="162" r="25"/><circle cx="330" cy="162" r="25"/></g><g fill="#dfe7e9"><circle cx="88" cy="162" r="9"/><circle cx="330" cy="162" r="9"/></g></svg>`;
+const BUZZ = soc => `<svg class="buzz" viewBox="0 0 420 200" role="img" aria-label="ID. Buzz, Akku ${soc} Prozent"><ellipse cx="208" cy="182" rx="180" ry="8" fill="#000" opacity=".15"/><path d="M26 160V82c0-38 20-60 58-60h196c34 0 56 12 74 40l28 42c10 14 12 30 12 44v12z" fill="#f7f9f9" stroke="#b9c8cc" stroke-width="2"/><path d="M26 98h352l4 6c10 14 12 30 12 44 0 14-8 20-20 20H46c-13 0-20-7-20-20z" fill="#1d3f7a"/><path d="M26 98h352l4 6H26z" fill="#fff" opacity=".7"/><path d="M42 88V80c0-26 12-42 36-42h38v50zM126 38h84v50h-84zM220 38h58c24 0 40 8 54 28l15 22H220z" fill="#12404d"/><path d="M290 40l-26 48h-14l26-49zM170 38l-26 50h-12l26-50z" fill="#fff" opacity=".18"/><path d="M121 38v124M215 38v124" stroke="#000" stroke-opacity=".18" stroke-width="2"/><path d="M188 108h16M282 108h16" stroke="#a9c3ee" stroke-width="4" stroke-linecap="round"/><path d="M372 122l18 4c3 6 4 12 4 16h-16c-6 0-9-6-6-20z" fill="#fff"/><path d="M26 112h9v22h-9z" fill="#c8331f"/><rect x="126" y="142" width="164" height="18" rx="5" fill="#0f2a33"/><rect x="129" y="145" width="${158 * Math.max(0, Math.min(100, soc)) / 100}" height="12" rx="3" fill="${soc < 20 ? "#e2553b" : "#38c172"}"/><g fill="#17262b" stroke="#dfe7e9" stroke-width="7"><circle cx="88" cy="162" r="25"/><circle cx="330" cy="162" r="25"/></g><g fill="#dfe7e9"><circle cx="88" cy="162" r="9"/><circle cx="330" cy="162" r="9"/></g></svg>`;
 function zeigeAuto() {
   const werte = [["soc", "Akkustand (%)", 1, 100], ["verbrauch", "Verbrauch (kWh/100 km)", 10, 60], ...(istBuzz() ? [] : [["akku", "Akku nutzbar (kWh)", 15, 150], ["zehn80", "Laden 10 auf 80 % (Min.)", 10, 120]])];
   const a = { ...M.auto, soc: akkuJetzt() }, ha = haAktiv();
@@ -470,6 +476,7 @@ function zeigeAuto() {
       ${istBuzz() ? `<button class="knopf zweit" id="teilen">Für die Familie freigeben</button><p class="leise" id="teilText"><small>Schickt einen Link mit der Adresse deines Home Assistant. Anmelden muss sich jeder mit seinem eigenen Benutzer.</small></p>` : ""}<button class="knopf zweit" id="trennen">Verbindung trennen</button>`
     : `<h2>Mit Home Assistant verbinden</h2><p>${istBuzz() ? "Akkustand und Verbrauch kommen dann automatisch vom Buzz." : "Den Sensor für den Akkustand wählst du nach dem Anmelden selbst aus."} Du meldest dich auf deiner eigenen Home-Assistant-Seite an.</p><form id="hf" novalidate><label>Adresse deines Home Assistant<input id="haUrl" type="url" inputmode="url" placeholder="https://…" autocomplete="url" value="${h(haVorschlag)}"></label><button class="knopf">Verbinden</button></form>`}
     ${ha && istBuzz() ? "" : `<h2>${M.ha ? "Werte von Hand" : "Oder von Hand"}</h2><div class="paar">${werte.map(([k, t]) => `<label>${t}<input type="number" step="any" id="a-${k}" value="${k === "zehn80" ? zehn80() : a[k]}"></label>`).join("")}</div>${istBuzz() ? "" : `<p class="leise"><small>Akku, Verbrauch und Ladezeit sind Richtwerte. Trag ein, was dein Auto wirklich anzeigt, dann passt der Plan besser.</small></p>`}`}`;
+  inhalt.insertAdjacentHTML("beforeend", `<p class="leise" id="version"><small>Buzz lädt, Version ${VERSION} vom ${datumText(VOM)}. Preise Stand ${datumText(STAND)}.</small></p>`);
   $("#wagen").onchange = e => waehleAuto(e.target.value);
   if (M.ha) {
     $("#frisch").onclick = liesAuto; $("#haSoc").onchange = e => { M.haSoc = e.target.value; merke(); liesAuto(); };
@@ -502,13 +509,28 @@ async function liesAuto() {
 }
 
 /* ---------- Seiten ---------- */
+function setzeBlatt(k) { // Größe des unteren Felds; die Karte füllt immer den Rest
+  const vorher = blatt.className; blatt.className = k; if (k !== "voll") document.body.dataset.blatt = k;
+  const kn = $("#kartegross"), klein = k === "klein"; kn.hidden = seite !== "route"; kn.setAttribute("aria-label", klein ? "Karte verkleinern" : "Karte vergrößern"); kn.setAttribute("aria-pressed", klein);
+  $("#griff").dataset.text = seite === "route" ? "Ladeplan anzeigen" : "Liste anzeigen";
+  if (k !== "voll" && k !== vorher) { karte.invalidateSize({ pan: false }); if (seite === "route" && plan) passeEin(); }
+}
 function wechsle(s) {
   seite = s; offen = null; document.querySelectorAll("#leiste button").forEach(b => b.dataset.seite === s ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
-  blatt.className = s === "tarife" || s === "auto" ? "voll" : s === "route" ? "gross" : ""; inhalt.scrollTop = 0; $("#oben").hidden = s === "route" || (blatt.classList.contains("voll") && innerWidth < 900);
+  setzeBlatt(s === "tarife" || s === "auto" ? "voll" : s === "route" ? (plan ? "mitte" : "gross") : ""); inhalt.scrollTop = 0; $("#oben").hidden = s === "route" || (blatt.classList.contains("voll") && innerWidth < 900);
   if (s === "route") { zeigeRoute(); if (plan) maleRoute(); } else { weg.clearLayers(); if (s === "karte") { zeigeListe(); aktualisiere(); } else if (s === "tarife") zeigeTarife(); else { zeigeAuto(); liesAuto(); } }
 }
 document.querySelectorAll("#leiste button").forEach(b => b.onclick = () => wechsle(b.dataset.seite));
-$("#griff").onclick = () => blatt.classList.toggle("gross");
+// Unteres Feld ziehen: rastet auf klein (fast nur Karte), mittel oder groß ein. Antippen schaltet weiter.
+{ const griff = $("#griff"); let von = null, zug = false;
+  const mitte = () => seite === "route" ? "mitte" : "", jetzt = () => blatt.className;
+  griff.onpointerdown = e => { von = { y: e.clientY, h: blatt.offsetHeight }; zug = false; griff.setPointerCapture(e.pointerId); };
+  griff.onpointermove = e => { if (!von || !zug && Math.abs(e.clientY - von.y) < 6) return; zug = true; blatt.style.transition = "none"; blatt.style.height = Math.max(52, Math.min(innerHeight * .8, von.h + von.y - e.clientY)) + "px"; };
+  griff.onpointerup = griff.onpointercancel = () => {
+    if (zug) { const a = blatt.offsetHeight / innerHeight, m = seite === "route" ? .5 : .38; blatt.style.transition = blatt.style.height = ""; setzeBlatt(a < m / 2 + .04 ? "klein" : a < (m + .72) / 2 ? mitte() : "gross"); }
+    von = null; };
+  griff.onclick = () => { if (zug) { zug = false; return; } setzeBlatt(jetzt() === mitte() ? "gross" : mitte()); };
+  $("#kartegross").onclick = () => setzeBlatt(jetzt() === "klein" ? mitte() : "klein"); }
 $("#filter").outerHTML = wahl("filter", [[0, "Alle"], [50, "ab 50 kW"], [150, "ab 150 kW"]], M.minKw);
 $("#filter").insertAdjacentHTML("afterend", `<button id="nurFrei" type="button" aria-pressed="${M.nurFrei}">Nur freie</button>`);
 $("#nurFrei").onclick = e => { M.nurFrei = !M.nurFrei; e.currentTarget.setAttribute("aria-pressed", M.nurFrei); merke(); offen = null; zeichne(); };
