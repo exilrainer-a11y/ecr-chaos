@@ -190,18 +190,22 @@ function kurve(soc) {
   return 8;
 }
 const zeitTab = new Map();
-export function ladeMinuten(von, bis, kw, akku) { // Prozentwerte
-  const key = Math.min(kw, 175) + "|" + akku;
+// zehn80: Minuten von 10 auf 80 % bei anderen Autos; ohne Angabe gilt die Kurve des Buzz.
+// Die Form der Kurve bleibt gleich, ihre Höhe wird so gestreckt, dass die Ladezeit des Autos stimmt.
+let buzzZeit = 0;
+const streckung = (akku, zehn80) => { if (!zehn80) return 1; if (!buzzZeit) for (let s = 10; s < 80; s++) buzzZeit += .6 * 77 / kurve(s + .5); return buzzZeit * akku / 77 / zehn80; };
+export function ladeMinuten(von, bis, kw, akku, zehn80) { // Prozentwerte
+  const f = streckung(akku, zehn80), key = [Math.min(kw, 400), akku, zehn80].join("|");
   let t = zeitTab.get(key);
-  if (!t) { t = [0]; for (let s = 0; s < 100; s++) t.push(t[s] + akku / 100 / Math.min(kw * .95, kurve(s + .5)) * 60); zeitTab.set(key, t); }
+  if (!t) { t = [0]; for (let s = 0; s < 100; s++) t.push(t[s] + akku / 100 / Math.min(kw * .95, kurve(s + .5) * f) * 60); zeitTab.set(key, t); }
   const g = x => { x = Math.max(0, Math.min(100, x)); const i = Math.floor(x); return i >= 100 ? t[100] : t[i] + (x - i) * (t[i + 1] - t[i]); };
   return Math.max(0, g(bis) - g(von));
 }
 export const VERLUST = .06;     // Ladeverlust an DC-Säulen, wird mitbezahlt
 export const STOPP_MIN = 7;            // Einparken, anstecken, freischalten
 export const MIN_LADUNG = 15;     // Prozentpunkte: kürzere Halte lohnen den Aufwand nicht
-export function ladeKosten(st, von, bis, akku) {
-  const kwh = (bis - von) / 100 * akku / (1 - VERLUST), min = ladeMinuten(von, bis, st.dc, akku);
+export function ladeKosten(st, von, bis, akku, zehn80) {
+  const kwh = (bis - von) / 100 * akku / (1 - VERLUST), min = ladeMinuten(von, bis, st.dc, akku, zehn80);
   const b = st.preis.block; // Blockiergebühr zählt nur, soweit sie in die Ladezeit fällt
   return { kwh, min, euro: kwh * st.preis.rang + (st.preis.start || 0) + (b ? Math.max(0, min + 5 - b[1]) * b[0] : 0) };
 }
@@ -214,7 +218,7 @@ export function kandidaten(sts, o) {
   const breite = Math.max(8, o.strecke / 70), faecher = new Map();
   for (const s of sts) {
     const umwegKm = s.umwegKm ?? s.off * 2.6 + .4, umwegMin = s.umwegMin ?? umwegKm * 1.2;
-    const wert = s.preis.rang * 35 + o.stundenwert * (umwegMin + ladeMinuten(20, 65, s.dc, o.akku)) / 60 + umwegKm * o.verbrauch / 100 * s.preis.rang;
+    const wert = s.preis.rang * 35 + o.stundenwert * (umwegMin + ladeMinuten(20, 65, s.dc, o.akku, o.zehn80)) / 60 + umwegKm * o.verbrauch / 100 * s.preis.rang;
     const f = Math.floor(s.km / breite); (faecher.get(f) || faecher.set(f, []).get(f)).push({ ...s, umwegKm, umwegMin, wert });
   }
   return [...faecher.values()].flatMap(l => l.sort((a, b) => a.wert - b.wert).slice(0, 4)).sort((a, b) => a.km - b.km);
@@ -231,7 +235,7 @@ export function plane(sts, o) {
     const stufen = new Set([zumZiel]); for (let t = Math.ceil((soc + MIN_LADUNG) / 5) * 5; t <= o.maxSoc; t += 5) stufen.add(t);
     for (const t of stufen) {
       if (t <= soc || t > o.maxSoc) continue;
-      const l = ladeKosten(s, soc, t, o.akku);
+      const l = ladeKosten(s, soc, t, o.akku, o.zehn80);
       const hier = l.euro + o.stundenwert * (l.min + STOPP_MIN + s.umwegMin) / 60;
       if (best && hier >= best.wert) continue;
       if (t >= zumZiel) { if (!best || hier < best.wert) best = { wert: hier, t, j: -1 }; continue; }
@@ -256,7 +260,7 @@ export function plane(sts, o) {
   if (!best) return null;
   const stopps = []; let { j, an } = best;
   while (j >= 0) {
-    const w = ab(j, an), s = k[j]; stopps.push({ st: s, von: an, bis: w.t, ...ladeKosten(s, an, w.t, o.akku) });
+    const w = ab(j, an), s = k[j]; stopps.push({ st: s, von: an, bis: w.t, ...ladeKosten(s, an, w.t, o.akku, o.zehn80) });
     if (w.j < 0) return { stopps, wert: best.wert, ankunft: Math.floor(w.t - bedarf(s.km, s.umwegKm, o.strecke, 0)) };
     an = Math.floor(w.t - bedarf(s.km, s.umwegKm, k[w.j].km, k[w.j].umwegKm)); j = w.j;
   }
@@ -266,7 +270,7 @@ export function nachrechnen(plan, etappen, o, start) {
   let soc = o.soc, zeit = +start, tief = 100; const stopps = [];
   plan.stopps.forEach((s, i) => {
     const an = soc - etappen[i].km * o.verbrauch / o.akku; tief = Math.min(tief, an); zeit += etappen[i].min * 6e4;
-    const l = ladeKosten(s.st, Math.max(0, an), Math.max(an, s.bis), o.akku), ankunft = new Date(zeit);
+    const l = ladeKosten(s.st, Math.max(0, an), Math.max(an, s.bis), o.akku, o.zehn80), ankunft = new Date(zeit);
     zeit += (l.min + STOPP_MIN) * 6e4; stopps.push({ ...s, ...l, von: an, bis: Math.max(an, s.bis), ankunft, abfahrt: new Date(zeit) }); soc = Math.max(an, s.bis);
   });
   const e = etappen[etappen.length - 1]; zeit += e.min * 6e4; soc -= e.km * o.verbrauch / o.akku;

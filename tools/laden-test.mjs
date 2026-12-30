@@ -89,3 +89,9 @@ test("Verspätete Quellen gelten nicht als live, geteilte Standorte zeigen dense
   K.belege([a, b], f, { a: "2026-12-27T11:52:00Z" }, jetzt); assert.equal(K.belegung(a), null); assert.ok(a.live.alt); assert.equal(a.live.zeit, "2026-12-27T11:52:00.000Z");
   K.belege([a], Array.from({ length: 20 }, () => f[0]), {}, jetzt); assert.equal(K.belegung(a), null); // Quellenliste nicht erreichbar
 });
+
+test("Andere Autos: Ladezeit 10–80 % trifft den Richtwert, langsame Säule bremst", async () => {
+  const { AUTOS } = await import("../web/laden/autos.js");
+  assert.equal(new Set(AUTOS.map(a => a.id)).size, AUTOS.length);
+  for (const a of AUTOS.filter(a => a.min)) { const m = K.ladeMinuten(10, 80, 400, a.akku, a.min); assert.ok(Math.abs(m - a.min) < 1, a.name + " " + m); assert.ok(K.ladeMinuten(10, 80, 50, a.akku, a.min) >= m); }
+});

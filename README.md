@@ -16,6 +16,7 @@ Eigene App neben dem Spiel, erreichbar unter `<Pages-Adresse>/laden/`: Landkarte
 der eigenen Ladekarten und Ladeplanung für den ID. Buzz mit Akkustand aus Home Assistant.
 
 - **Preise pflegen:** `web/laden/tarife.js` (Preise, Betreiber, `STAND` anpassen)
+- **Autos:** `web/laden/autos.js` (Akku, Verbrauch, Ladezeit; in der App änderbar)
 - **Rechenkern:** `web/laden/kern.js`, Tests mit `node --test tools/laden-test.mjs`
 - **Daten:** Säulen aus dem Register der Bundesnetzagentur (über Esri Deutschland, CC BY 4.0, nur Deutschland),
   Belegung von MobiData BW (Live-Meldungen der Betreiber, bundesweit, aber nicht für jede Säule),

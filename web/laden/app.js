@@ -1,6 +1,7 @@
 import { TARIFE, STAND, BETREIBER, OHNE_ROAMING } from "./tarife.js";
 import * as K from "./kern.js";
 import * as HA from "./ha.js";
+import { AUTOS } from "./autos.js";
 
 const $ = s => document.querySelector(s), inhalt = $("#inhalt"), blatt = $("#blatt");
 const h = t => String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -10,7 +11,7 @@ const dauer = m => m < 60 ? Math.round(m) + " Min." : Math.floor(Math.round(m) /
 
 /* ---------- Gespeichertes (nur auf diesem Gerät) ---------- */
 const M = Object.assign({ aktiv: ["adhoc", "enbw-s", "ewe", "adac", "electroverse"], eigene: [], aender: {}, minKw: 50, nurFrei: false, auto: { soc: 80, verbrauch: 24, akku: 77 }, ha: null, haSoc: "",
-  strecken: [], zuhause: null, hand: null, fahrt: null,
+  strecken: [], zuhause: null, hand: null, fahrt: null, autoId: "buzz", garage: {}, zehn80: null,
   plan: { reserve: 10, ziel: 15, maxSoc: 80, aufschlag: 10, modus: 10, minKw: 100 } }, JSON.parse(localStorage.getItem("laden") || "{}"));
 M.plan.maxWeg ??= 5; // km Luftlinie neben der Strecke
 // Direktlink auf einen Kartenausschnitt: #51.3127,9.4797,13
@@ -221,11 +222,23 @@ const MODI = [[2, "Günstig"], [10, "Ausgewogen"], [35, "Schnell"]];
 const wahl = (id, werte, akt) => `<div class="wahl" id="${id}" role="group">${werte.map(([w, t]) => `<button type="button" data-w="${w}" aria-pressed="${w === akt}">${t}</button>`).join("")}</div>`;
 const amWahl = (id, f) => $("#" + id).querySelectorAll("button").forEach(b => b.onclick = () => { $("#" + id).querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b)); f(+b.dataset.w); });
 const lokalZeit = d => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
+// Gewähltes Auto. Home Assistant zählt beim Buzz von selbst, bei anderen Autos erst mit gewähltem Sensor
+const auto = () => AUTOS.find(x => x.id === M.autoId) || AUTOS[0], istBuzz = () => auto().id === "buzz";
+const kurz = () => istBuzz() ? "Buzz" : "Auto", haAktiv = () => !!(M.ha && (istBuzz() || M.haSoc));
+const zehn80 = () => istBuzz() ? null : M.zehn80 || auto().min;
+function waehleAuto(id) { // jedes Auto behält seine eigenen Werte
+  if (id === auto().id) return;
+  M.garage[auto().id] = { auto: M.auto, haSoc: M.haSoc, zehn80: M.zehn80 };
+  M.autoId = id; const a = auto(), g = M.garage[id];
+  M.auto = g?.auto || { soc: 80, akku: a.akku, verbrauch: a.verbrauch }; M.haSoc = g?.haSoc || ""; M.zehn80 = g?.zehn80 || null; M.hand = null;
+  if (a.kw <= 60 && M.plan.minKw > 50) M.plan.minKw = 50; // mehr nutzt diesem Auto nichts
+  haFehler = ""; plan = null; R.key = null; lauf++; weg.clearLayers(); merke(); leisteAuto(); zeigeAuto(); liesAuto();
+}
 // Ein von Hand eingetragener Akkustand gilt, bis das Auto etwas Neueres meldet, höchstens 2 Stunden
-const handGilt = () => !!(M.ha && M.hand && Date.now() - M.hand.um < 72e5 && !(new Date(M.auto.zeit) > M.hand.um));
+const handGilt = () => !!(haAktiv() && M.hand && Date.now() - M.hand.um < 72e5 && !(new Date(M.auto.zeit) > M.hand.um));
 const akkuJetzt = () => handGilt() ? M.hand.soc : M.auto.soc;
-const setzeAkku = soc => { if (M.ha) M.hand = { soc, um: Date.now() }; else M.auto.soc = soc; merke(); leisteAuto(); };
-const autoZeile = () => `ID. Buzz mit <b>${akkuJetzt()} %</b>${handGilt() ? " (von Hand eingetragen)" : M.ha ? (M.auto.zeit ? " · Stand " + alter(M.auto.zeit) : "") : " (von Hand eingetragen)"}`;
+const setzeAkku = soc => { if (haAktiv()) M.hand = { soc, um: Date.now() }; else M.auto.soc = soc; merke(); leisteAuto(); };
+const autoZeile = () => `${istBuzz() ? "ID. Buzz" : h(auto().name)} mit <b>${akkuJetzt()} %</b>${handGilt() ? " (von Hand eingetragen)" : haAktiv() ? (M.auto.zeit ? " · Stand " + alter(M.auto.zeit) : "") : " (von Hand eingetragen)"}`;
 const alter = z => { const m = (Date.now() - new Date(z)) / 6e4; return !(m >= 0) ? "unbekannt" : m < 2 ? "gerade eben" : m < 90 ? `vor ${Math.round(m)} Min.` : m < 2880 ? `vor ${Math.round(m / 60)} Std.` : `vor ${Math.round(m / 1440)} Tagen`; };
 
 function zeigeRoute(meldung) {
@@ -280,14 +293,14 @@ async function abHier() {
   const ziel = fahrtziel(), knopf = $("#neuAb"); if (!ziel) return;
   knopf.disabled = true; $("#neuFrage").innerHTML = `<p class="meldung">Standort und Akkustand werden geholt …</p>`;
   const ort = standort(true).then(o => ({ o }), e => ({ e })); // läuft neben der Akkuabfrage
-  if (M.ha) await Promise.race([liesAuto(), new Promise(f => setTimeout(f, 8000))]);
+  if (haAktiv()) await Promise.race([liesAuto(), new Promise(f => setTimeout(f, 8000))]);
   const { o, e } = await ort; if (seite !== "route" || !$("#neuFrage")) return;
   if (e) { $("#neuAb").disabled = false; $("#neuFrage").innerHTML = `<p class="meldung fehler">${h(e.message)}</p>`; return; }
   const los = () => { R.start = { ...o, ich: true }; R.ziel = ziel; R.ab = null; plan = null; weg.clearLayers(); zeigeRoute(); rechne(true, true); };
-  if (M.ha && !haFehler && !handGilt() && Date.now() - new Date(M.auto.zeit) < 6e5) return los();
+  if (haAktiv() && !haFehler && !handGilt() && Date.now() - new Date(M.auto.zeit) < 6e5) return los();
   // Kein frischer Wert vom Auto: lieber einmal nachfragen als mit einem alten Akkustand planen
   $("#neuAb").disabled = false;
-  $("#neuFrage").innerHTML = `<form class="meldung" id="nf"><label style="margin-top:0">Wie viel Prozent zeigt der Buzz gerade?<input id="neuSoc" type="number" inputmode="numeric" min="1" max="100" required placeholder="Zuletzt ${akkuJetzt()} %${M.ha && !handGilt() && M.auto.zeit ? ", " + alter(M.auto.zeit) : ""}"></label><button class="knopf">Neu planen</button></form>`;
+  $("#neuFrage").innerHTML = `<form class="meldung" id="nf"><label style="margin-top:0">Wie viel Prozent zeigt ${istBuzz() ? "der Buzz" : "das Auto"} gerade?<input id="neuSoc" type="number" inputmode="numeric" min="1" max="100" required placeholder="Zuletzt ${akkuJetzt()} %${haAktiv() && !handGilt() && M.auto.zeit ? ", " + alter(M.auto.zeit) : ""}"></label><button class="knopf">Neu planen</button></form>`;
   $("#nf").onsubmit = ev => { ev.preventDefault(); setzeAkku($("#neuSoc").valueAsNumber); los(); };
   $("#neuSoc").focus();
 }
@@ -322,7 +335,7 @@ async function rechne(springen = true, unterwegs = false) {
     const frage = R.live, spaet = R.liveOk == null && !await Promise.race([frage.then(() => true), new Promise(f => setTimeout(f, 6000))]), liveOk = !!R.liveOk;
     if (spaet) frage.then(ok => { if (nr === lauf && seite === "route" && R.live === frage) { if (ok) rechne(false, unterwegs); else if (plan) { plan.spaet = false; zeigeRoute(); } } });
     sag("Günstigste Ladestopps werden ausgewählt …");
-    const start = R.ab || new Date(), o = { strecke: R.laenge, akku: M.auto.akku, soc, verbrauch: M.auto.verbrauch * (1 + M.plan.aufschlag / 100), reserve: M.plan.reserve, ziel: M.plan.ziel, maxSoc: Math.max(50, Math.min(100, M.plan.maxSoc)), stundenwert: M.plan.modus };
+    const start = R.ab || new Date(), o = { strecke: R.laenge, akku: M.auto.akku, zehn80: zehn80(), soc, verbrauch: M.auto.verbrauch * (1 + M.plan.aufschlag / 100), reserve: M.plan.reserve, ziel: M.plan.ziel, maxSoc: Math.max(50, Math.min(100, M.plan.maxSoc)), stundenwert: M.plan.modus };
     const tempo = R.r.duration / 60 / R.laenge, zu = new Set(), besetzt = new Map(), echt = o.verbrauch;
     // Unbekannte Preise mit dem mittleren Ad-hoc-Preis (Dezember 2026: 0,79 €) ansetzen, damit die Reise nicht an Lücken scheitert
     const preis = s => K.allePreise(aktive, s, "dc", start)[0] || { karte: { name: "Preis nicht bekannt" }, preis: .79, rang: .79, start: 0, block: null, geschaetzt: true };
@@ -444,34 +457,45 @@ function bearbeite(k) {
 }
 
 /* ---------- Mein Buzz ---------- */
+let haVorschlag = (() => { try { const m = location.hash.match(/^#ha=(.+)$/); return m ? HA.saubereUrl(decodeURIComponent(m[1])) : ""; } catch { return ""; } })(); // aus einem Familienlink, nur vorausgefüllt
 let haFehler = "", haLaeuft = false, states = [];
 const BUZZ = soc => `<svg class="buzz" viewBox="0 0 420 200" role="img" aria-label="ID. Buzz, Akku ${soc} Prozent"><ellipse cx="208" cy="182" rx="180" ry="8" fill="#000" opacity=".15"/><path d="M26 160V82c0-38 20-60 58-60h196c34 0 56 12 74 40l28 42c10 14 12 30 12 44v12z" fill="#f7f9f9" stroke="#b9c8cc" stroke-width="2"/><path d="M26 98h352l4 6c10 14 12 30 12 44 0 14-8 20-20 20H46c-13 0-20-7-20-20z" fill="#f3c21b"/><path d="M26 98h352l4 6H26z" fill="#fff" opacity=".7"/><path d="M42 88V80c0-26 12-42 36-42h38v50zM126 38h84v50h-84zM220 38h58c24 0 40 8 54 28l15 22H220z" fill="#12404d"/><path d="M290 40l-26 48h-14l26-49zM170 38l-26 50h-12l26-50z" fill="#fff" opacity=".18"/><path d="M121 38v124M215 38v124" stroke="#000" stroke-opacity=".18" stroke-width="2"/><path d="M188 108h16M282 108h16" stroke="#8a6b00" stroke-width="4" stroke-linecap="round"/><path d="M372 122l18 4c3 6 4 12 4 16h-16c-6 0-9-6-6-20z" fill="#fff"/><path d="M26 112h9v22h-9z" fill="#c8331f"/><rect x="126" y="142" width="164" height="18" rx="5" fill="#0f2a33"/><rect x="129" y="145" width="${158 * Math.max(0, Math.min(100, soc)) / 100}" height="12" rx="3" fill="${soc < 20 ? "#e2553b" : "#38c172"}"/><g fill="#17262b" stroke="#dfe7e9" stroke-width="7"><circle cx="88" cy="162" r="25"/><circle cx="330" cy="162" r="25"/></g><g fill="#dfe7e9"><circle cx="88" cy="162" r="9"/><circle cx="330" cy="162" r="9"/></g></svg>`;
 function zeigeAuto() {
-  const a = M.auto;
-  inhalt.innerHTML = `<h1>Mein Buzz</h1>${BUZZ(a.soc)}<div class="summe"><div><b>${a.soc} %</b><span>${M.ha && a.zeit ? "Stand " + alter(a.zeit) : "von Hand"}</span></div><div><b>${a.reichweite && M.ha ? a.reichweite : Math.round(a.soc / 100 * a.akku / a.verbrauch * 100)} km</b><span>Reichweite</span></div><div><b>${String(a.verbrauch).replace(".", ",")}</b><span>kWh je 100 km</span></div></div>
+  const werte = [["soc", "Akkustand (%)", 1, 100], ["verbrauch", "Verbrauch (kWh/100 km)", 10, 60], ...(istBuzz() ? [] : [["akku", "Akku nutzbar (kWh)", 15, 150], ["zehn80", "Laden 10 auf 80 % (Min.)", 10, 120]])];
+  const a = { ...M.auto, soc: akkuJetzt() }, ha = haAktiv();
+  inhalt.innerHTML = `<h1>Mein ${kurz()}</h1><label>Auto<select id="wagen">${AUTOS.map(x => `<option value="${x.id}" ${x.id === auto().id ? "selected" : ""}>${h(x.name)}</option>`).join("")}</select></label>${istBuzz() ? BUZZ(a.soc) : `<div class="akku gross"><i style="left:0;width:${a.soc}%"></i></div>`}<div class="summe"><div><b>${a.soc} %</b><span>${ha && !handGilt() && a.zeit ? "Stand " + alter(a.zeit) : "von Hand"}</span></div><div><b>${a.reichweite && ha && !handGilt() ? a.reichweite : Math.round(a.soc / 100 * a.akku / a.verbrauch * 100)} km</b><span>Reichweite</span></div><div><b>${String(a.verbrauch).replace(".", ",")}</b><span>kWh je 100 km</span></div></div>
     ${haFehler ? `<p class="meldung fehler">${h(haFehler)}</p>` : ""}
     ${M.ha ? `<p>Verbunden mit Home Assistant.</p><button class="knopf" id="frisch" ${haLaeuft ? "disabled" : ""}>${haLaeuft ? "Wird gelesen …" : "Jetzt aktualisieren"}</button>
-      <label>Sensor für den Ladestand<select id="haSoc"><option value="">Automatisch${a.sensor && !M.haSoc ? " (" + h(a.sensor) + ")" : ""}</option>${states.filter(s => s.attributes?.unit_of_measurement === "%" && s.entity_id.startsWith("sensor.") && (s.attributes.device_class === "battery")).map(s => `<option value="${h(s.entity_id)}" ${s.entity_id === M.haSoc ? "selected" : ""}>${h(s.attributes.friendly_name || s.entity_id)}</option>`).join("")}</select></label>
-      <button class="knopf zweit" id="trennen">Verbindung trennen</button>`
-    : `<h2>Mit Home Assistant verbinden</h2><p>Akkustand und Verbrauch kommen dann automatisch von deinem Buzz. Du meldest dich auf deiner eigenen Home-Assistant-Seite an.</p><form id="hf" novalidate><label>Adresse deines Home Assistant<input id="haUrl" type="url" inputmode="url" placeholder="https://…" autocomplete="url"></label><button class="knopf">Verbinden</button></form>
-      <h2>Oder von Hand</h2><div class="paar">${[["soc", "Akkustand (%)"], ["verbrauch", "Verbrauch (kWh/100 km)"]].map(([k, t]) => `<label>${t}<input type="number" step="any" id="a-${k}" value="${a[k]}"></label>`).join("")}</div>`}`;
+      <label>Sensor für den Ladestand<select id="haSoc"><option value="">${istBuzz() ? "Automatisch" : "Keiner, von Hand eintragen"}${istBuzz() && a.sensor && !M.haSoc ? " (" + h(a.sensor) + ")" : ""}</option>${states.filter(s => s.attributes?.unit_of_measurement === "%" && s.entity_id.startsWith("sensor.") && (s.attributes.device_class === "battery")).map(s => `<option value="${h(s.entity_id)}" ${s.entity_id === M.haSoc ? "selected" : ""}>${h(s.attributes.friendly_name || s.entity_id)}</option>`).join("")}</select></label>
+      ${istBuzz() ? `<button class="knopf zweit" id="teilen">Für die Familie freigeben</button><p class="leise" id="teilText"><small>Schickt einen Link mit der Adresse deines Home Assistant. Anmelden muss sich jeder mit seinem eigenen Benutzer.</small></p>` : ""}<button class="knopf zweit" id="trennen">Verbindung trennen</button>`
+    : `<h2>Mit Home Assistant verbinden</h2><p>${istBuzz() ? "Akkustand und Verbrauch kommen dann automatisch vom Buzz." : "Den Sensor für den Akkustand wählst du nach dem Anmelden selbst aus."} Du meldest dich auf deiner eigenen Home-Assistant-Seite an.</p><form id="hf" novalidate><label>Adresse deines Home Assistant<input id="haUrl" type="url" inputmode="url" placeholder="https://…" autocomplete="url" value="${h(haVorschlag)}"></label><button class="knopf">Verbinden</button></form>`}
+    ${ha && istBuzz() ? "" : `<h2>${M.ha ? "Werte von Hand" : "Oder von Hand"}</h2><div class="paar">${werte.map(([k, t]) => `<label>${t}<input type="number" step="any" id="a-${k}" value="${k === "zehn80" ? zehn80() : a[k]}"></label>`).join("")}</div>${istBuzz() ? "" : `<p class="leise"><small>Akku, Verbrauch und Ladezeit sind Richtwerte. Trag ein, was dein Auto wirklich anzeigt, dann passt der Plan besser.</small></p>`}`}`;
+  $("#wagen").onchange = e => waehleAuto(e.target.value);
   if (M.ha) {
     $("#frisch").onclick = liesAuto; $("#haSoc").onchange = e => { M.haSoc = e.target.value; merke(); liesAuto(); };
     $("#trennen").onclick = () => { HA.abmelden(M.ha); M.ha = null; if (M.zuhause && !M.zuhause.hand) { M.zuhause = null; M.strecken = M.strecken.filter(s => !s.von.heim && !s.nach.heim); } haFehler = ""; merke(); zeigeAuto(); };
   } else {
     $("#hf").onsubmit = e => { e.preventDefault(); try { const u = HA.saubereUrl($("#haUrl").value); if (location.protocol === "https:" && u.startsWith("http:")) throw 0; HA.anmelden(u); } catch { haFehler = "Bitte die Adresse mit https:// eintragen, unter der du Home Assistant auch unterwegs erreichst."; zeigeAuto(); } };
-    for (const [k, lo, hi] of [["soc", 1, 100], ["verbrauch", 12, 60]]) $("#a-" + k).onchange = e => { const n = e.target.valueAsNumber; if (n >= lo && n <= hi) { M.auto[k] = n; merke(); leisteAuto(); } zeigeAuto(); };
   }
+  if ($("#teilen")) $("#teilen").onclick = async () => {
+    const url = location.origin + location.pathname + "#ha=" + encodeURIComponent(M.ha.url);
+    try { if (navigator.share) await navigator.share({ title: "Buzz lädt", text: "Unsere Lade-App für den Buzz. Öffnen, auf „Verbinden“ tippen und mit deinem Home-Assistant-Benutzer anmelden.", url }); else { await navigator.clipboard.writeText(url); $("#teilText").textContent = "Link kopiert."; } }
+    catch (e) { if (e.name !== "AbortError") $("#teilText").textContent = url; }
+  };
+  for (const [k, , lo, hi] of werte) if ($("#a-" + k)) $("#a-" + k).onchange = e => {
+    const n = e.target.valueAsNumber; if (n >= lo && n <= hi) { if (k === "soc") setzeAkku(n); else if (k === "zehn80") M.zehn80 = n; else M.auto[k] = n; plan = null; merke(); leisteAuto(); } zeigeAuto();
+  };
 }
-const leisteAuto = () => { $("#leisteAuto").textContent = M.ha ? `Buzz ${akkuJetzt()} %` : "Mein Buzz"; };
+const leisteAuto = () => { $("#leisteAuto").textContent = haAktiv() ? `${kurz()} ${akkuJetzt()} %` : "Mein " + kurz(); };
 async function liesAuto() {
-  if (!M.ha || haLaeuft) return; haLaeuft = true; if (seite === "auto") zeigeAuto(); const ha = M.ha;
+  if (!M.ha || haLaeuft) return; haLaeuft = true; if (seite === "auto") zeigeAuto(); const ha = M.ha, fuer = M.autoId;
   try {
     states = await HA.lese(ha);
     const z = states.find(s => s.entity_id === "zone.home")?.attributes; // Zuhause aus Home Assistant, außer es wurde von Hand eingetragen
     if (z?.latitude != null && !M.zuhause?.hand) { M.zuhause = { lat: z.latitude, lon: z.longitude, zusatz: "Aus Home Assistant übernommen" }; merke(); }
-    const f = HA.fahrzeug(states, M.haSoc);
-    if (!f) throw new Error("In Home Assistant wurde kein Ladestand vom ID. Buzz gefunden. Wähl den Sensor unten selbst aus.");
+    if (fuer !== M.autoId || !haAktiv()) { haLaeuft = false; haFehler = ""; merke(); leisteAuto(); if (seite === "auto") zeigeAuto(); if (fuer !== M.autoId) liesAuto(); return; }
+    const f = HA.fahrzeug(states, M.haSoc, !istBuzz());
+    if (!f) throw new Error("In Home Assistant wurde kein Ladestand vom Auto gefunden. Wähl den Sensor unten selbst aus.");
     if (M.ha) M.auto = { soc: f.soc, reichweite: f.reichweite, zeit: f.zeit, sensor: f.sensor, akku: f.akku || M.auto.akku, verbrauch: f.verbrauch || M.auto.verbrauch }; haFehler = "";
   } catch (e) { haFehler = e instanceof TypeError ? "Home Assistant ist nicht erreichbar. Gezeigt wird der letzte bekannte Stand." : e.message; }
   haLaeuft = false; merke(); leisteAuto(); if (seite === "auto") zeigeAuto(); else if (seite === "route" && !plan && !$("#nach")?.value && document.activeElement?.tagName !== "INPUT") zeigeRoute();
@@ -500,6 +524,6 @@ setInterval(() => { if (!document.hidden) frisch(); }, 6e4);
 setInterval(() => { if (!document.hidden) liesAuto(); }, 5 * 6e4);
 
 leisteAuto();
-try { const neu = await HA.rueckkehr(); if (neu) { M.ha = neu; merke(); wechsle("auto"); } else { wechsle("karte"); liesAuto(); if (!M.blick) orten(true); } }
+try { const neu = await HA.rueckkehr(); if (neu) { M.ha = neu; merke(); wechsle("auto"); } else { wechsle(haVorschlag && !M.ha ? "auto" : "karte"); liesAuto(); if (!M.blick && !haVorschlag) orten(true); } }
 catch (e) { haFehler = e instanceof TypeError ? "Home Assistant ist nicht erreichbar." : e.message; wechsle("auto"); }
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
