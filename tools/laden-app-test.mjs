@@ -133,6 +133,15 @@ async function navigiert(name) { // Führung läuft und ist zu sehen, der Bildsc
   const da = await warte("Fahranweisung auf dem Handy", () => { const x = text(); return x.some(k => /^(?:toward|head|turn) |^\d+(?:[.,]\d+)? (?:m|km|ft|mi)$/i.test(k)) && x.find(k => /\d+ (?:min|hr)/.test(k)); }, 60000).catch(e => { throw new Error(`${e.message}, zu sehen ist: ${text().slice(0, 25).join(" | ")}`); }), z = nach();
   bild(name); assert.ok(!gesperrt()); assert.match(oben(0), /android\.apps\.maps/); assert.ok(fuehrt()); return `Google Maps leitet nach ${s}, Anweisung zu sehen nach ${z} (${da})`;
 }
+async function wechseltest() { // Zündung an, Zündung aus, weiter auf dem Handy
+  for (const r of ["FINE", "COARSE"]) sh(`pm grant ${PAKET} android.permission.ACCESS_${r}_LOCATION`); sh("logcat -G 16M"); starte(0, "LAUNCHER"); await warte("Handy-Ansicht", () => js("window.BORD===false&&!!document.querySelector('#leiste button[aria-current]')"), 60000);
+  for (let i = 1; i <= +(process.env.MAL || 30); i++) await pruefe("Wechsel " + i, async () => {
+    const d = await autoAnzeige(["1280x720/160", "1036x482/160"][i % 2]); starte(d, "CAR_LAUNCHER"); await warte("Auto-Ansicht", () => js("window.BORD===true&&!!document.querySelector('#leiste button[aria-current]')"), 15000); const a = await js("innerWidth+' × '+innerHeight"); await pause([300, 2500][i % 2]);
+    sh("settings put global overlay_display_devices none"); anzeige = 0; const w = [0, 700, 2500][i % 3]; await pause(w); const t = Date.now(); starte(0, "LAUNCHER");
+    await warte("Handy-Ansicht", () => js("window.BORD===false&&innerWidth<500&&!!document.querySelector('#leiste button[aria-current]')"), 12000).catch(async e => { const l = await js("JSON.stringify({bord:window.BORD,breite:innerWidth,hoehe:innerHeight})").catch(x => x.message); console.log("  Protokoll:\n" + sh("logcat -d -v time -t 6000").split("\n").filter(z => /buzzlaedt/.test(z) && /relaunch|display|config|resum|START|moveTask|onDisplay/i.test(z)).slice(-45).map(z => "    " + z.slice(6, 260)).join("\n")); throw new Error(`${e.message} ${l} ${sh(`dumpsys activity ${PAKET}`).split("\n").filter(z => /mCurrentConfig|mDisplayId|displayId|mResumed/i.test(z)).slice(0, 8).join(" | ").slice(0, 900)}`); });
+    return `${a}, ${w} ms nach dem Ausschalten geöffnet, richtig nach ${((Date.now() - t) / 1000).toFixed(1)} s`;
+  });
+}
 async function dauertest() {
   sh("logcat -G 16M");
   for (let i = 1; i <= +(process.env.MAL || 14); i++) await pruefe("Runde " + i, async () => {
@@ -187,6 +196,7 @@ sh("logcat -c");
 
 const fazit = () => { console.log(schlecht ? `${schlecht} von ${n} Prüfungen fehlgeschlagen` : `Alle ${n} Prüfungen bestanden`); process.exit(schlecht ? 1 : 0); };
 if (process.env.TEIL === "uebergabe") { await uebergabe(); fazit(); }
+if (/^wechsel/.test(process.env.TEIL || "")) { await wechseltest(); fazit(); }
 if (process.env.TEIL === "neuplanen") { NUR = 2; await uebergabe(); NUR = 99; n = 2; await dauertest(); fazit(); }
 
 await pruefe("Funkloch beim ersten Start: Fehlerseite, danach geht es weiter", async () => {

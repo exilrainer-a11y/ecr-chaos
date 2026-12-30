@@ -105,6 +105,13 @@ public class MainActivity extends Activity {
         return getDisplay().getDisplayId() != Display.DEFAULT_DISPLAY;
     }
 
+    /** Ist die App vom Handy ins Auto gewechselt oder zurück, startet die Ansicht neu. Android sagt das nicht immer von sich aus. */
+    private boolean umgezogen() {
+        if (imAuto() == bord) return false;
+        recreate();
+        return true;
+    }
+
     /** Baut die Webansicht neu auf und öffnet darin die Adresse. */
     private void zeige(String adresse) {
         if (web != null) {
@@ -174,10 +181,7 @@ public class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration neu) {
         super.onConfigurationChanged(neu);
-        if (imAuto() != bord) { // vom Handy ins Auto oder zurück
-            recreate();
-            return;
-        }
+        if (umgezogen()) return;
         // Hell und dunkel wechseln, ohne den Ladeplan zu verlieren. Android frischt das Thema einer laufenden App nicht selbst auf.
         getTheme().applyStyle(R.style.Buzz, true);
         faerbe();
@@ -196,6 +200,13 @@ public class MainActivity extends Activity {
         super.onResume();
         vorn = true;
         web.onResume();
+        umgezogen();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hat) {
+        super.onWindowFocusChanged(hat);
+        if (hat) umgezogen();
     }
 
     @Override
