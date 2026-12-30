@@ -87,6 +87,7 @@ async function tagNacht(name) { // wie am Abend: hell und dunkel wechseln, ohne 
 const MAPS = "com.google.android.apps.maps", PIN = "1234", ROUTE = "#erg > a.knopf[href*='/maps/dir']";
 const gesperrt = () => /(?:mShowingLockscreen|isKeyguardShowing|mKeyguardShowing|showing)=true/.test(sh("dumpsys window policy; dumpsys activity activities | grep -i keyguard"));
 const fuehrt = () => { const d = sh(`dumpsys activity services ${MAPS}`); return /navcore\.service\.base\.NavigationService/.test(d) && /isForeground=true/.test(d); }; // Google Maps leitet gerade
+const fokus = () => sh("dumpsys window displays").split(/mDisplayId=/).find(t => /^0\b/.test(t))?.match(/mCurrentFocus=Window\{\S+ \S+ ([^}\s]+)/)?.[1] || "";
 const hinweis = () => js("(e=>e&&!e.hidden?e.textContent:'')(document.querySelector('#aufHandy'))"), imAuto = () => /de\.buzzlaedt/.test(oben(anzeige));
 function knoepfe() { // was auf dem Handy zu sehen ist, ohne den Bildschirm im Auto
   sh("uiautomator dump --windows /sdcard/x.xml || uiautomator dump /sdcard/x.xml"); const x = sh("cat /sdcard/x.xml"), t = x.split(/<display id="/).find(z => z.startsWith("0")) || x;
@@ -115,6 +116,10 @@ async function sperre(pin) { // so liegt das Handy während der Fahrt da: dunkel
   sh(`am force-stop ${MAPS}`); sh("input -d 0 keyevent 3"); if (pin) sh(`locksettings set-pin ${PIN}`); sh("input -d 0 keyevent 223"); await warte("Handy gesperrt", gesperrt, 15000); await pause(3000);
   assert.ok(imAuto(), "Die App im Auto läuft bei gesperrtem Handy weiter"); assert.ok(await js("document.visibilityState==='visible'"), "Seite im Auto sichtbar"); assert.ok(!fuehrt());
 }
+async function frageNachPin() { // Das Handy ist aufgewacht und fragt von selbst nach der PIN. Android macht davon kein Bild
+  const t = Date.now(); await warte("Übergabe auf dem Handy", () => /Uebergabe/.test(oben(0)), 10000);
+  await warte("PIN-Eingabe", () => /NotificationShade/.test(fokus()), 12000).catch(e => { throw new Error(`${e.message}, vorn ist ${fokus()}`); }); await pause(1500); assert.match(fokus(), /NotificationShade/, "PIN-Eingabe bleibt stehen"); assert.ok(!/android\.apps\.maps/.test(oben(0))); assert.ok(!fuehrt()); return `PIN-Eingabe nach ${((Date.now() - t - 1500) / 1000).toFixed(1)} s`;
+}
 const pinEingeben = async () => { sh(`input -d 0 text ${PIN}`); sh("input -d 0 keyevent 66"); await pause(1000); };
 async function navigiert(name) { // Führung läuft, der Bildschirm im Auto ist frei
   const t = Date.now(); await warte("Google Maps leitet", fuehrt, 40000); const s = ((Date.now() - t) / 1000).toFixed(0); await warte("App im Auto geschlossen", () => !imAuto(), 15000); await pause(4000); bild(name); assert.ok(!gesperrt()); assert.match(oben(0), /android\.apps\.maps/); assert.ok(fuehrt());
@@ -134,21 +139,22 @@ async function uebergabe() {
   });
   await pruefe("Handy entsperrt: Google Maps leitet sofort, danach macht die App im Auto Platz", async () => { assert.ok(!gesperrt()); await tippe(ROUTE, 1200); const h = await hinweis(); await seitenbild("u1-auto-offen"); assert.match(h, /startet auf dem Handy/); return await navigiert("u1-handy"); });
   await pruefe("Handy dunkel und mit PIN gesperrt: Es wacht auf und fragt danach, erst dann startet Google Maps", async () => {
-    await wiederAuf(); await sperre(true); await tippe(ROUTE, 300); await warte("Frage auf dem Handy", () => /Uebergabe/.test(oben(0)), 10000); await pause(2500); const h = await hinweis(); await seitenbild("u2-auto-gesperrt"); bild("u2-handy-frage");
-    assert.match(h, /Entsperre jetzt dein Handy/); assert.ok(!/android\.apps\.maps/.test(oben(0))); assert.ok(gesperrt()); await pause(5000); assert.ok(imAuto(), "wartet im Auto"); await pinEingeben(); return await navigiert("u2-handy-navigation");
+    await wiederAuf(); await sperre(true); await tippe(ROUTE, 300); const z = await frageNachPin(), h = await hinweis(); await seitenbild("u2-auto-gesperrt");
+    assert.match(h, /Entsperre jetzt dein Handy/); assert.ok(gesperrt()); await pause(4000); assert.ok(imAuto(), "wartet im Auto"); await pinEingeben(); return z + ", " + await navigiert("u2-handy-navigation");
   });
   await pruefe("Handy geht zwischendurch wieder aus: Beim Einschalten fragt es noch einmal", async () => {
-    await wiederAuf(); await sperre(); await tippe(ROUTE, 300); await warte("Frage auf dem Handy", () => /Uebergabe/.test(oben(0)), 10000); await pause(2500); sh("input -d 0 keyevent 223"); await pause(4000); assert.ok(gesperrt()); assert.ok(!fuehrt()); assert.match(await hinweis(), /Entsperre jetzt/);
-    sh("input -d 0 keyevent 224"); await pause(3000); bild("u3-handy-wieder-an"); await pinEingeben(); return await navigiert("u3-handy-navigation");
+    await wiederAuf(); await sperre(); await tippe(ROUTE, 300); await frageNachPin(); sh("input -d 0 keyevent 223"); await pause(4000); assert.ok(gesperrt()); assert.ok(!fuehrt()); assert.match(await hinweis(), /Entsperre jetzt/);
+    sh("input -d 0 keyevent 224"); const z = await frageNachPin(); await pinEingeben(); return z + ", " + await navigiert("u3-handy-navigation");
   });
   await pruefe("Auf dem Handy abgebrochen: Hinweis im Auto, der zweite Versuch klappt", async () => {
-    await wiederAuf(); await sperre(); await tippe(ROUTE, 300); await warte("Frage auf dem Handy", () => /Uebergabe/.test(oben(0)), 10000); await pause(2500); sh("input -d 0 keyevent 4"); await pause(1500); bild("u4-handy-abbrechen"); // Zurück schließt nur die PIN-Eingabe
-    await warte("Abbrechen", () => drueckeAufHandy(/^Abbrechen$/), 12000); const h = await warte("Hinweis", async () => /noch gesperrt/.test(await hinweis()) && await hinweis(), 8000); await seitenbild("u4-auto-abgebrochen"); assert.ok(imAuto()); assert.ok(!fuehrt());
-    await tippe(ROUTE, 300); await warte("Frage auf dem Handy", () => /Uebergabe/.test(oben(0)), 10000); await pause(2500); assert.match(await hinweis(), /Entsperre jetzt/); await pinEingeben(); return h + " Danach: " + await navigiert("u4-handy-navigation");
+    await wiederAuf(); await sperre(); await tippe(ROUTE, 300); await frageNachPin(); await pause(1500); sh("input -d 0 keyevent 4"); await pause(5000); bild("u4-handy-abbrechen"); assert.match(fokus(), /Uebergabe/, "Weggewischte PIN-Eingabe kommt nicht von selbst wieder"); // Zurück schließt nur die PIN-Eingabe
+    await drueckeAufHandy(/^Entsperren$/); await frageNachPin(); await pause(1500); sh("input -d 0 keyevent 4"); await pause(1500); await warte("Abbrechen", () => drueckeAufHandy(/^Abbrechen$/), 12000); const h = await warte("Hinweis", async () => /noch gesperrt/.test(await hinweis()) && await hinweis(), 8000); await seitenbild("u4-auto-abgebrochen"); assert.ok(imAuto()); assert.ok(!fuehrt());
+    await tippe(ROUTE, 300); await frageNachPin(); assert.match(await hinweis(), /Entsperre jetzt/); await pinEingeben(); return h + " Danach: " + await navigiert("u4-handy-navigation");
   });
   await pruefe("Sperre ohne PIN, so wie „Extend Unlock“ das Handy offen hält: Google Maps startet ganz ohne Zutun", async () => { await wiederAuf(); sh(`locksettings clear --old ${PIN}`); await sperre(); await tippe(ROUTE, 300); return await navigiert("u5-handy-navigation"); });
+  await pruefe("Handy dunkel, ganz ohne Sperre: Es wacht auf und Google Maps startet", async () => { await wiederAuf(); sh("locksettings set-disabled true"); sh(`am force-stop ${MAPS}`); sh("input -d 0 keyevent 3"); sh("input -d 0 keyevent 223"); await pause(4000); assert.ok(!gesperrt()); await tippe(ROUTE, 300); const t = await navigiert("u7-handy-navigation"); sh("locksettings set-disabled false"); return t; });
   await pruefe("Andere Seite bei gesperrtem Handy: öffnet sich nach dem Entsperren, die App bleibt im Auto", async () => {
-    await wiederAuf(); await sperre(true); await js("document.body.insertAdjacentHTML('beforeend','<a id=fremd target=_blank rel=noopener href=https://example.com/ style=\"position:fixed;z-index:9999;top:0;left:0;padding:24px;background:#fff\">Seite</a>')"); await tippe("#fremd", 300); await warte("Frage auf dem Handy", () => /Uebergabe/.test(oben(0)), 10000); await pause(2500); assert.match(await hinweis(), /öffnet sich die Seite/); await pinEingeben();
+    await wiederAuf(); await sperre(true); await js("document.body.insertAdjacentHTML('beforeend','<a id=fremd target=_blank rel=noopener href=https://example.com/ style=\"position:fixed;z-index:9999;top:0;left:0;padding:24px;background:#fff\">Seite</a>')"); await tippe("#fremd", 300); await frageNachPin(); assert.match(await hinweis(), /öffnet sich die Seite/); await pinEingeben();
     const wer = await warte("Seite auf dem Handy", () => { const x = oben(0); return x && !/buzzlaedt|launcher/i.test(x) && x; }, 20000); await pause(6000); bild("u6-handy-seite"); assert.ok(imAuto()); sh(`locksettings clear --old ${PIN}`); return wer;
   });
   await pruefe("Android hat die App nie wegen eines Fehlers beendet", async () => { const g = ende(); assert.ok(!g.some(x => /CRASH|ANR/.test(x)), g.join(", ")); return g.join(", ") || "nie beendet"; });

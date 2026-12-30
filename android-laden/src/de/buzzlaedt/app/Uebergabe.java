@@ -9,9 +9,13 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -23,17 +27,35 @@ import android.widget.TextView;
 public class Uebergabe extends Activity {
     private static final String MAPS = "com.google.android.apps.maps";
     private static final long GILT_MS = 15 * 60_000; // danach soll beim Entsperren keine alte Route mehr aufgehen
+    private static final long HELL_MS = 60_000; // so lange geht der Bildschirm nicht von selbst aus
+    private static final int GENUG = 4;
     private static Uebergabe letzte; // nur sie meldet sich im Auto, eine abgelöste schweigt
 
     private final long seit = SystemClock.elapsedRealtime();
+    private final Handler uhr = new Handler(Looper.getMainLooper());
     private KeyguardManager sperre;
-    private boolean gefragt; // die Entsperr-Abfrage ist gerade offen
+    private int versuche; // so oft hat die App seit dem Einschalten von selbst nach dem Entsperren gefragt
+    private long verdeckt; // seit wann die Abfrage darüber liegt
     private boolean fertig;
     private boolean lauscht;
+    private final Runnable weiter = new Runnable() {
+        @Override
+        public void run() {
+            uhr.removeCallbacks(this);
+            if (fertig) return;
+            if (SystemClock.elapsedRealtime() - seit > GILT_MS) finishAndRemoveTask();
+            else if (!sperre.isKeyguardLocked()) oeffne();
+            else if (versuche < GENUG && hasWindowFocus()) {
+                versuche++;
+                frage();
+                uhr.postDelayed(this, 1500); // Während das Handy aufwacht, geht die Abfrage manchmal unter: dann noch einmal
+            }
+        }
+    };
     private final BroadcastReceiver entsperrt = new BroadcastReceiver() {
         @Override
         public void onReceive(Context c, Intent i) {
-            weiter();
+            weiter.run();
         }
     };
 
@@ -42,10 +64,17 @@ public class Uebergabe extends Activity {
         super.onCreate(zustand);
         letzte = this;
         sperre = getSystemService(KeyguardManager.class);
-        if (!sperre.isKeyguardLocked()) {
+        if (!sperre.isKeyguardLocked() && getSystemService(PowerManager.class).isInteractive()) {
             oeffne();
             return;
         }
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        uhr.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
+        }, HELL_MS);
         setContentView(ansicht());
         registerReceiver(entsperrt, new IntentFilter(Intent.ACTION_USER_PRESENT), Context.RECEIVER_NOT_EXPORTED);
         lauscht = true;
@@ -53,13 +82,28 @@ public class Uebergabe extends Activity {
     }
 
     @Override
-    protected void onResume() {
+    protected void onResume() { // auch jedes Mal, wenn der Bildschirm wieder angeht
         super.onResume();
-        weiter();
+        versuche = 0;
+        uhr.postDelayed(weiter, 1000);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean vorn) {
+        super.onWindowFocusChanged(vorn);
+        long jetzt = SystemClock.elapsedRealtime();
+        if (!vorn) {
+            verdeckt = jetzt;
+            return;
+        }
+        if (versuche > 0 && jetzt - verdeckt > 1500) versuche = GENUG; // Abfrage weggewischt: nicht aufdrängen, dafür gibt es den Knopf
+        uhr.removeCallbacks(weiter);
+        uhr.postDelayed(weiter, 300);
     }
 
     @Override
     protected void onDestroy() {
+        uhr.removeCallbacksAndMessages(null);
         if (lauscht) unregisterReceiver(entsperrt);
         if (letzte == this) {
             letzte = null;
@@ -69,38 +113,17 @@ public class Uebergabe extends Activity {
     }
 
     /** Fragt nach Fingerabdruck, Gesicht oder PIN. Hält „Extend Unlock“ das Handy offen, geht es ohne Frage weiter. */
-    private void weiter() {
-        if (fertig || gefragt) return;
-        if (SystemClock.elapsedRealtime() - seit > GILT_MS) {
-            finishAndRemoveTask();
-            return;
-        }
-        if (!sperre.isKeyguardLocked()) {
-            oeffne();
-            return;
-        }
-        gefragt = true;
+    private void frage() {
         sperre.requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() {
             @Override
             public void onDismissSucceeded() {
-                gefragt = false;
                 oeffne();
-            }
-
-            @Override
-            public void onDismissCancelled() { // Bildschirm aus oder weggewischt: Beim nächsten Einschalten kommt die Frage wieder
-                gefragt = false;
-            }
-
-            @Override
-            public void onDismissError() {
-                gefragt = false;
             }
         });
     }
 
     private void oeffne() {
-        if (fertig) return;
+        if (fertig || isFinishing()) return;
         fertig = true;
         MainActivity.melde(oeffne(this, getIntent().getData()) ? "offen" : "fehlt");
         finishAndRemoveTask();
@@ -141,7 +164,7 @@ public class Uebergabe extends Activity {
         l.addView(knopf("Entsperren", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                weiter();
+                frage();
             }
         }));
         l.addView(knopf("Abbrechen", new View.OnClickListener() {
