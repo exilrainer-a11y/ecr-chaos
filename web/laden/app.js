@@ -10,6 +10,7 @@ const dauer = m => m < 60 ? Math.round(m) + " Min." : Math.floor(Math.round(m) /
 
 /* ---------- Gespeichertes (nur auf diesem Gerät) ---------- */
 const M = Object.assign({ aktiv: ["adhoc", "enbw-s", "ewe", "adac", "electroverse"], eigene: [], aender: {}, minKw: 50, nurFrei: false, auto: { soc: 80, verbrauch: 24, akku: 77 }, ha: null, haSoc: "",
+  strecken: [], zuhause: null,
   plan: { reserve: 10, ziel: 15, maxSoc: 80, aufschlag: 10, modus: 10, minKw: 100 } }, JSON.parse(localStorage.getItem("laden") || "{}"));
 M.plan.maxWeg ??= 5; // km Luftlinie neben der Strecke
 // Direktlink auf einen Kartenausschnitt: #51.3127,9.4797,13
@@ -84,21 +85,28 @@ const standort = () => new Promise((ok, nein) => {
 });
 
 /* ---------- Ortssuche mit Vorschlägen ---------- */
-function suchfeld(input, gewaehlt) {
+// schnell() liefert Orte, die schon beim Antippen des Feldes angeboten werden
+function suchfeld(input, gewaehlt, schnell = () => []) {
   const liste = input.parentElement.querySelector(".vorschlag"); let t, ab;
+  const leer = () => { liste.hidden = true; liste.innerHTML = ""; };
+  const zeig = (o, nichts = "") => {
+    liste.innerHTML = o.map(x => `<button type="button">${h(x.name)}<small>${h(x.zusatz)}</small></button>`).join("") || (nichts && `<button type="button" disabled>${h(nichts)}</button>`); liste.hidden = !liste.innerHTML;
+    liste.querySelectorAll("button:not([disabled])").forEach((b, i) => b.onclick = () => { leer(); if (o[i].tun) return o[i].tun(); input.value = o[i].name; gewaehlt(o[i]); });
+  };
+  const angebot = () => { liste.dataset.schnell = 1; zeig(schnell()); };
+  input.addEventListener("focus", angebot);
   input.addEventListener("input", () => {
-    clearTimeout(t); ab?.abort(); input.dataset.ort = ""; const q = input.value.trim(); if (q.length < 3) { liste.hidden = true; return; }
+    clearTimeout(t); ab?.abort(); const q = input.value.trim(); if (!q) return angebot(); if (q.length < 3) return leer();
+    const passend = schnell().filter(x => x.name.toLowerCase().startsWith(q.toLowerCase())); delete liste.dataset.schnell; zeig(passend);
     t = setTimeout(async () => {
-      ab = new AbortController();
-      try {
-        const o = await orte(q, ab.signal); liste.hidden = false;
-        liste.innerHTML = o.map(x => `<button type="button">${h(x.name)}<small>${h(x.zusatz)}</small></button>`).join("") || `<button type="button" disabled>Nichts gefunden</button>`;
-        liste.querySelectorAll("button:not([disabled])").forEach((b, i) => b.onclick = () => { liste.hidden = true; input.value = o[i].name; gewaehlt(o[i]); });
-      } catch (e) { if (e.name !== "AbortError") { liste.hidden = false; liste.innerHTML = `<button type="button" disabled>${h(e.message)}</button>`; } }
+      const meins = ab = new AbortController();
+      try { const o = await orte(q, meins.signal); if (!meins.signal.aborted && document.activeElement === input) zeig([...passend, ...o], "Nichts gefunden"); }
+      catch (e) { if (!meins.signal.aborted) zeig(passend, e.message); }
     }, 300);
   });
-  input.addEventListener("keydown", e => { if (e.key === "Escape") liste.hidden = true; if (e.key === "Enter") liste.querySelector("button:not([disabled])")?.click(); });
-  input.addEventListener("blur", () => setTimeout(() => { liste.hidden = true; }, 250));
+  liste.addEventListener("mousedown", e => e.preventDefault()); // Feld behält beim Antippen den Fokus
+  input.addEventListener("keydown", e => { if (e.key === "Escape") leer(); if (e.key === "Enter" && !liste.hidden && !liste.dataset.schnell) liste.querySelector("button:not([disabled])")?.click(); });
+  input.addEventListener("blur", () => setTimeout(() => { clearTimeout(t); ab?.abort(); leer(); }, 250));
 }
 
 /* ---------- Landkarte ---------- */
@@ -191,6 +199,21 @@ function zeigeStation(st) {
 
 /* ---------- Route ---------- */
 const R = { start: { name: "Mein Standort", ich: true }, ziel: null };
+const ICH = { name: "Mein Standort", ich: true };
+const heim = () => M.zuhause && { ...M.zuhause, name: "Zu Hause", heim: true };
+const HEIM = /^(zu ?hause|nach hause|daheim)$/i;
+const alsOrt = o => o.ich ? { ...ICH } : o.heim ? heim() : o; // das Zuhause immer mit der aktuellen Adresse
+const kennung = o => o.ich ? "ich" : o.heim ? "heim" : [o.name, o.lat.toFixed(3), o.lon.toFixed(3)].join();
+const gleich = (a, b) => kennung(a.von) === kennung(b.von) && kennung(a.nach) === kennung(b.nach);
+let heimFuer = null; // Feld, in das ein neu festgelegtes Zuhause gleich eingetragen wird
+function merkeStrecke(von, nach) {
+  const kurz = o => o.ich ? ICH : o.heim ? { name: "Zu Hause", heim: true } : { name: o.name, zusatz: o.zusatz || "", lat: o.lat, lon: o.lon }, s = { von: kurz(von), nach: kurz(nach) };
+  M.strecken = [s, ...M.strecken.filter(x => !gleich(x, s))].slice(0, 8); merke();
+}
+const schnellwahl = feld => () => {
+  const orte = [...new Map(M.strecken.flatMap(s => [s.nach, s.von]).filter(o => !o.ich && !o.heim).map(o => [kennung(o), o])).values()].slice(0, 4);
+  return [...(feld === "von" ? [ICH] : []), heim() || { name: "Zu Hause festlegen", zusatz: "Einmal die Adresse eintragen", tun: () => { heimFuer = feld; $("#heim").open = true; $("#heimOrt").focus(); $("#heim").scrollIntoView({ block: "center" }); } }, ...orte];
+};
 const MODI = [[2, "Günstig"], [10, "Ausgewogen"], [35, "Schnell"]];
 const wahl = (id, werte, akt) => `<div class="wahl" id="${id}" role="group">${werte.map(([w, t]) => `<button type="button" data-w="${w}" aria-pressed="${w === akt}">${t}</button>`).join("")}</div>`;
 const amWahl = (id, f) => $("#" + id).querySelectorAll("button").forEach(b => b.onclick = () => { $("#" + id).querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b)); f(+b.dataset.w); });
@@ -203,6 +226,9 @@ function zeigeRoute(meldung) {
   inhalt.innerHTML = `<h1>Ladeplan</h1><form id="rf" autocomplete="off">
     <div class="feld"><label for="von">Start</label><input id="von" type="search" value="${h(R.start?.name)}"><div class="vorschlag" hidden></div></div>
     <div class="feld"><label for="nach">Ziel</label><input id="nach" type="search" placeholder="Ort oder Adresse" value="${h(R.ziel?.name || "")}"><div class="vorschlag" hidden></div></div>
+    ${M.strecken.length ? `<details id="alte" ${plan || R.ziel ? "" : "open"}><summary>Letzte Strecken</summary>${M.strecken.map((s, i) => `<div class="strecke"><button type="button" data-i="${i}">${h(s.von.name)} – ${h(s.nach.name)}<small>${h(s.nach.zusatz || s.von.zusatz || "")}</small></button><button type="button" class="weg" data-i="${i}" aria-label="${h(s.von.name)} – ${h(s.nach.name)} löschen">×</button></div>`).join("")}</details>` : ""}
+    <details id="heim"><summary>${M.zuhause ? "Zu Hause ändern" : "Zu Hause festlegen"}</summary><div class="feld"><label for="heimOrt">Adresse</label><input id="heimOrt" type="search" placeholder="Straße, Hausnummer, Ort"><div class="vorschlag" hidden></div></div>
+      <p class="leise" id="heimText"><small>${M.zuhause ? h(M.zuhause.zusatz) + ". " : ""}Wird nur auf diesem Gerät gespeichert.</small></p>${M.zuhause ? `<button type="button" class="text" id="heimWeg">Zu Hause löschen</button>` : ""}</details>
     <p>${autoZeile()}</p>${wahl("modus", MODI, M.plan.modus)}
     <p class="leise" style="margin:12px 0 4px">Nur Säulen mit mindestens</p>${wahl("routeKw", [[50, "50 kW"], [100, "100 kW"], [150, "150 kW"]], M.plan.minKw)}
     <p class="leise" style="margin:12px 0 4px">Höchstens von der Route entfernt</p>${wahl("routeWeg", [[1, "1 km"], [2, "2 km"], [5, "5 km"], [10, "10 km"]], M.plan.maxWeg)}
@@ -210,7 +236,19 @@ function zeigeRoute(meldung) {
     <details><summary>Abfahrt und Reserven</summary><label>Abfahrt<input id="ab" type="datetime-local" value="${R.ab ? lokalZeit(R.ab) : ""}"></label><small class="leise">Leer lassen für jetzt</small><div class="paar">
       ${[["soc", "Akku beim Start (%)", M.auto.soc], ["reserve", "Unterwegs mindestens (%)", M.plan.reserve], ["maxSoc", "Laden höchstens bis (%)", M.plan.maxSoc], ["aufschlag", "Autobahn-Aufschlag (%)", M.plan.aufschlag]].map(([k, t, v]) => `<label>${t}<input type="number" inputmode="numeric" id="p-${k}" value="${v}" min="0" max="100"></label>`).join("")}</div></details>
     <button class="knopf" id="los">Ladestopps suchen</button></form><div id="erg" aria-live="polite"></div>`;
-  suchfeld($("#von"), o => { R.start = o; }); suchfeld($("#nach"), o => { R.ziel = o; });
+  suchfeld($("#von"), o => { R.start = o; }, schnellwahl("von")); suchfeld($("#nach"), o => { R.ziel = o; }, schnellwahl("nach"));
+  suchfeld($("#heimOrt"), o => {
+    M.zuhause = { lat: o.lat, lon: o.lon, zusatz: [o.name, o.zusatz].filter(Boolean).join(", "), hand: true }; merke();
+    if (heimFuer === "von") R.start = heim(); else if (heimFuer === "nach") R.ziel = heim(); heimFuer = null; const nach = $("#nach").value, von = $("#von").value; zeigeRoute();
+    if (R.ziel?.heim !== true) $("#nach").value = nach; if (R.start?.heim !== true) $("#von").value = von;
+  });
+  $("#heimOrt").addEventListener("keydown", e => { if (e.key === "Enter") e.preventDefault(); });
+  if (M.zuhause) $("#heimWeg").onclick = () => { M.zuhause = null; M.strecken = M.strecken.filter(s => !s.von.heim && !s.nach.heim); if (R.start?.heim) R.start = { ...ICH }; if (R.ziel?.heim) R.ziel = null; merke(); zeigeRoute(); };
+  inhalt.querySelectorAll(".strecke button").forEach(b => b.onclick = () => {
+    const s = M.strecken[b.dataset.i];
+    if (b.className === "weg") { M.strecken.splice(b.dataset.i, 1); merke(); zeigeRoute(); if ($("#alte")) $("#alte").open = true; return; }
+    R.start = alsOrt(s.von); R.ziel = alsOrt(s.nach); plan = null; weg.clearLayers(); zeigeRoute(); rechne();
+  });
   $("#von").onfocus = e => e.target.select();
   amWahl("modus", w => { M.plan.modus = w; merke(); neuRechnen(); });
   amWahl("routeKw", w => { M.plan.minKw = w; merke(); neuRechnen(); });
@@ -222,6 +260,7 @@ function zeigeRoute(meldung) {
 }
 async function ortAus(id, r) {
   const t = $(id).value.trim();
+  if (HEIM.test(t)) { if (heim()) return heim(); throw new Error("Dein Zuhause ist noch nicht eingetragen. Tippe auf „Zu Hause festlegen“."); }
   if (r?.name === t && r.lat != null) return r;
   if (!t || /^mein standort$/i.test(t)) { if (id === "#nach") throw new Error("Wohin soll es gehen? Bitte ein Ziel eintragen."); return { ...await standort(), ich: true }; }
   const o = await ortSicher(t); if (!o) throw new Error(`„${t}“ wurde nicht gefunden.`); return o;
@@ -288,6 +327,7 @@ async function rechne(springen = true) {
       break;
     }
     if (nr !== lauf) return;
+    if (erg) merkeStrecke(R.start, R.ziel);
     if (!erg) throw new Error("Es wurde kein sicherer Ladeplan gefunden. Versuch es mit mehr Reserve oder einem anderen Zwischenziel.");
     erg.stopps.forEach(s => { const o = R.sts.find(x => x.id === s.st.id); s.st.umwegKm = o.umwegKm; s.st.umwegMin = o.umwegMin; });
     const drin = new Set(erg.stopps.map(s => s.st.id));
@@ -387,7 +427,7 @@ function zeigeAuto() {
       <h2>Oder von Hand</h2><div class="paar">${[["soc", "Akkustand (%)"], ["verbrauch", "Verbrauch (kWh/100 km)"]].map(([k, t]) => `<label>${t}<input type="number" step="any" id="a-${k}" value="${a[k]}"></label>`).join("")}</div>`}`;
   if (M.ha) {
     $("#frisch").onclick = liesAuto; $("#haSoc").onchange = e => { M.haSoc = e.target.value; merke(); liesAuto(); };
-    $("#trennen").onclick = () => { HA.abmelden(M.ha); M.ha = null; haFehler = ""; merke(); zeigeAuto(); };
+    $("#trennen").onclick = () => { HA.abmelden(M.ha); M.ha = null; if (M.zuhause && !M.zuhause.hand) { M.zuhause = null; M.strecken = M.strecken.filter(s => !s.von.heim && !s.nach.heim); } haFehler = ""; merke(); zeigeAuto(); };
   } else {
     $("#hf").onsubmit = e => { e.preventDefault(); try { const u = HA.saubereUrl($("#haUrl").value); if (location.protocol === "https:" && u.startsWith("http:")) throw 0; HA.anmelden(u); } catch { haFehler = "Bitte die Adresse mit https:// eintragen, unter der du Home Assistant auch unterwegs erreichst."; zeigeAuto(); } };
     for (const [k, lo, hi] of [["soc", 1, 100], ["verbrauch", 12, 60]]) $("#a-" + k).onchange = e => { const n = e.target.valueAsNumber; if (n >= lo && n <= hi) { M.auto[k] = n; merke(); leisteAuto(); } zeigeAuto(); };
@@ -397,7 +437,10 @@ const leisteAuto = () => { $("#leisteAuto").textContent = M.ha ? `Buzz ${M.auto.
 async function liesAuto() {
   if (!M.ha || haLaeuft) return; haLaeuft = true; if (seite === "auto") zeigeAuto(); const ha = M.ha;
   try {
-    states = await HA.lese(ha); const f = HA.fahrzeug(states, M.haSoc);
+    states = await HA.lese(ha);
+    const z = states.find(s => s.entity_id === "zone.home")?.attributes; // Zuhause aus Home Assistant, außer es wurde von Hand eingetragen
+    if (z?.latitude != null && !M.zuhause?.hand) { M.zuhause = { lat: z.latitude, lon: z.longitude, zusatz: "Aus Home Assistant übernommen" }; merke(); }
+    const f = HA.fahrzeug(states, M.haSoc);
     if (!f) throw new Error("In Home Assistant wurde kein Ladestand vom ID. Buzz gefunden. Wähl den Sensor unten selbst aus.");
     if (M.ha) M.auto = { soc: f.soc, reichweite: f.reichweite, zeit: f.zeit, sensor: f.sensor, akku: f.akku || M.auto.akku, verbrauch: f.verbrauch || M.auto.verbrauch }; haFehler = "";
   } catch (e) { haFehler = e instanceof TypeError ? "Home Assistant ist nicht erreichbar. Gezeigt wird der letzte bekannte Stand." : e.message; }
