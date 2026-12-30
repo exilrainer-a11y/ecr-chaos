@@ -19,6 +19,6 @@ der eigenen Ladekarten und Ladeplanung für den ID. Buzz mit Akkustand aus Home 
 - **Rechenkern:** `web/laden/kern.js`, Tests mit `node --test tools/laden-test.mjs`
 - **Daten:** Säulen aus dem Register der Bundesnetzagentur (über Esri Deutschland, CC BY 4.0, nur Deutschland),
   Belegung von MobiData BW (Live-Meldungen der Betreiber, bundesweit, aber nicht für jede Säule),
-  Route von OSRM, Ortssuche von Photon, Karte von OpenStreetMap
+  Route von OSRM (Ersatz: FOSSGIS), Ortssuche von Photon (Ersatz: Nominatim), Karte von OpenStreetMap
 - Karten, Akkustand und der Home-Assistant-Zugang liegen nur im Browser des Geräts, nicht im Repo
 - Direktlink auf einen Ausschnitt: `<Pages-Adresse>/laden/#51.3127,9.4797,13` (Breite, Länge, Zoom)
