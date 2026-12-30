@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android Auto zeigt im Stand nur Apps, die sich als Spiel eintragen (appCategory) und CAR_LAUNCHER nennen. Beides braucht Android 15. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="de.buzzlaedt.app" android:versionCode="1" android:versionName="1">
+  <uses-sdk android:minSdkVersion="35" android:targetSdkVersion="36"/>
+  <uses-permission android:name="android.permission.INTERNET"/>
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+  <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+  <!-- Ohne Sicherung in die Cloud: In den App-Daten liegt der Zugang zu Home Assistant -->
+  <!-- Eigener Name, damit man sie auf dem Handy von der Browser-Version „Buzz lädt“ unterscheiden kann -->
+  <application android:label="Buzz lädt Auto" android:icon="@drawable/icon" android:theme="@style/Buzz"
+      android:appCategory="game" android:allowBackup="false" android:enableOnBackInvokedCallback="true">
+    <!-- density fehlt mit Absicht: Beim Wechsel zwischen Handy und Auto startet die Ansicht neu und passt sich an -->
+    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:resizeableActivity="true"
+        android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+        <category android:name="android.intent.category.CAR_LAUNCHER"/>
+      </intent-filter>
+      <!-- Nimmt den Link aus „Für die Familie freigeben“ an -->
+      <intent-filter>
+        <action android:name="android.intent.action.SEND"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <data android:mimeType="text/plain"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

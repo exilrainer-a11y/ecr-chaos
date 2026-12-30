@@ -67,3 +67,13 @@ body[data-blatt=mitte] #karte{bottom:calc(var(--leiste) + var(--unten) + 50% - 1
 .strecke{display:flex;border-bottom:1px solid var(--linie)}.strecke button{border:0;background:none;min-height:48px;padding:8px 0}.strecke button:first-child{flex:1;text-align:left;min-width:0}.strecke small{display:block;color:var(--leise)}.strecke .weg{width:48px;font-size:22px;color:var(--leise)}
 #neuAb{flex-direction:column;gap:0;margin:10px 0 8px}#neuFrage input{margin-top:8px}#neuAb small{font-weight:400}#neuAb:disabled{opacity:.6}
 .akku.gross{height:26px;border-radius:8px;margin:14px 0}
+/* Bildschirm im Auto (nur in der Android-App, siehe bord.js): links die Liste, rechts die Karte, größere Tippflächen */
+.bord{--seite:clamp(340px,42vw,440px);--leiste:68px}
+.bord #blatt,.bord #blatt.voll{top:0;right:auto;width:var(--seite);height:auto;border-radius:0;padding-top:0}.bord #griff,.bord #kartegross,.bord #teilen,.bord #teilText{display:none}
+.bord #inhalt,.bord #blatt.voll #inhalt{padding-top:18px;visibility:visible}.bord #leiste{right:auto;width:var(--seite)}.bord #leiste button{font-size:15px}
+.bord #karte,.bord body[data-blatt] #karte{left:var(--seite);bottom:0}.bord .leaflet-tile{width:257px!important;height:257px!important;mix-blend-mode:normal!important}.bord .leaflet-control-attribution{margin-bottom:0!important}.bord #legende{left:calc(var(--seite) + 12px)}
+.bord #oben{left:calc(var(--seite) + 12px);right:12px;display:flex;flex-wrap:wrap}.bord .suche{flex:1 1 300px;max-width:420px}.bord #oben .rund{width:56px}.bord #oben input,.bord #oben .rund{height:52px}.bord #hinweis{flex:0 1 auto}
+.bord .wahl button{min-height:46px}.bord .text,.bord summary,.bord .umfeld summary,.bord .umfeld a{min-height:50px}.bord small,.bord label{font-size:15px}.bord label.regler{font-size:16px}
+.bord .plan a[target]{display:flex;align-items:center;justify-content:center;min-height:50px;border-radius:12px;background:var(--feld);color:var(--ink);font-weight:600;text-decoration:none}.bord .plan .umfeld a[target]{background:none;justify-content:space-between;font-weight:400}
+.bord .leaflet-bar{border:0;box-shadow:0 2px 10px #0003;border-radius:12px;margin:0 12px 12px 0}.bord .leaflet-bar a{width:56px;height:52px;font:600 26px/52px Barlow,sans-serif;background:var(--bg);color:var(--ink);border-color:var(--linie)}.bord .leaflet-bar a:first-child{border-radius:12px 12px 0 0}.bord .leaflet-bar a:last-child{border-radius:0 0 12px 12px}
+#aufHandy{position:fixed;z-index:1300;left:calc(var(--seite) + 12px);right:12px;bottom:28px;margin:0 auto;width:fit-content;padding:14px 20px;border-radius:12px;background:var(--marke);color:var(--aufmarke);font-weight:600;box-shadow:0 4px 18px #0005}

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <color name="grund">#ffffff</color>
+  <color name="marke">#0b4a5a</color>
+  <style name="Buzz" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+    <item name="android:windowBackground">@color/grund</item>
+    <item name="android:windowLayoutInDisplayCutoutMode">always</item>
+  </style>
+</resources>

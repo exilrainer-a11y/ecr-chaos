@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sichtbar sind von 108 nur die mittleren 72 Punkte: 512 × 108 / 72 = 768 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="768" android:viewportHeight="768">
+  <group android:translateX="128" android:translateY="128">
+    <path android:fillColor="#fff" android:pathData="M86,270v-32c0,-48 30,-84 78,-84h154c36,0 62,14 80,44l24,42c6,10 10,20 12,30z"/>
+    <path android:fillColor="#14305f" android:pathData="M86,264h347c2,10 3,18 3,26v20c0,24 -14,38 -38,38H124c-24,0 -38,-14 -38,-38z"/>
+    <path android:fillColor="#14305f" android:pathData="M118,248v-10c0,-32 18,-54 46,-54h54v64zM238,184h72v64h-72zM330,184c20,2 34,12 44,30l18,34h-62z"/>
+    <path android:fillColor="#0c1b36" android:strokeColor="#fff" android:strokeWidth="12" android:pathData="M130,348a36,36 0 1,0 72,0a36,36 0 1,0 -72,0zM316,348a36,36 0 1,0 72,0a36,36 0 1,0 -72,0z"/>
+    <path android:fillColor="#fff" android:pathData="M276,270l-44,46h32l-10,26 46,-44h-32z"/>
+  </group>
+</vector>

@@ -1,0 +1,73 @@
+name: Android-App „Buzz lädt“ prüfen
+
+# Baut die App mit einem Wegwerf-Schlüssel und probiert sie auf einem simulierten Handy mit zweitem Bildschirm aus.
+# Ohne Geheimnisse und nur mit Leserechten. Die Bilder stehen als Text im Protokoll (Zeilen mit @@BILD).
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["android-laden/**", "web/laden/bord.js", "tools/laden-app-test.mjs", ".github/workflows/laden-app-test.yml"] # reine Änderungen an der Webseite: von Hand starten
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  geraet:
+    name: Android API ${{ matrix.api }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [35, 36, 37]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Testgerät starten
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          export ANDROID_AVD_HOME="$HOME/.android/avd" && mkdir -p "$ANDROID_AVD_HOME" # sonst sucht der Emulator woanders als avdmanager
+          ABBILD=$(sdkmanager --list 2>/dev/null | grep -oE 'system-images;android-${{ matrix.api }}(\.[0-9]+)?;google_apis;x86_64' | sort -u | tail -1)
+          echo "Abbild: $ABBILD"
+          yes | sdkmanager --install emulator platform-tools "$ABBILD" > /dev/null
+          echo no | avdmanager create avd -n test -k "$ABBILD" -d pixel_7 --force > /dev/null
+          # Android 17 verlangt diese Grafikfunktion, ohne Grafikkarte ist sie aus. Fehlt sie, stürzt das simulierte Handy ständig ab
+          ZUSATZ="${{ matrix.api >= 37 && '-feature GLDirectMem,HasSharedSlotsHostMemoryAllocator' || '' }}"
+          nohup emulator -avd test $ZUSATZ -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 6144 -cores 4 -partition-size 8000 > emulator.log 2>&1 &
+          sleep 15; tail -25 emulator.log; pgrep -f qemu-system > /dev/null || { echo "Testgerät startet nicht"; exit 1; }
+      - name: App bauen
+        run: |
+          NETZ="-o Acquire::http::Timeout=15 -o Acquire::Retries=4" # der Paketserver hängt manchmal
+          sudo apt-get $NETZ update -qq && sudo apt-get $NETZ install -y -qq aapt apksigner zipalign dalvik-exchange python3-pil > /dev/null
+          keytool -genkeypair -keystore weg.p12 -storetype PKCS12 -storepass wegwerf -alias test -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Test"
+          export SCHLUESSEL=$PWD/weg.p12 PASSWORT=wegwerf
+          [ -f "$ANDROID_HOME/platforms/android-34/android.jar" ] && export ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
+          AUSGABE=$PWD/echt.apk ./android-laden/build.sh && unzip -v echt.apk
+          TESTSEITE=http://localhost:8000/laden/ AUSGABE=$PWD/test.apk ./android-laden/build.sh
+          npm install --no-save --silent ws@8.18.0
+      - name: Prüfen
+        run: |
+          timeout 120 adb wait-for-device || { tail -30 emulator.log; exit 1; }
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done' || { tail -30 emulator.log; exit 1; }
+          # Weitermachen, wenn das System 15 Sekunden lang dasselbe bleibt
+          ruhig() { for i in $(seq 1 20); do a=$(adb shell pidof system_server); sleep 15; [ -n "$a" ] && [ "$a" = "$(adb shell pidof system_server)" ] && adb shell pm path android > /dev/null 2>&1 && return 0; done; return 1; }
+          ruhig || { tail -30 emulator.log; exit 1; }
+          for x in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $x 0 || true; done
+          for i in 1 2 3 4 5 6 7 8; do adb install -r test.apk && break; [ $i = 8 ] && exit 1; sleep 10; done # nach dem Hochfahren dauert es etwas
+          ECHT=echt.apk timeout 900 node tools/laden-app-test.mjs
+      - name: Bilder ins Protokoll
+        if: ${{ !cancelled() }}
+        run: |
+          python3 - <<'PY'
+          import base64, glob, io, os
+          from PIL import Image
+          for f in sorted(glob.glob("bilder/*")):
+              b = Image.open(f).convert("RGB")
+              if b.width > 1280: b.thumbnail((1280, 1280))
+              if b.height > 1400: b.thumbnail((1400, 1400))
+              p = io.BytesIO(); b.save(p, "JPEG", quality=68, optimize=True); t = base64.b64encode(p.getvalue()).decode()
+              for i in range(0, len(t), 6000): print(f"@@BILD {os.path.basename(f).rsplit('.', 1)[0]} {i // 6000} {t[i:i + 6000]}")
+          PY
