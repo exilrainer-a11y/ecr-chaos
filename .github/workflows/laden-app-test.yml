@@ -34,8 +34,8 @@ jobs:
           echo "Abbild: $ABBILD"
           yes | sdkmanager --install emulator platform-tools "$ABBILD" > /dev/null
           echo no | avdmanager create avd -n test -k "$ABBILD" -d pixel_7 --force > /dev/null
-          # Android 17 stürzt sonst bei jedem Auslesen des Bildes ab („Assertion failed: !hasReadColorBufferDma“)
-          ZUSATZ="${{ matrix.api >= 37 && '-feature -GLDirectMem' || '' }}"
+          # Android 17 verlangt diese Grafikfunktion, ohne Grafikkarte ist sie aus. Fehlt sie, stürzt das simulierte Handy ständig ab
+          ZUSATZ="${{ matrix.api >= 37 && '-feature GLDirectMem,HasSharedSlotsHostMemoryAllocator' || '' }}"
           nohup emulator -avd test $ZUSATZ -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 6144 -cores 4 -partition-size 8000 > emulator.log 2>&1 &
           sleep 15; tail -25 emulator.log; pgrep -f qemu-system > /dev/null || { echo "Testgerät startet nicht"; exit 1; }
       - name: App bauen
