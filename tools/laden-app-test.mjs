@@ -37,7 +37,10 @@ async function befehl(methode, params) { // Entwicklerschnittstelle der Webansic
 async function js(ausdruck) { const r = await befehl("Runtime.evaluate", { expression: ausdruck, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; }
 async function warte(was, f, ms = 30000) { const ende = Date.now() + ms; let fehler = ""; while (Date.now() < ende) { try { const x = await f(); if (x) return x; fehler = ""; } catch (e) { fehler = e.message; } await pause(400); } throw new Error(`Zeit um: ${was} ${fehler}`); }
 const bild = n => fs.writeFileSync(`${BILDER}/${n}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"], { maxBuffer: 5e7 }));
-const seitenbild = async n => fs.writeFileSync(`${BILDER}/${n}.jpg`, Buffer.from((await befehl("Page.captureScreenshot", { format: "jpeg", quality: 72 })).data, "base64"));
+const seitenbild = async n => { // Die Aufnahme lässt gemalte Flächen weg (Route und Säulenpunkte), deshalb liegen sie so lange als Bild darüber
+  await js("Promise.all([...document.querySelectorAll('canvas')].map(c=>{const i=new Image();i.src=c.toDataURL();i.className=c.className+' kopie';i.style.cssText=c.style.cssText+';max-width:none';c.after(i);return i.decode()})).then(()=>new Promise(f=>setTimeout(f,300)))");
+  fs.writeFileSync(`${BILDER}/${n}.jpg`, Buffer.from((await befehl("Page.captureScreenshot", { format: "jpeg", quality: 72 })).data, "base64")); await js("document.querySelectorAll('.kopie').forEach(e=>e.remove())");
+};
 let anzeige = 0;
 async function tippe(sel, warten = 700) { // echter Fingertipp auf der Anzeige, auf der die App gerade läuft
   const r = await warte(sel, () => js(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(), f = visualViewport.scale * devicePixelRatio; return r.width ? { x: (r.x + r.width / 2) * f, y: (r.y + r.height / 2) * f } : null; })()`));
@@ -51,7 +54,7 @@ async function autoAnzeige(groesse) { // zweiter Bildschirm wie im Auto
   return anzeige = +await warte("zweite Anzeige", () => [...sh("dumpsys display").matchAll(/mDisplayId=(\d+)/g)].map(m => +m[1]).filter(Boolean).sort((a, b) => b - a)[0]);
 }
 let n = 0, schlecht = 0;
-async function pruefe(was, f) { n++; const t = Date.now(); try { const x = await f(); console.log(`ok ${n} ${was}${x ? ": " + x : ""} (${Math.round((Date.now() - t) / 1000)} s)`); } catch (e) { schlecht++; console.log(`FEHLER ${n} ${was}: ${e.message.slice(0, 700)}`); try { bild("fehler-" + n); console.log("  App beendet: " + (ende().join(", ") || "nie") + "\n" + protokoll()); } catch {} } }
+async function pruefe(was, f) { n++; const t = Date.now(); try { const x = await f(); console.log(`ok ${n} ${was}${x ? ": " + x : ""} (${Math.round((Date.now() - t) / 1000)} s)`); } catch (e) { schlecht++; console.log(`FEHLER ${n} ${was}: ${e.message.slice(0, 1400)}`); try { bild("fehler-" + n); console.log("  App beendet: " + (ende().join(", ") || "nie") + "\n" + protokoll()); } catch {} } }
 
 const ende = () => [...sh(`dumpsys activity exit-info ${PAKET}`).matchAll(/process=de\.buzzlaedt\.app reason=\d+ \(([^)]*)\)(?: subreason=\d+ \(([^)]*)\))?/g)].map(m => m[1] + (m[2] && m[2] !== "UNKNOWN" ? "/" + m[2] : "")); // warum Android die App beendet hat
 const protokoll = () => sh("logcat -d -t 3000 -v time").split("\n").filter(z => /buzzlaedt|lowmemorykiller|Fatal signal|Renderer process/.test(z) && !/adbd|CompatChange|InputDispatcher|shared_image/.test(z)).slice(-14).map(z => "    " + z.slice(6, 230)).join("\n");
@@ -80,8 +83,11 @@ await pruefe("Funkloch beim ersten Start: Fehlerseite, danach geht es weiter", a
 });
 await pruefe("Standort: Android fragt auf dem Handy nach, danach steht er auf der Karte", async () => {
   await warte("Nachfrage", () => /GrantPermissions/.test(oben(0))); bild("02-standortfrage");
-  const m = await warte("Knopf", () => { sh("uiautomator dump /sdcard/x.xml"); return sh("cat /sdcard/x.xml").match(/permission_allow_foreground_only_button"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]/); });
-  sh(`input tap ${(+m[1] + +m[3]) / 2 | 0} ${(+m[2] + +m[4]) / 2 | 0}`);
+  await pause(16000); // die Frage in Ruhe lesen: Der Standort muss danach trotzdem noch ankommen
+  await warte("Freigabe", async () => { // zu frühe Tipps verwirft Android, deshalb so lange, bis die Frage weg ist
+    sh("uiautomator dump /sdcard/x.xml"); const m = sh("cat /sdcard/x.xml").match(/permission_allow_foreground_only_button"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]/);
+    if (m) sh(`input tap ${(+m[1] + +m[3]) / 2 | 0} ${(+m[2] + +m[4]) / 2 | 0}`); await pause(1500); return !/GrantPermissions/.test(oben(0));
+  });
   await warte("Karte am Standort", () => js("Math.abs((JSON.parse(localStorage.laden||'{}').blick||[0])[0]-51.3127)<.05")); const z = await warte("Säulen mit Preis", () => js("document.querySelectorAll('.pin').length"), 45000); await pause(2500); bild("03-handy"); return z + " Säulen auf der Karte, Ortung: " + (sh("dumpsys location").match(/\S+ provider \+registration[^\n]*buzzlaedt[^\n]*/)?.[0].slice(0, 130) || "?");
 });
 await pruefe("Auf dem Handy sieht die Seite aus wie im Browser", async () => { const r = await js("({bord:window.BORD,klasse:document.documentElement.className,breite:innerWidth,app:/BuzzLaedtApp/.test(navigator.userAgent)})"); assert.equal(r.bord, false); assert.equal(r.klasse, ""); assert.ok(r.app && r.breite < 500); return `Breite ${r.breite}`; });
@@ -91,12 +97,13 @@ await pruefe("Geteilter Link trägt Home Assistant ein, Anmeldung läuft in der 
   await warte("Adresse eingetragen", () => js("document.querySelector('#haUrl')?.value==='http://localhost:8123'")); bild("04-geteilt"); await tippe("#hf .knopf");
   await warte("Anmeldeseite in der App", () => js("location.port==='8123'")); bild("05-anmeldung"); await tippe("#rein"); await warte("Akkustand", () => js("/71 %/.test(document.querySelector('#leisteAuto')?.textContent)")); bild("06-verbunden");
 });
-await pruefe("Für die Familie freigeben funktioniert auch ohne Teilen-Menü", async () => { await tippe("[data-seite=auto]"); await tippe("#teilen"); return warte("Rückmeldung", () => js("document.querySelector('#teilText').textContent")); });
-await pruefe("Fremder Text in „Teilen“ öffnet nichts Fremdes", async () => { sh(`am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'https://example.com/laden/' -n ${START}`); await pause(1500); assert.equal(await js("location.port"), "8000"); });
 await pruefe("Handy: Ziel eintippen, Feld und Vorschläge bleiben über der Tastatur", async () => {
   await tippe("[data-seite=route]"); await tippe("#nach", 2500); sh("input text Wuerzbu"); await warte("Vorschläge", () => js("/rzburg/.test(document.querySelector('#nach').closest('.feld').querySelector('.vorschlag:not([hidden])')?.innerText)"), 20000); await pause(1000); bild("07-handy-tastatur");
   const r = await js("(()=>{const f=document.querySelector('#nach').getBoundingClientRect(),v=document.querySelector('#nach').closest('.feld').querySelector('.vorschlag').getBoundingClientRect();return [f.top,v.top,innerHeight].map(Math.round)})()"); sh("input keyevent 4"); await pause(1000); assert.ok(r[0] >= 0 && r[1] + 40 < r[2], r.join()); return `Feld bei ${r[0]}, Vorschläge ab ${r[1]} von ${r[2]}`;
 });
+// Erst danach: Die Vorschau von Android zur Zwischenablage liegt nach dem Kopieren einige Sekunden über der Leiste unten
+await pruefe("Für die Familie freigeben funktioniert auch ohne Teilen-Menü", async () => { await tippe("[data-seite=auto]"); await tippe("#teilen"); return warte("Rückmeldung", () => js("document.querySelector('#teilText').textContent")); });
+await pruefe("Fremder Text in „Teilen“ öffnet nichts Fremdes", async () => { sh(`am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'https://example.com/laden/' -n ${START}`); await pause(1500); assert.equal(await js("location.port"), "8000"); });
 
 await pruefe("Wechsel auf den Bildschirm im Auto: große Ansicht, Anmeldung bleibt", async () => {
   const d = await autoAnzeige("1280x720/160"); starte(d, "CAR_LAUNCHER"); await warte("Auto-Ansicht", () => js("document.documentElement.className==='bord'&&!!document.querySelector('#leiste button[aria-current]')"));
@@ -111,8 +118,16 @@ await pruefe("Tippen auf eine Säule, Google Maps geht auf dem Handy auf, die Ap
 await pruefe("Zurück schließt erst die Säule", async () => { sh(`input -d ${anzeige} keyevent 4`); await warte("Liste", () => js("!document.querySelector('#planHin')")); assert.match(oben(anzeige), /de\.buzzlaedt/); });
 await pruefe("Ladeplan mit echten Daten auf dem Bildschirm im Auto", async () => {
   await js("(()=>{const m=JSON.parse(localStorage.laden||'{}');m.plan??={};m.strecken=[{von:{name:'Mein Standort',ich:true},nach:{name:'Würzburg',zusatz:'Bayern',lat:49.7939,lon:9.9333}}];m.plan.ziel=60;localStorage.laden=JSON.stringify(m);location.reload()})()"); await pause(2500);
-  await tippe("[data-seite=route]"); await tippe(".strecke button"); await warte("Plan", () => js("!!document.querySelector('.plan')||document.querySelector('.fehler')?.innerText"), 90000); await pause(4000);
-  const wo = await js("Math.round(document.querySelector('#erg').getBoundingClientRect().top)"); assert.ok(wo >= 0 && wo < 40, "Ergebnis steht nicht oben, sondern bei " + wo); await seitenbild("15-auto-plan"); bild("16-auto-plan"); return (await js("(document.querySelector('.summe')||document.querySelector('.fehler')).innerText")).replace(/\n/g, " ");
+  // Verlauf mitschreiben: Was steht wann im Ergebnis, wo steht die Liste, welcher Dienst hat nicht geantwortet
+  const verlauf = () => js("window.verlauf.slice(-16).concat(performance.getEntriesByType('resource').filter(e=>e.responseStatus!==200&&!/tile|localhost/.test(e.name)).map(e=>new URL(e.name).host+' '+e.responseStatus)).join(' | ')");
+  await tippe("[data-seite=route]"); await js("(()=>{const i=document.querySelector('#inhalt'),z=window.verlauf=[],m=t=>z.push((performance.now()/1000).toFixed(1)+' '+t);let a='';new MutationObserver(()=>{const e=document.querySelector('#erg'),s=!e?'-':e.querySelector('.plan')?'Plan '+e.className:e.innerText.slice(0,70);if(s!==a)m(a=s)}).observe(i,{childList:true,subtree:true,attributes:true,attributeFilter:['class']});i.addEventListener('scroll',()=>m('Liste bei '+Math.round(i.scrollTop)))})()");
+  await tippe(".strecke button");
+  for (let v = 1; ; v++) {
+    await warte("Plan", () => js("!!document.querySelector('.plan')||!!document.querySelector('.fehler')"), 90000); await pause(4000); const f = await js("document.querySelector('.fehler')?.innerText"); if (!f) break;
+    const sicht = await js("(()=>{const f=document.querySelector('.fehler').getBoundingClientRect(),i=document.querySelector('#inhalt').getBoundingClientRect();return f.top>=i.top&&f.bottom<=i.bottom+1})()"); assert.ok(sicht, "Fehlermeldung ist nicht zu sehen: " + await verlauf());
+    console.log(`  Versuch ${v}: ${f} ${await verlauf()}`); assert.ok(v < 3, f); await pause(5000); await tippe("#los"); // wie jemand, der es gleich noch einmal versucht
+  }
+  const wo = await js("Math.round(document.querySelector('#erg').getBoundingClientRect().top)"); assert.ok(wo >= 0 && wo < 40, `Ergebnis steht nicht oben, sondern bei ${wo}: ${await verlauf()}`); await seitenbild("15-auto-plan"); bild("16-auto-plan"); return (await js("document.querySelector('.summe').innerText")).replace(/\n/g, " ");
 });
 await pruefe("WC, Essen und Hunderunde kommen von OpenStreetMap", async () => { const t = await warte("Umgebung", () => js("[...document.querySelectorAll('.plan .umfeld summary')].map(e=>e.innerText).join(' | ')"), 40000); return t; });
 await pruefe("Nachtansicht im Auto schaltet um, der Ladeplan bleibt stehen", async () => { await tagNacht("17-auto-nacht"); assert.ok(await js("!!document.querySelector('.plan')")); });

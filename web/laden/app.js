@@ -122,11 +122,11 @@ async function ortSicher(q) { // für die Suche beim Rechnen, mit Ersatzdienst
   }
 }
 let zuletzt = null; // letzter Standort, gilt 3 Minuten
-const standort = (genau = false) => new Promise((ok, nein) => {
+const standort = (genau = false, geduld = 15000) => new Promise((ok, nein) => {
   if (!genau && zuletzt && Date.now() - zuletzt.um < 18e4) return ok(zuletzt.ort);
   if (!navigator.geolocation) return nein(new Error("Dieses Gerät liefert keinen Standort."));
   // Die eigene Uhr ist nötig: Solange die Freigabefrage offen ist, zählt die Zeitgrenze des Browsers nicht
-  const uhrwerk = setTimeout(() => nein(new Error(`Dein Standort wurde nicht gefunden. Erlaube ihn ${APP ? "der App" : "im Browser"} oder tippe beim Start einen Ort ein.`)), 15000);
+  const uhrwerk = setTimeout(() => nein(new Error(`Dein Standort wurde nicht gefunden. Erlaube ihn ${APP ? "der App" : "im Browser"} oder tippe beim Start einen Ort ein.`)), geduld);
   navigator.geolocation.getCurrentPosition(p => { clearTimeout(uhrwerk); zuletzt = { um: Date.now(), ort: { name: "Mein Standort", lat: p.coords.latitude, lon: p.coords.longitude } }; ok(zuletzt.ort); },
     e => { clearTimeout(uhrwerk); nein(new Error(e.code === 1 ? "Dein Standort ist nicht freigegeben. " + (BORD ? "Öffne die App einmal auf dem Handy und erlaube ihn dort." : "Tippe beim Start stattdessen einen Ort ein.") : "Dein Standort wurde nicht gefunden. Tippe beim Start stattdessen einen Ort ein.")); },
     { enableHighAccuracy: genau || APP, timeout: 12000, maximumAge: genau ? 5000 : 18e4 });
@@ -260,7 +260,7 @@ function zeigeStation(st) {
 `;
   umAnzeige([st]);
   if ($("#planHin")) $("#planHin").onclick = () => planeZu(st);
-  inhalt.scrollTop = 0; $("#zu").onclick = () => { offen = null; if (seite === "route") { zeigeRoute(); if (R.nachholen) rechne(false, !!R.unterwegs); } else zeichne(); }; if (seite === "karte") zeichne();
+  inhalt.scrollTop = 0; $("#zu").onclick = () => { offen = null; if (seite === "route") { zeigeRoute(); if (R.nachholen) rechne(false, !!R.unterwegs, plan?.nr === lauf); } else zeichne(); }; if (seite === "karte") zeichne();
 }
 
 /* ---------- Route ---------- */
@@ -384,7 +384,9 @@ async function abHier() {
 }
 let lauf = 0, sprung = false; // sprung: Das Ergebnis soll noch nach oben rücken, auch wenn eine neuere Rechnung die erste ablöst
 const neuRechnen = () => { if (plan || R.key || $("#los")?.disabled) rechne(false, !!R.unterwegs); }; // sobald einmal gesucht wurde, wirkt jede Änderung sofort
-async function rechne(springen = true, unterwegs = false) {
+const zumErgebnis = () => { inhalt.scrollTop += $("#erg").getBoundingClientRect().top - inhalt.getBoundingClientRect().top - (BORD ? 14 : 0); }; // scrollIntoView tut in der Auto-Ansicht älterer Webansichten manchmal nichts
+const frischRoute = meldung => { const oben = inhalt.scrollTop; zeigeRoute(meldung); inhalt.scrollTop = oben; }; // neu aufbauen, ohne dass die Liste springt
+async function rechne(springen = true, unterwegs = false, halten = false) { // halten: Scheitert diese Nachbesserung, bleibt der gezeigte Plan stehen
   springen = sprung ||= springen; R.unterwegs = unterwegs; R.nachholen = false; const nr = ++lauf, knopf = $("#los"), sag = t => { if (nr !== lauf || !$("#erg")) return; if (!springen && plan) $("#erg").classList.add("rechnet"); else $("#erg").innerHTML = `<p class="meldung">${t}</p>`; };
   for (const k of ["reserve", "maxSoc", "aufschlag"]) { const n = $("#p-" + k).valueAsNumber; if (n >= 0) M.plan[k] = n; }
   const feld = $("#p-soc"), n = feld.valueAsNumber; if (feld.value !== feld.defaultValue && n > 0 && n <= 100) { setzeAkku(n); feld.defaultValue = feld.value; }
@@ -411,7 +413,7 @@ async function rechne(springen = true, unterwegs = false) {
     if (R.liveKey !== key || Date.now() - R.liveUm > 6e4) { R.liveKey = key; R.liveUm = Date.now(); R.liveOk = null; const p = R.live = belegungLaden(R.sts, R.kaesten).then(ok => { if (R.live === p) { R.liveOk = ok; if (!ok) R.liveUm = 0; } return ok; }); }
     // Der Dienst braucht manchmal über 20 Sekunden: nach 6 Sekunden ohne ihn planen und nachbessern, sobald er da ist
     const frage = R.live, spaet = R.liveOk == null && !await Promise.race([frage.then(() => true), new Promise(f => setTimeout(f, 6000))]), liveOk = !!R.liveOk;
-    if (spaet) frage.then(ok => { if (nr === lauf && seite === "route" && R.live === frage) { if (ok && !$("#rf")) R.nachholen = true; else if (ok) rechne(false, unterwegs); else if (plan) { plan.spaet = false; if ($("#rf")) zeigeRoute(); } } });
+    if (spaet) frage.then(ok => { if (nr === lauf && seite === "route" && R.live === frage) { if (ok && !$("#rf")) R.nachholen = true; else if (ok) rechne(springen && plan?.nr !== nr, unterwegs, plan?.nr === nr); else if (plan?.nr === nr) { plan.spaet = false; if ($("#rf")) frischRoute(); } } });
     let nahe = M.plan.nahe.length ? [...M.plan.nahe] : null, naheAus = false, naheTeil = false, ohneNahe = false;
     if (nahe) { // auf langen Strecken je Abschnitt nur die routennächsten Säulen prüfen, sonst dauert es zu lange
       sag("WC, Essen und Hunderunde werden geprüft …");
@@ -462,8 +464,11 @@ async function rechne(springen = true, unterwegs = false) {
     const drin = new Set(erg.stopps.map(s => s.st.id));
     erg.stopps.forEach(s => { s.alt = R.sts.filter(x => !drin.has(x.id) && !zu.has(x.id) && (!nahe || hatNahe(x, nahe)) && Math.abs(x.km - s.st.km) < 20 && K.istOffen(x, s.ankunft)).map(x => ({ ...x, preis: K.allePreise(aktive, x, "dc", start)[0] })).filter(x => x.preis).sort((a, b) => blockiert(a) - blockiert(b) || a.preis.rang - b.preis.rang || a.off - b.off);
       const frei = s.alt.filter(x => K.belegung(x) === "frei").slice(0, 3); s.alt = K.belegung(s.st) === "frei" ? s.alt.slice(0, 3) : [...frei, ...s.alt.filter(x => !frei.includes(x))].slice(0, 4); });
-    sprung = false; plan = Object.assign(erg, { liveOk, spaet: spaet && R.liveOk == null, gemieden: egal ? [] : [...besetzt.values()], startSoc: soc, start, voller, ohneLive, nahe, naheAus, naheTeil, ohneNahe, knapp, unterwegs, von: R.start, nach: R.ziel }); if (seite === "route") { if (springen) setzeBlatt("mitte"); const oben = inhalt.scrollTop; if (springen || $("#rf")) zeigeRoute(); inhalt.scrollTop = oben; if (springen) $("#erg").scrollIntoView({ block: "start" }); maleRoute(springen || !blatt.classList.contains("klein")); }
-  } catch (e) { if (nr === lauf) { plan = null; sprung = false; $("#legende").hidden = true; weg.clearLayers(); if (seite === "route") zeigeRoute(e.message); } }
+    sprung = false; plan = Object.assign(erg, { nr, liveOk, spaet: spaet && R.liveOk == null, gemieden: egal ? [] : [...besetzt.values()], startSoc: soc, start, voller, ohneLive, nahe, naheAus, naheTeil, ohneNahe, knapp, unterwegs, von: R.start, nach: R.ziel }); if (seite === "route") { if (springen) setzeBlatt("mitte"); if (springen || $("#rf")) frischRoute(); if (springen) zumErgebnis(); maleRoute(springen || !blatt.classList.contains("klein")); }
+  } catch (e) {
+    if (nr === lauf && halten && plan) { plan.spaet = false; if (seite === "route" && $("#rf")) frischRoute(); }
+    else if (nr === lauf) { plan = null; sprung = false; $("#legende").hidden = true; weg.clearLayers(); if (seite === "route") { frischRoute(e.message); if (springen) zumErgebnis(); } }
+  }
   finally { if (nr === lauf && $("#los")) $("#los").disabled = false; }
 }
 let halte;
@@ -659,8 +664,9 @@ amMehr("nahe", w => { M.nahe = w; merke(); offen = null; umStand = ""; zeichne()
 $("#nurFrei").onclick = e => { M.nurFrei = !M.nurFrei; e.currentTarget.setAttribute("aria-pressed", M.nurFrei); merke(); offen = null; zeichne(); };
 amWahl("filter", w => { M.minKw = w; merke(); offen = null; aktualisiere(); });
 suchfeld($("#ort"), o => { offen = null; karte.setView([o.lat, o.lon], 13); });
-async function orten(leise) {
-  try { const p = await standort(); ich?.remove(); ich = L.circleMarker([p.lat, p.lon], { radius: 8, color: "#fff", weight: 3, fillColor: "#1677ff", fillOpacity: 1 }).addTo(karte); karte.setView([p.lat, p.lon], Math.max(12, minZoom())); } catch (e) { if (!leise) hinweis(e.message); }
+async function orten(leise) { // leise: beim ersten Start, wartet auch länger auf die Antwort zur Freigabe und lässt eine inzwischen verschobene Karte stehen
+  const mitte = karte.getCenter(), zoom = karte.getZoom();
+  try { const p = await standort(false, leise ? 18e4 : undefined); ich?.remove(); ich = L.circleMarker([p.lat, p.lon], { radius: 8, color: "#fff", weight: 3, fillColor: "#1677ff", fillOpacity: 1 }).addTo(karte); if (!leise || karte.getZoom() === zoom && karte.distance(karte.getCenter(), mitte) < 2e4) karte.setView([p.lat, p.lon], Math.max(12, minZoom())); } catch (e) { if (!leise) hinweis(e.message); }
 }
 $("#orten").onclick = () => orten();
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { liesAuto(); frisch(); } });

@@ -6,7 +6,7 @@ name: Android-App „Buzz lädt“ prüfen
 on:
   push:
     branches: ["claude/**"]
-    paths: ["android-laden/**", "web/laden/bord.js", "tools/laden-app-test.mjs", ".github/workflows/laden-app-test.yml"]
+    paths: ["android-laden/**", "web/laden/bord.js", "tools/laden-app-test.mjs", ".github/workflows/laden-app-test.yml"] # reine Änderungen an der Webseite: von Hand starten
   workflow_dispatch:
 
 permissions:
@@ -49,7 +49,10 @@ jobs:
         run: |
           timeout 120 adb wait-for-device || { tail -30 emulator.log; exit 1; }
           timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done' || { tail -30 emulator.log; exit 1; }
-          adb shell settings put global window_animation_scale 0; adb shell settings put global transition_animation_scale 0; adb shell settings put global animator_duration_scale 0
+          # Android 17 startet sein System kurz nach dem Hochfahren noch einmal neu: warten, bis es 15 Sekunden lang dasselbe bleibt
+          ruhig() { for i in $(seq 1 20); do a=$(adb shell pidof system_server); sleep 15; [ -n "$a" ] && [ "$a" = "$(adb shell pidof system_server)" ] && adb shell pm path android > /dev/null 2>&1 && return 0; done; return 1; }
+          ruhig || { tail -30 emulator.log; exit 1; }
+          for x in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $x 0 || true; done
           for i in 1 2 3 4 5 6 7 8; do adb install -r test.apk && break; [ $i = 8 ] && exit 1; sleep 10; done # nach dem Hochfahren dauert es etwas
           ECHT=echt.apk timeout 900 node tools/laden-app-test.mjs
       - name: Bilder ins Protokoll
