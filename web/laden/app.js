@@ -255,6 +255,7 @@ function zeigeRoute(meldung) {
     <p>${autoZeile()}</p>${wahl("modus", MODI, M.plan.modus)}
     <p class="leise" style="margin:12px 0 4px">Nur Säulen mit mindestens</p>${wahl("routeKw", [[50, "50 kW"], [100, "100 kW"], [150, "150 kW"]], M.plan.minKw)}
     <p class="leise" style="margin:12px 0 4px">Höchstens von der Route entfernt</p>${wahl("routeWeg", [[1, "1 km"], [2, "2 km"], [5, "5 km"], [10, "10 km"]], M.plan.maxWeg)}
+    <p class="leise" style="margin:12px 0 4px">Ladestopps</p>${wahl("routeLive", [[0, "Alle Säulen"], [1, "Nur mit Belegungsanzeige"]], M.plan.nurLive ? 1 : 0)}
     <label for="p-ziel" class="regler">Am Ziel noch im Akku<b id="zielwert">${M.plan.ziel} %</b></label><input type="range" id="p-ziel" min="5" max="80" step="5" value="${M.plan.ziel}">
     <details><summary>Abfahrt und Reserven</summary><label>Abfahrt<input id="ab" type="datetime-local" value="${R.ab ? lokalZeit(R.ab) : ""}"></label><small class="leise">Leer lassen für jetzt</small><div class="paar">
       ${[["soc", "Akku beim Start (%)", akkuJetzt()], ["reserve", "Unterwegs mindestens (%)", M.plan.reserve], ["maxSoc", "Laden höchstens bis (%)", M.plan.maxSoc], ["aufschlag", "Autobahn-Aufschlag (%)", M.plan.aufschlag]].map(([k, t, v]) => `<label>${t}<input type="number" inputmode="numeric" id="p-${k}" value="${v}" min="0" max="100"></label>`).join("")}</div></details>
@@ -277,6 +278,7 @@ function zeigeRoute(meldung) {
   amWahl("modus", w => { M.plan.modus = w; merke(); neuRechnen(); });
   amWahl("routeKw", w => { M.plan.minKw = w; merke(); neuRechnen(); });
   amWahl("routeWeg", w => { M.plan.maxWeg = w; merke(); neuRechnen(); });
+  amWahl("routeLive", w => { M.plan.nurLive = !!w; merke(); neuRechnen(); });
   $("#p-ziel").oninput = e => { $("#zielwert").textContent = e.target.value + " %"; };
   $("#p-ziel").onchange = e => { M.plan.ziel = e.target.valueAsNumber; merke(); neuRechnen(); };
   $("#rf").onsubmit = e => { e.preventDefault(); rechne(); };
@@ -341,12 +343,13 @@ async function rechne(springen = true, unterwegs = false) {
     const tempo = R.r.duration / 60 / R.laenge, zu = new Set(), besetzt = new Map(), echt = o.verbrauch;
     // Unbekannte Preise mit dem mittleren Ad-hoc-Preis (Dezember 2026: 0,79 €) ansetzen, damit die Reise nicht an Lücken scheitert
     const preis = s => K.allePreise(aktive, s, "dc", start)[0] || { karte: { name: "Preis nicht bekannt" }, preis: .79, rang: .79, start: 0, block: null, geschaetzt: true };
-    let p, erg, voller = false, egal = false, knapp = false;
-    for (let n = 0; n < 20; n++) {
-      const v = R.sts.filter(s => !zu.has(s.id)).map(s => ({ ...s, preis: preis(s) }));
+    let p, erg, voller = false, egal = false, knapp = false, nurLive = M.plan.nurLive && liveOk, ohneLive = false;
+    for (let n = 0; n < 24; n++) {
+      const v = R.sts.filter(s => !zu.has(s.id) && (!nurLive || K.belegung(s))).map(s => ({ ...s, preis: preis(s) }));
       p = K.plane(v, o);
       if (!p && besetzt.size && !egal) { egal = true; besetzt.forEach((_, id) => zu.delete(id)); continue; } // lieber eine volle Säule als gar kein Plan
       if (!p && !voller && o.maxSoc < 100) { voller = true; o.maxSoc = 100; continue; }
+      if (!p && nurLive) { nurLive = false; ohneLive = true; voller = egal = false; besetzt.forEach((_, id) => zu.add(id)); o.maxSoc = Math.max(50, Math.min(100, M.plan.maxSoc)); continue; }
       if (!p && unterwegs && !knapp && o.reserve > 5) { knapp = true; o.reserve = 5; voller = false; o.maxSoc = Math.max(50, Math.min(100, M.plan.maxSoc)); continue; } // unterwegs lieber knapp zur Säule als gar kein Plan
       if (!p) throw new Error(`Mit ${soc} % beim Start, ${o.reserve} % Reserve und ${o.ziel} % am Ziel ist die Strecke so nicht zu schaffen. Nimm am Ziel weniger Rest, senk die Reserve oder die Mindestleistung, oder erlaube mehr Abstand zur Route${R.sts.length < R.laenge / 25 ? ". Säulen im Ausland kennt die App noch nicht" : ""}.`);
       let neu = false;
@@ -374,23 +377,42 @@ async function rechne(springen = true, unterwegs = false) {
     if (!erg) throw new Error("Es wurde kein sicherer Ladeplan gefunden. Versuch es mit mehr Reserve oder einem anderen Zwischenziel.");
     erg.stopps.forEach(s => { const o = R.sts.find(x => x.id === s.st.id); s.st.umwegKm = o.umwegKm; s.st.umwegMin = o.umwegMin; });
     const drin = new Set(erg.stopps.map(s => s.st.id));
-    erg.stopps.forEach(s => { s.alt = R.sts.filter(x => !drin.has(x.id) && !zu.has(x.id) && Math.abs(x.km - s.st.km) < 20 && K.istOffen(x, s.ankunft)).map(x => ({ ...x, preis: K.allePreise(aktive, x, "dc", start)[0] })).filter(x => x.preis).sort((a, b) => blockiert(a) - blockiert(b) || a.preis.rang - b.preis.rang || a.off - b.off).slice(0, 3); });
-    plan = Object.assign(erg, { liveOk, spaet: spaet && R.liveOk == null, gemieden: egal ? [] : [...besetzt.values()], startSoc: soc, start, voller, knapp, unterwegs, von: R.start, nach: R.ziel }); if (seite === "route") { if (springen) setzeBlatt("mitte"); const oben = inhalt.scrollTop; if (springen || $("#rf")) zeigeRoute(); inhalt.scrollTop = oben; if (springen) $("#erg").scrollIntoView({ block: "start" }); maleRoute(springen || !blatt.classList.contains("klein")); }
-  } catch (e) { if (nr === lauf) { plan = null; weg.clearLayers(); if (seite === "route") zeigeRoute(e.message); } }
+    erg.stopps.forEach(s => { s.alt = R.sts.filter(x => !drin.has(x.id) && !zu.has(x.id) && Math.abs(x.km - s.st.km) < 20 && K.istOffen(x, s.ankunft)).map(x => ({ ...x, preis: K.allePreise(aktive, x, "dc", start)[0] })).filter(x => x.preis).sort((a, b) => blockiert(a) - blockiert(b) || a.preis.rang - b.preis.rang || a.off - b.off);
+      const frei = s.alt.filter(x => K.belegung(x) === "frei").slice(0, 3); s.alt = K.belegung(s.st) === "frei" ? s.alt.slice(0, 3) : [...frei, ...s.alt.filter(x => !frei.includes(x))].slice(0, 4); });
+    plan = Object.assign(erg, { liveOk, spaet: spaet && R.liveOk == null, gemieden: egal ? [] : [...besetzt.values()], startSoc: soc, start, voller, ohneLive, knapp, unterwegs, von: R.start, nach: R.ziel }); if (seite === "route") { if (springen) setzeBlatt("mitte"); const oben = inhalt.scrollTop; if (springen || $("#rf")) zeigeRoute(); inhalt.scrollTop = oben; if (springen) $("#erg").scrollIntoView({ block: "start" }); maleRoute(springen || !blatt.classList.contains("klein")); }
+  } catch (e) { if (nr === lauf) { plan = null; $("#legende").hidden = true; weg.clearLayers(); if (seite === "route") zeigeRoute(e.message); } }
   finally { if (nr === lauf && $("#los")) $("#los").disabled = false; }
 }
 let halte;
-const maleHalte = () => { halte.clearLayers(); plan.stopps.forEach((s, i) => pin(s.st, `${i + 1} · ${s.st.preis.geschaetzt ? "?" : preisZahl(s.st.preis)}`, "halt", 0, liveKurz(s.st)).on("click", () => zeigeStation(s.st)).addTo(halte)); };
+const FARBE = { frei: "#22a35a", voll: "#d0432b", defekt: "#d0432b" };
+const maleHalte = () => { halte.clearLayers();
+  const drin = new Set(plan.stopps.map(s => s.st.id)), rang = s => ({ frei: 2, voll: 1, defekt: 1 })[K.belegung(s)] || 0; // freie zuletzt, also obenauf
+  R.sts.filter(s => !drin.has(s.id)).sort((a, b) => rang(a) - rang(b)).forEach(s => { const f = FARBE[K.belegung(s)]; L.circleMarker([s.lat, s.lon], { radius: f ? 7 : 4, color: "#fff", weight: f ? 1.5 : 1, fillColor: f || "#7d8f96", fillOpacity: 1 }).on("click", () => zeigeStation(mitPreisDc(s))).addTo(halte); });
+  plan.stopps.forEach((s, i) => pin(s.st, `${i + 1} · ${s.st.preis.geschaetzt ? "?" : preisZahl(s.st.preis)}`, "halt", 0, liveKurz(s.st)).on("click", () => zeigeStation(s.st)).addTo(halte)); };
 function maleRoute(einpassen = true) { // wer die Karte gerade groß ansieht, behält seinen Ausschnitt
   weg.clearLayers(); saeulen.clearLayers(); hinweis(""); if (!plan) return;
   const l = L.polyline(plan.linie.map(p => [p[1], p[0]]), { color: "#0b7fa3", weight: 6, opacity: .85 }).addTo(weg);
   halte = L.layerGroup().addTo(weg); maleHalte();
   L.circleMarker([plan.nach.lat, plan.nach.lon], { radius: 8, color: "#fff", weight: 3, fillColor: "#0b4a5a", fillOpacity: 1 }).addTo(weg);
-  linie = l; if (einpassen) passeEin();
+  $("#legende").hidden = false; linie = l; if (einpassen) passeEin();
 }
 let linie = null;
 function passeEin() {
   if (plan && linie) karte.fitBounds(linie.getBounds(), { paddingTopLeft: [40, 40], paddingBottomRight: [40, 40] });
+}
+// Ein Kästchen je Ladepunkt: grün frei, rot belegt, grau gestört oder unklar
+function platzBild(st) {
+  const l = st.live, b = K.belegung(st); if (!b) return `<div class="plaetze unbekannt"><b>Belegung unbekannt</b><small>${l && l.unklar < l.gesamt ? altText(l) : "Der Betreiber meldet sie für diese Säule nicht."}</small></div>`;
+  const n = Math.min(12, l.gesamt), teil = [["f", l.frei], ["b", l.belegt], ["g", l.gesamt - l.frei - l.belegt]].flatMap(([k, z]) => Array(Math.max(0, z)).fill(k)).slice(0, n);
+  return `<div class="plaetze ${b}"><b>${b === "frei" ? `${l.frei} von ${l.gesamt} frei` : b === "voll" ? "Alle belegt" : "Außer Betrieb"}</b><span aria-hidden="true">${teil.map(k => `<i class="${k}"></i>`).join("")}</span><small>Letzte Änderung ${alter(l.zeit)}</small></div>`;
+}
+const freiListe = () => R.sts.filter(s => K.belegung(s) === "frei").sort((a, b) => a.km - b.km).map(mitPreisDc);
+const mitPreisDc = s => ({ ...s, preis: K.allePreise(aktive, s, "dc", new Date())[0] || null });
+function maleFreiListe() { // eigene Liste, damit die Minutenaktualisierung nur sie neu zeichnet
+  const e = $("#freiListe"); if (!e || !plan) return; const l = freiListe(), gemeldet = R.sts.filter(s => K.belegung(s)).length;
+  $("#freiTitel").textContent = `Freie Säulen an der Route (${l.length})`;
+  e.innerHTML = `<p class="leise"><small>${gemeldet} von ${R.sts.length} Säulen melden ihre Belegung aktuell. Sortiert nach Entfernung vom Start.</small></p>` + l.slice(0, 60).map((s, i) => zeileSt(s, i, ` · bei km ${Math.round(s.km)}, ${wegText(s)}, ${h(s.ort)}`)).join("");
+  e.querySelectorAll(".zeile").forEach(b => b.onclick = () => { const s = l[b.dataset.i]; karte.setView([s.lat, s.lon], 14); zeigeStation(s); });
 }
 function zeigePlan() {
   const p = plan, tagAnders = p.ankunft.toDateString() !== p.start.toDateString();
@@ -398,25 +420,29 @@ function zeigePlan() {
   $("#erg").innerHTML = `<div class="summe"><div><b>${p.stopps.length ? euro(p.euro) : "0 €"}</b><span>Laden, ${Math.round(p.kwh)} kWh</span></div><div><b>${uhr(p.ankunft)}</b><span>Ankunft${tagAnders ? " " + p.ankunft.toLocaleDateString("de-DE", { day: "numeric", month: "numeric" }) : ""}</span></div><div><b>${Math.round(p.ankunftSoc)} %</b><span>am Ziel</span></div></div>
     <p class="leise">${Math.round(p.km)} km, ${dauer(p.fahrMin)} Fahrt ohne Verkehr${p.stopps.length ? ` und ${dauer(p.ladeMin)} an der Säule` : ". Du kommst ohne Laden an"}.</p>
     ${p.voller ? `<p class="meldung">Mit deiner Obergrenze geht es nicht. Dieser Plan lädt deshalb auch über ${M.plan.maxSoc} %.</p>` : ""}
+    ${p.ohneLive ? `<p class="meldung">Nur mit Säulen, die ihre Belegung melden, geht diese Strecke nicht. Der Plan nutzt deshalb auch andere.</p>` : ""}
     ${p.knapp ? `<p class="meldung">Mit ${M.plan.reserve} % Reserve ist keine Säule erreichbar. Dieser Plan geht unterwegs bis auf 5 % herunter. Fahr sparsam.</p>` : ""}
     ${p.gemieden.length ? `<p class="meldung">Übersprungen, weil gerade voll oder gestört: ${p.gemieden.map(h).join(", ")}.</p>` : ""}
     <ol class="plan"><li><b>${uhr(p.start)} ${h(p.von.name)}</b><div class="akku"><i style="left:0;width:${p.startSoc}%"></i></div><small class="leise">Start mit ${p.startSoc} %</small></li>
-    ${p.stopps.map((s, i) => `<li><div class="kopf"><div><b>${uhr(s.ankunft)} ${h(s.st.name)}</b><br><small class="leise">${h(s.st.adresse)}, ${h(s.st.ort)} · ${s.st.dc} kW, ${s.st.punkte} Ladepunkte<br>${wegText(s.st)} · ${umwegText(s.st)}</small><div data-live="${i}">${liveZeile(s.st)}</div></div>${s.st.preis.geschaetzt ? `<span class="preis">?</span>` : chip(s.st.preis)}</div>
+    ${p.stopps.map((s, i) => `<li><div class="kopf"><div><b>${uhr(s.ankunft)} ${h(s.st.name)}</b><br><small class="leise">${h(s.st.adresse)}, ${h(s.st.ort)} · ${s.st.dc} kW, ${s.st.punkte} Ladepunkte<br>${wegText(s.st)} · ${umwegText(s.st)}</small></div>${s.st.preis.geschaetzt ? `<span class="preis">?</span>` : chip(s.st.preis)}</div>
+      <div data-live="${i}">${platzBild(s.st)}</div>
       <div class="akku"><i class="alt" style="left:0;width:${Math.max(0, s.von)}%"></i><i style="left:${Math.max(0, s.von)}%;width:${s.bis - Math.max(0, s.von)}%"></i></div>
       <p><b>${Math.round(s.von)} auf ${Math.round(s.bis)} % in ${Math.round(s.min)} Min., ${s.st.preis.geschaetzt ? "geschätzt " : "ca. "}${euro(s.euro)}</b><br>${s.st.preis.geschaetzt ? "Preis nicht bekannt, vorher prüfen" : "Mit " + h(s.st.preis.karte.name) + (s.st.preis.roaming ? ` (${fremdText(s.st.preis)})` : "")}${Array.isArray(s.st.preis.preis) || s.st.preis.teils ? ", vorsichtig gerechnet" : ""}</p>
       <a href="${navi(s.st)}" target="_blank" rel="noopener">Hierhin navigieren</a>
-      ${s.alt.length ? `<details><summary>Alternativen in der Nähe</summary>${s.alt.map((x, n) => zeileSt(x, i + "-" + n, ` · ${Math.abs(x.km - s.st.km) < 1 ? "gleiche Stelle" : Math.round(Math.abs(x.km - s.st.km)) + " km " + (x.km < s.st.km ? "vorher" : "danach")}, ${wegText(x)}, ${h(x.ort)}`)).join("")}</details>` : ""}</li>`).join("")}
+      ${s.alt.length ? `<details ${K.belegung(s.st) !== "frei" && K.belegung(s.alt[0]) === "frei" ? "open" : ""}><summary>${K.belegung(s.st) !== "frei" && K.belegung(s.alt[0]) === "frei" ? "In der Nähe ist gerade frei" : "Alternativen in der Nähe"}</summary>${s.alt.map((x, n) => zeileSt(x, i + "-" + n, ` · ${Math.abs(x.km - s.st.km) < 1 ? "gleiche Stelle" : Math.round(Math.abs(x.km - s.st.km)) + " km " + (x.km < s.st.km ? "vorher" : "danach")}, ${wegText(x)}, ${h(x.ort)}`)).join("")}</details>` : ""}</li>`).join("")}
     <li><b>${uhr(p.ankunft)} ${h(p.nach.name)}</b><div class="akku"><i style="left:0;width:${Math.max(0, p.ankunftSoc)}%"></i></div></li></ol>
+    <details id="freiAlle"><summary id="freiTitel"></summary><div id="freiListe"></div></details>
     <a class="knopf" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&travelmode=driving${p.von.ich ? "" : `&origin=${p.von.lat},${p.von.lon}`}&destination=${p.nach.lat},${p.nach.lon}${zwischen ? "&waypoints=" + encodeURIComponent(zwischen) : ""}">Ganze Route in Google Maps</a>
     ${p.stopps.length ? `<p class="leise"><small>Google Maps kennt deine Ladezeit nicht. Zur Ankunftszeit dort kommen rund ${dauer(p.ladeMin)} für ${p.stopps.length === 1 ? "den Ladestopp" : "die Ladestopps"} dazu.${p.stopps.length > 3 ? " Im Handybrowser nimmt Google nur drei Zwischenziele an. Prüfe, ob alle Ladestopps da sind." : ""}</small></p>` : ""}
     <p class="leise"><small>${p.liveOk ? "Die Belegung gilt für jetzt und wird jede Minute erneuert. Bis du ankommst, kann sie sich ändern: Schau kurz vorher noch einmal nach." : p.spaet ? "Die Belegung lädt noch. Der Plan wird danach automatisch geprüft." : "Die Belegung ist gerade nicht abrufbar."}</small></p>`;
-  $("#erg").querySelectorAll(".zeile").forEach(b => b.onclick = () => { const [i, n] = b.dataset.i.split("-"), s = p.stopps[i].alt[n]; karte.setView([s.lat, s.lon], 14); zeigeStation(s); });
+  $("#erg").querySelectorAll(".plan .zeile").forEach(b => b.onclick = () => { const [i, n] = b.dataset.i.split("-"), s = p.stopps[i].alt[n]; karte.setView([s.lat, s.lon], 14); zeigeStation(s); });
+  maleFreiListe();
 }
 
 async function livePlan() {
-  const p = plan; if (!p?.stopps.length) return; const ok = await belegungLaden(R.sts, R.kaesten); if (!ok || p !== plan) return;
-  p.stopps.forEach((s, i) => { const neu = R.sts.find(x => x.id === s.st.id); if (!neu) return; s.st.live = neu.live; const e = document.querySelector(`[data-live="${i}"]`); if (e) e.innerHTML = liveZeile(s.st); });
-  if (seite === "route" && !offen) maleHalte();
+  const p = plan; if (!p) return; const ok = await belegungLaden(R.sts, R.kaesten); if (!ok || p !== plan) return;
+  p.stopps.forEach((s, i) => { const neu = R.sts.find(x => x.id === s.st.id); if (!neu) return; s.st.live = neu.live; const e = document.querySelector(`[data-live="${i}"]`); if (e) e.innerHTML = platzBild(s.st); });
+  if (seite === "route") { maleHalte(); maleFreiListe(); }
 }
 
 /* ---------- Ladekarten ---------- */
@@ -511,7 +537,7 @@ async function liesAuto() {
 /* ---------- Seiten ---------- */
 function setzeBlatt(k) { // Größe des unteren Felds; die Karte füllt immer den Rest
   const vorher = blatt.className; blatt.className = k; if (k !== "voll") document.body.dataset.blatt = k;
-  const kn = $("#kartegross"), klein = k === "klein"; kn.hidden = seite !== "route"; kn.setAttribute("aria-label", klein ? "Karte verkleinern" : "Karte vergrößern"); kn.setAttribute("aria-pressed", klein);
+  const kn = $("#kartegross"), klein = k === "klein"; kn.hidden = seite !== "route"; kn.setAttribute("aria-label", klein ? "Karte verkleinern" : "Karte vergrößern"); kn.setAttribute("aria-pressed", klein); $("#legende").hidden = seite !== "route" || !plan;
   $("#griff").dataset.text = seite === "route" ? "Ladeplan anzeigen" : "Liste anzeigen";
   if (k !== "voll" && k !== vorher) { karte.invalidateSize({ pan: false }); if (seite === "route" && plan) passeEin(); }
 }
