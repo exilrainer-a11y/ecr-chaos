@@ -12,10 +12,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: laden-app-test-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   geraet:
     name: Android API ${{ matrix.api }}
