@@ -41,7 +41,10 @@ jobs:
           ruhig() { for i in $(seq 1 20); do a=$(adb shell pidof system_server); sleep 15; [ -n "$a" ] && [ "$a" = "$(adb shell pidof system_server)" ] && adb shell pm path android > /dev/null 2>&1 && return 0; done; return 1; }
           ruhig || { tail -30 emulator.log; exit 1; }
           for x in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $x 0 || true; done
-          timeout 780 python3 tools/navi-probe.py
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          sdkmanager --list 2>/dev/null | grep -iE "extras;google;(auto|simulators)|head" | head
+          yes | sdkmanager --install "extras;google;auto" > /dev/null; ls -la "$ANDROID_HOME/extras/google/auto" || true; file "$ANDROID_HOME/extras/google/auto/desktop-head-unit" || true; ldd "$ANDROID_HOME/extras/google/auto/desktop-head-unit" | grep -i "not found" || true
+          timeout 300 python3 tools/navi-probe.py
       - name: Bilder ins Protokoll
         if: ${{ !cancelled() }}
         run: |
