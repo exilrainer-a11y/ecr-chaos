@@ -372,7 +372,8 @@ const fahrtziel = () => plan ? plan.nach : M.fahrt && Date.now() - M.fahrt.um < 
 async function abHier() {
   const ziel = fahrtziel(), knopf = $("#neuAb"); if (!ziel) return;
   knopf.disabled = true; $("#neuFrage").innerHTML = `<p class="meldung">Standort und Akkustand werden geholt …</p>`;
-  const ort = standort(true).then(o => ({ o }), e => ({ e })); // läuft neben der Akkuabfrage
+  // Läuft neben der Akkuabfrage. Kommt kein frischer Standort, etwa im Parkhaus, zählt der letzte von höchstens drei Minuten
+  const ort = standort(true).catch(e => { if (zuletzt && Date.now() - zuletzt.um < 18e4) return zuletzt.ort; throw e; }).then(o => ({ o }), e => ({ e }));
   if (haAktiv()) await Promise.race([liesAuto(), new Promise(f => setTimeout(f, 8000))]);
   const { o, e } = await ort; if (seite !== "route" || !$("#neuFrage")) return;
   if (e) { $("#neuAb").disabled = false; $("#neuFrage").innerHTML = `<p class="meldung fehler">${h(e.message)}</p>`; return; }

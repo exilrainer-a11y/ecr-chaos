@@ -42,11 +42,11 @@ const seitenbild = async n => { // Die Aufnahme lässt gemalte Flächen weg (Rou
   await js("Promise.all([...document.querySelectorAll('canvas')].map(c=>{const i=new Image();i.src=c.toDataURL();i.className=c.className+' kopie';i.style.cssText=c.style.cssText+';max-width:none';c.after(i);return i.decode()})).then(()=>new Promise(f=>setTimeout(f,300)))");
   fs.writeFileSync(`${BILDER}/${n}.jpg`, Buffer.from((await befehl("Page.captureScreenshot", { format: "jpeg", quality: 72 })).data, "base64")); await js("document.querySelectorAll('.kopie').forEach(e=>e.remove())");
 };
-let anzeige = 0;
+let anzeige = 0, tipp = "";
 async function tippe(sel, warten = 700) { // echter Fingertipp auf der Anzeige, auf der die App gerade läuft
   const r = await warte(sel, () => js(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(), f = visualViewport.scale * devicePixelRatio; return r.width ? { x: (r.x + r.width / 2) * f, y: (r.y + r.height / 2) * f } : null; })()`));
   const m = sh(`dumpsys activity ${PAKET}`).match(/android\.webkit\.WebView\{[^}]*? (\d+),(\d+)-(\d+),(\d+)/); // Lage der Webansicht in der Anzeige
-  sh(`input -d ${anzeige} tap ${Math.round(r.x + +m[1])} ${Math.round(r.y + +m[2])}`); await pause(warten);
+  tipp = `${sel} bei ${Math.round(r.x + +m[1])},${Math.round(r.y + +m[2])}, Webansicht ${m.slice(1)}`; sh(`input -d ${anzeige} tap ${Math.round(r.x + +m[1])} ${Math.round(r.y + +m[2])}`); await pause(warten);
 }
 const oben = d => { const t = sh("dumpsys activity activities"), a = t.split(/^Display #/m).find(x => x.startsWith(d + " ")) || ""; return a.match(/(?:topResumedActivity|mResumedActivity|ResumedActivity)[:=]\s*ActivityRecord\{\S+ \S+ (\S+)/)?.[1] || ""; };
 const starte = (d, art) => sh(`am start -W ${d ? "--display " + d : ""} -a android.intent.action.MAIN -c android.intent.category.${art} -n ${START}`);
@@ -142,16 +142,22 @@ async function wechseltest() { // Zündung an, Zündung aus, weiter auf dem Hand
     return `${a}, ${w} ms nach dem Ausschalten geöffnet, richtig nach ${((Date.now() - t) / 1000).toFixed(1)} s`;
   });
 }
+const MITSCHNITT = "window.tipps||(()=>{window.tipps=[];for(const t of ['pointerdown','pointerup','pointercancel','touchstart','touchend','touchcancel','click','scroll','resize'])window.addEventListener(t,e=>{const f=e.changedTouches?e.changedTouches[0]:e;tipps.push([t,Math.round(performance.now()),Math.round(f.clientX),Math.round(f.clientY),e.target===window?'Fenster':e.target.id||e.target.className||e.target.nodeName].join(' '));if(tipps.length>60)tipps.shift()},true);new PerformanceObserver(l=>l.getEntries().forEach(e=>tipps.push('beschäftigt '+Math.round(e.startTime)+' bis '+Math.round(e.startTime+e.duration)))).observe({entryTypes:['longtask']})})()";
+const lage = sel => js(`JSON.stringify({jetzt:Math.round(performance.now()),tipps:window.tipps,ziel:(e=>e&&(r=>[r.x,r.y,r.width,r.height].map(Math.round))(e.getBoundingClientRect()))(document.querySelector(${JSON.stringify(sel)})),fenster:[innerWidth,innerHeight,visualViewport.scale,devicePixelRatio],sicht:document.visibilityState,vorn:document.hasFocus()})`);
 async function dauertest() {
-  sh("logcat -G 16M");
-  for (let i = 1; i <= +(process.env.MAL || 14); i++) await pruefe("Runde " + i, async () => {
-    await tippe(ROUTE, 300); await warte("Google Maps leitet", fuehrt, 40000); await warte("App im Auto geschlossen", () => !imAuto(), 15000); await pause([0, 3000, 12000][i % 3]);
+  sh("logcat -G 16M"); let verloren = 0;
+  const sicher = async (sel, was, f) => { // tippt, schreibt Verlorenes mit und versucht es dann wie ein Mensch noch einmal
+    await js(MITSCHNITT); await tippe(sel, 0); const t1 = tipp;
+    for (let v = 1; ; v++) { try { return [v, await warte(was, f, 7000)]; } catch (e) { verloren++; console.log(`  VERLOREN (Versuch ${v}): ${t1} ${await lage(sel)}`); await seitenbild(`verloren-${n}-${v}`); if (v > 3) throw e; await tippe(sel, 0); } }
+  };
+  for (let i = 1; i <= +(process.env.MAL || 16); i++) await pruefe("Runde " + i, async () => {
+    sh(`am force-stop ${MAPS}`); const [a] = await sicher(ROUTE, "Übergabe", () => js("/übernimmt|startet auf dem Handy/.test(document.querySelector('#aufHandy').textContent)&&!document.querySelector('#aufHandy').hidden").catch(() => !imAuto()));
+    await warte("Google Maps leitet", fuehrt, 40000); await warte("App im Auto geschlossen", () => !imAuto(), 15000); await pause([0, 3000, 12000][i % 3]);
     starte(anzeige, "CAR_LAUNCHER"); await warte("Auto-Ansicht mit der Fahrt von vorhin", () => js("window.BORD&&!!document.querySelector('#neuAb')"));
-    await js("(()=>{window.ortLog=[];const g=navigator.geolocation,alt=g.getCurrentPosition.bind(g);g.getCurrentPosition=(ok,nein,o)=>{const t=performance.now(),e={o,seitStart:Math.round(t)};ortLog.push(e);alt(p=>{e.ok=Math.round(performance.now()-t);e.alter=Date.now()-p.timestamp;ok(p)},f=>{e.fehler=f.code+' '+f.message;e.nach=Math.round(performance.now()-t);nein(f)},o)}})()");
-    await tippe("#neuAb", 0); const t = Date.now(), lage = () => js("JSON.stringify({ort:window.ortLog,knopf:document.querySelector('#neuAb')?.disabled,frage:document.querySelector('#neuFrage')?.innerText,sicht:document.visibilityState,vorn:document.hasFocus()})");
-    await warte("Frage nach dem Akkustand", () => js("!!document.querySelector('#nf .knopf')"), 25000).catch(async e => { const a = await lage(); console.log("  Protokoll:\n" + sh("logcat -d -v time -t 4000").split("\n").filter(z => /location|gnss|geoloc|cr_|chromium/i.test(z) && !/WifiNetwork|SensorManager/.test(z)).slice(-70).map(z => "    " + z.slice(6, 230)).join("\n")); throw new Error(`${e.message}, ${a} ${await ortLage()}`); });
-    const s = ((Date.now() - t) / 1000).toFixed(1), l = await lage(); await planImAuto("#nf .knopf"); return `Frage nach ${s} s, ${l}`;
+    const [b] = await sicher("#neuAb", "Knopf reagiert", () => js("!!document.querySelector('#neuFrage').innerText"));
+    await planImAuto("#nf .knopf"); return `Route beim ${a}. Tipp, neu planen beim ${b}. Tipp`;
   });
+  console.log(`Verlorene Tipps: ${verloren}`);
 }
 async function uebergabe() {
   await pruefe("Vorbereitung: Google Maps leitet zum ersten Mal, die Hinweise dabei sind bestätigt", async () => {
