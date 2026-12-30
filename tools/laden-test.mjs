@@ -100,3 +100,18 @@ test("Versionsnummer passt zum Zwischenspeicher", async () => {
   const { VERSION } = await import("../web/laden/version.js"), { readFileSync } = await import("node:fs");
   assert.ok(readFileSync(new URL("../web/laden/sw.js", import.meta.url), "utf8").includes(`"laden-v${VERSION}"`));
 });
+
+test("Umgebung: WC, Essen, Hunderunde werden eingeordnet, der nächste Ort zuerst", async () => {
+  const U = await import("../web/laden/umfeld.js"), s = { lat: 49, lon: 12 }, n = (m, tags) => ({ type: "node", lat: 49 + m / 111190, lon: 12, tags });
+  const weg = (m, lang, tags) => ({ type: "way", tags, geometry: [{ lat: 49 + m / 111190, lon: 12 - lang / 2 / 72950 }, { lat: 49 + m / 111190, lon: 12 + lang / 2 / 72950 }] });
+  const [u] = U.zuordnen([s], [n(300, { amenity: "toilets" }), n(90, { amenity: "fuel", name: "Aral" }), n(50, { amenity: "toilets", access: "private" }), n(80, { shop: "bakery", name: "Beck", opening_hours: "Mo-Sa 06:00-18:00; Su off" }), n(700, { amenity: "cafe" }),
+    weg(150, 400, { highway: "track" }), weg(40, 60, { highway: "footway" }), weg(200, 500, { highway: "track" }), weg(100, 300, { leisure: "park", dog: "no" }), { type: "way", tags: { landuse: "forest" }, geometry: [null, { lat: 49.003, lon: 12 }] }]);
+  assert.deepEqual(u.wc.map(x => [x.was, x.m, !!x.wohl]), [["WC", 300, false], ["WC wohl bei", 90, true]]);
+  assert.deepEqual(u.essen.map(x => [x.was, x.m, x.zeit]), [["Bäcker", 80, "Mo-Sa 06:00-18:00, So zu"]]);
+  assert.deepEqual(u.hund.map(x => [x.was, x.m]), [["Feldweg", 150], ["Wald", 330]]);
+});
+test("Umgebung: nahe Säulen teilen sich einen Kasten, ferne nicht", async () => {
+  const U = await import("../web/laden/umfeld.js"), k = U.umKaesten([{ lat: 49, lon: 12 }, { lat: 49.001, lon: 12.001 }, { lat: 49.5, lon: 12 }]);
+  assert.deepEqual(k.map(x => x.sts.length), [2, 1]); assert.ok(k[0].k[0] < 49 - .0055 && k[0].k[2] > 49.001 + .0055);
+  const f = U.umFrage(k.map(x => x.k)); assert.equal(f.split("(").length, f.split(")").length); assert.ok(!/NaN|undefined/.test(f));
+});

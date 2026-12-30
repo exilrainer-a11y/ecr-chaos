@@ -2,6 +2,7 @@ import { TARIFE, STAND, BETREIBER, OHNE_ROAMING } from "./tarife.js";
 import * as K from "./kern.js";
 import * as HA from "./ha.js";
 import { AUTOS } from "./autos.js";
+import * as U from "./umfeld.js";
 import { VERSION, VOM } from "./version.js";
 
 const $ = s => document.querySelector(s), inhalt = $("#inhalt"), blatt = $("#blatt");
@@ -15,6 +16,7 @@ const M = Object.assign({ aktiv: ["adhoc", "enbw-s", "ewe", "adac", "electrovers
   strecken: [], zuhause: null, hand: null, fahrt: null, autoId: "buzz", garage: {}, zehn80: null,
   plan: { reserve: 10, ziel: 15, maxSoc: 80, aufschlag: 10, modus: 10, minKw: 100 } }, JSON.parse(localStorage.getItem("laden") || "{}"));
 M.plan.maxWeg ??= 5; // km Luftlinie neben der Strecke
+M.nahe ??= []; M.plan.nahe ??= []; // gewünscht an der Säule: wc, essen, hund (Karte und Route getrennt, wie bei der Leistung)
 // Direktlink auf einen Kartenausschnitt: #51.3127,9.4797,13
 const ausschnitt = location.hash.match(/^#(-?[\d.]+),(-?[\d.]+),(\d+)$/); if (ausschnitt) M.blick = ausschnitt.slice(1).map(Number);
 const merke = () => localStorage.setItem("laden", JSON.stringify(M));
@@ -38,6 +40,45 @@ async function hole(url, opt = {}, ms = 12000) { // wartet nie länger als ms
     if (e.fertig || opt.signal?.aborted) throw e;
     throw new Error(!navigator.onLine ? "Keine Verbindung. Bist du online?" : `${new URL(url).hostname} antwortet gerade nicht. Versuch es gleich noch einmal.`);
   } finally { clearTimeout(uhrwerk); }
+}
+// Umgebung der Säulen (OpenStreetMap über Overpass). Ein Monat Zwischenspeicher, damit der Gemeinschaftsdienst wenig zu tun hat
+const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter"];
+let umfeld = new Map(), umFehler = 0; const umLaeuft = new Map();
+try { umfeld = new Map(JSON.parse(localStorage.getItem("laden-umfeld") || "[]").filter(([, [zeit]]) => Date.now() - zeit < 30 * 864e5)); } catch {}
+const um = s => umfeld.get(U.ortKey(s))?.[1], hatNahe = (s, was) => was.every(w => um(s)?.[w].length);
+async function umfeldFrage(sts) {
+  const body = () => new URLSearchParams({ data: U.umFrage(U.umKaesten(sts).map(x => x.k)) });
+  for (const url of OVERPASS) try {
+    const d = await hole(url, { method: "POST", body: body() }, 28000); if (d.remark && /error|timed out/i.test(d.remark)) throw new Error(d.remark);
+    U.zuordnen(sts, d.elements).forEach((x, i) => umfeld.set(U.ortKey(sts[i]), [Date.now(), x]));
+    while (umfeld.size > 700) umfeld.delete(umfeld.keys().next().value);
+    try { localStorage.setItem("laden-umfeld", JSON.stringify([...umfeld])); } catch { localStorage.removeItem("laden-umfeld"); } return true;
+  } catch {}
+  umFehler = Date.now(); return false;
+}
+// Lädt, was noch fehlt: höchstens zwei Anfragen gleichzeitig, keine Säule doppelt. true = alles da
+async function umfeldLaden(sts) {
+  const fehlt = [...new Map(sts.filter(s => !um(s)).map(s => [U.ortKey(s), s])).values()], neu = fehlt.filter(s => !umLaeuft.has(U.ortKey(s))), warte = new Set(fehlt.map(s => umLaeuft.get(U.ortKey(s))).filter(Boolean));
+  const pakete = []; for (let i = 0; i < neu.length; i += 30) pakete.push(neu.slice(i, i + 30));
+  const spur = async n => { for (let i = n; i < pakete.length; i += 2) if (!await umfeldFrage(pakete[i])) return; };
+  if (neu.length) { const p = Promise.all([spur(0), spur(1)]); neu.forEach(s => umLaeuft.set(U.ortKey(s), p)); p.finally(() => neu.forEach(s => umLaeuft.delete(U.ortKey(s)))); warte.add(p); }
+  await Promise.all(warte); return sts.every(um);
+}
+const meter = m => m < 30 ? "direkt hier" : m + " m";
+const umText = s => { const u = um(s); if (!u) return "";
+  const w = u.wc[0], e = u.essen[0], d = u.hund[0];
+  return [w && (/bei$/.test(w.was) ? `${w.was} ${w.name || "Tankstelle"} ${meter(w.m)}` : `${w.was} ${meter(w.m)}`), e && `${e.was} ${meter(e.m)}`, d && `${d.was} ${meter(d.m)}`].filter(Boolean).join(" · "); };
+function umInhalt(s) {
+  const u = um(s); if (!u) return `<p class="leise"><small>${Date.now() - umFehler < 6e4 && !umLaeuft.has(U.ortKey(s)) ? "WC, Essen und Hunderunde sind gerade nicht abrufbar" : "WC, Essen und Hunderunde werden gesucht …"}</small></p>`;
+  const auf = umOffen.has(U.ortKey(s)), t = umText(s);
+  if (!t) return `<p class="leise"><small>WC, Essen, Hunderunde: in der Nähe nichts eingetragen</small></p>`;
+  return `<details ${auf ? "open" : ""}><summary>${h(t)}</summary>${Object.entries(U.NAHE).map(([b, [titel]]) => `<h3>${titel}</h3>` + (u[b].map(x => `<a target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&origin=${s.lat},${s.lon}&destination=${x.lat},${x.lon}&travelmode=walking"><span>${h(/bei$/.test(x.was) ? x.was + " " + (x.name || "Tankstelle") : x.name ? x.name + " (" + x.was + ")" : x.was)}${x.zeit || x.kostet ? `<small>${h([x.kostet && "kostenpflichtig", x.zeit].filter(Boolean).join(" · "))}</small>` : ""}</span><b>${meter(x.m)}</b></a>`).join("") || `<p class="leise"><small>nichts eingetragen</small></p>`)).join("")}
+    <p class="leise"><small>Aus OpenStreetMap, Luftlinie. Es kann mehr geben, als dort eingetragen ist. „Wohl“ heißt: dort gibt es meist ein WC, eingetragen ist es nicht.</small></p></details>`;
+}
+const umOffen = new Set(), umFeld = s => `<div class="umfeld" data-um="${U.ortKey(s)}">${umInhalt(s)}</div>`;
+function umAnzeige(sts) { // füllt die Felder, sobald die Daten da sind; nach einem Fehler eine Minute Pause
+  const male = () => sts.forEach(s => { document.querySelectorAll(`[data-um="${U.ortKey(s)}"]`).forEach(e => { e.innerHTML = umInhalt(s); e.querySelector("details")?.addEventListener("toggle", x => umOffen[x.target.open ? "add" : "delete"](U.ortKey(s))); }); document.querySelectorAll(`[data-umt="${U.ortKey(s)}"]`).forEach(e => { e.textContent = umText(s); }); });
+  if (Date.now() - umFehler > 6e4 && !sts.every(um)) umfeldLaden(sts).then(male); male();
 }
 async function register(where, geo, signal) {
   const alle = [];
@@ -138,7 +179,18 @@ async function aktualisiere() {
       geladen = { b: g, kw: M.minKw, sts: K.stationen(f).filter(s => !M.minKw || s.dc >= M.minKw) };
     } catch (e) { if (e.name !== "AbortError") hinweis(e.message); return; }
   }
-  hinweis(""); zeichne(); liveKarte();
+  hinweis(""); zeichne(); liveKarte(); karteUmfeld();
+}
+let umStand = ""; // Umgebungsfilter der Karte: laedt, weit (zu viele Säulen), aus (Dienst fehlt)
+async function karteUmfeld() {
+  const setze = (s, t) => { umStand = s; hinweis(t); zeichne(); };
+  if (!M.nahe.length || !geladen) { if (umStand) setze("", ""); return; }
+  const g = geladen, b = karte.getBounds(), da = g.sts.filter(s => b.contains([s.lat, s.lon])), fehlt = da.filter(s => !um(s));
+  if (!fehlt.length) return setze("", "");
+  if (fehlt.length > 120) return setze("weit", "Zoom näher heran, um nach WC, Essen oder Hunderunde zu filtern");
+  setze("laedt", "Umgebung der Säulen wird geprüft …"); const ok = await umfeldLaden(da);
+  if (seite !== "karte" || g !== geladen || !karte.getBounds().equals(b)) return;
+  setze(ok ? "" : "aus", ok ? "" : "WC, Essen und Hunderunde sind gerade nicht abrufbar. Du siehst alle Säulen.");
 }
 async function liveKarte() { // höchstens einmal je Minute
   const g = geladen; if (!g || Date.now() - (g.live || 0) < 55e3) return; g.live = Date.now();
@@ -158,7 +210,7 @@ function liveZeile(st) {
 }
 function zeichne() {
   const b = karte.getBounds();
-  sicht = (geladen?.sts || []).filter(s => b.contains([s.lat, s.lon])).filter(s => !M.nurFrei || K.belegung(s) === "frei").map(mitPreis).sort((a, b) => blockiert(a) - blockiert(b) || (a.preis?.rang ?? 9) - (b.preis?.rang ?? 9));
+  sicht = (geladen?.sts || []).filter(s => b.contains([s.lat, s.lon])).filter(s => !M.nurFrei || K.belegung(s) === "frei").filter(s => !M.nahe.length || umStand === "aus" || hatNahe(s, M.nahe)).map(mitPreis).sort((a, b) => blockiert(a) - blockiert(b) || (a.preis?.rang ?? 9) - (b.preis?.rang ?? 9));
   saeulen.clearLayers(); const belegt = new Set();
   sicht.forEach((s, i) => { // günstigste zuerst; wo es eng wird, bleibt für die teureren ein Punkt
     const p = karte.latLngToContainerPoint([s.lat, s.lon]), x = Math.round(p.x / 58), y = Math.round(p.y / 40), eng = [-1, 0, 1].some(d => belegt.has((x + d) + "," + y));
@@ -171,12 +223,13 @@ function zeichne() {
 }
 let zugT; karte.on("moveend", () => { const c = karte.getCenter(); M.blick = [c.lat, c.lng, karte.getZoom()]; merke(); clearTimeout(zugT); zugT = setTimeout(aktualisiere, 350); });
 
+const naheText = was => was.map(w => U.NAHE[w][0]).join(" und ");
 const kw = st => st.dc ? st.dc + " kW" : "AC " + st.ac + " kW";
-const zeileSt = (s, i, extra = "") => `<button class="zeile" data-i="${i}">${chip(s.preis)}<div><strong>${h(s.name)}</strong><small>${s.preis ? h(s.preis.karte.name) + (s.preis.teils ? " (nur EWE-Partner)" : s.preis.roaming ? " (Roaming)" : "") : "Kein Preis bekannt"} · ${kw(s)}${extra || " · " + h(s.ort)}</small>${liveChip(s)}</div></button>`;
+const zeileSt = (s, i, extra = "") => `<button class="zeile" data-i="${i}">${chip(s.preis)}<div><strong>${h(s.name)}</strong><small>${s.preis ? h(s.preis.karte.name) + (s.preis.teils ? " (nur EWE-Partner)" : s.preis.roaming ? " (Roaming)" : "") : "Kein Preis bekannt"} · ${kw(s)}${extra || " · " + h(s.ort)}</small>${liveChip(s)}<small class="umt" data-umt="${U.ortKey(s)}">${h(umText(s))}</small></div></button>`;
 function zeigeListe() {
   const erst = M.aktiv.length === 1 && M.aktiv[0] === "adhoc";
   inhalt.innerHTML = (erst ? `<div class="meldung"><b>Welche Ladekarten hast du?</b><p>Gerade siehst du nur Preise ohne Vertrag.</p><button class="knopf" id="zuKarten">Ladekarten auswählen</button></div>` : "")
-    + `<h2 style="margin-top:0">Am günstigsten hier</h2>` + (geladen?.ok === false ? `<p class="meldung">Die Belegung ist gerade nicht abrufbar. Preise und Säulen stimmen trotzdem.</p>` : "") + (sicht.length ? sicht.slice(0, 30).map((s, i) => zeileSt(s, i)).join("") : `<p class="leise">${M.nurFrei ? "Hier ist gerade keine Säule als frei gemeldet. Schalte „Nur freie“ aus, um alle zu sehen." : "Im Kartenausschnitt sind keine passenden Säulen geladen."} Such einen Ort oder zoom näher heran.</p>`)
+    + `<h2 style="margin-top:0">Am günstigsten hier</h2>` + (geladen?.ok === false ? `<p class="meldung">Die Belegung ist gerade nicht abrufbar. Preise und Säulen stimmen trotzdem.</p>` : "") + (sicht.length ? sicht.slice(0, 30).map((s, i) => zeileSt(s, i)).join("") : `<p class="leise">${umStand === "laedt" ? "Die Umgebung der Säulen wird gerade geprüft." : umStand === "weit" ? "Für den Filter nach WC, Essen oder Hunderunde sind hier zu viele Säulen." : M.nahe.length ? `Hier ist an keiner Säule ${naheText(M.nahe)} eingetragen.` : M.nurFrei ? "Hier ist gerade keine Säule als frei gemeldet. Schalte „Nur freie“ aus, um alle zu sehen." : "Im Kartenausschnitt sind keine passenden Säulen geladen."} Such einen Ort oder zoom näher heran.</p>`)
     + (M.nurFrei ? `<p class="leise"><small>Säulen ohne aktuelle Belegungsmeldung sind ausgeblendet.</small></p>` : "")
     + `<p class="leise"><small>Preise in € je kWh, Stand ${datumText(STAND)}. Bei „?“, „~“ und „ab“ vor dem Laden in der App nachsehen.</small></p>`;
   inhalt.querySelectorAll(".zeile").forEach(b => b.onclick = () => { const s = sicht[b.dataset.i]; karte.panTo([s.lat, s.lon]); zeigeStation(s); });
@@ -195,12 +248,13 @@ function zeigeStation(st) {
   inhalt.innerHTML = `<div class="kopf"><h1>${h(st.name)}</h1><button class="text" id="zu">Schließen</button></div>
     <p>${h(st.adresse)}, ${h(st.ort)}</p><p class="leise">${[st.dc && "Schnellladen bis " + st.dc + " kW", st.ac && "AC bis " + st.ac + " kW"].filter(Boolean).join(" · ")} · ${st.punkte} Ladepunkt${st.punkte === 1 ? "" : "e"}<br>
     ${st.zeiten === "247" ? "Rund um die Uhr offen" : st.zeiten ? (offenJetzt ? "Jetzt offen" : "Jetzt geschlossen") : offenJetzt ? "Öffnungszeiten nicht gemeldet" : "Vermutlich geschlossen (Marktzeiten)"}</p>
-    ${st.off != null ? `<p class="leise">${wegText(st)}</p>` : ""}<p id="live">${liveZeile(st)}</p>
+    ${st.off != null ? `<p class="leise">${wegText(st)}</p>` : ""}<p id="live">${liveZeile(st)}</p>${umFeld(st)}
     <div class="paar">${seite === "karte" ? `<button class="knopf" id="planHin">Route planen</button>` : ""}<a class="knopf ${seite === "karte" ? "zweit" : ""}" href="${navi(st)}" target="_blank" rel="noopener">Google Maps</a></div>
     <h2>Deine Karten hier</h2>${preise.map(p => `<div class="zeile">${chip(p)}<div><strong>${h(p.karte.name)}</strong><small>20 auf 80 % ${p.preis !== p.rang ? "bis ca." : "ca."} ${euro(kwh * p.rang + p.start)}${p.roaming ? " · " + fremdText(p) : ""}${p.block ? ` · ab ${p.block[1]} Min. ${K.preisText(p.block[0])} €/Min.` : ""}${p.bis ? " · Aktion bis " + datumText(p.bis) : ""}</small></div></div>`).join("") || `<p class="leise">Für ${h(st.betreiber)} ist bei deinen Karten kein Preis hinterlegt. Unter „Ladekarten“ kannst du ihn ergänzen.</p>`}
     ${OHNE_ROAMING.includes(st.op) ? "" : aktive.filter(k => k.nurApp && !preise.some(p => p.karte.id === k.id)).map(k => `<div class="zeile">${chip()}<div><strong>${h(k.name)}</strong><small>Preis je Säule, nur in der App zu sehen</small></div></div>`).join("")}
     ${tipp && (!best || tipp.rang < best.rang - .005) ? `<p class="meldung">Günstiger ginge es mit <b>${h(tipp.karte.name)}</b>: ${K.preisText(tipp.preis)} €/kWh${tipp.karte.gebuehr ? ", dafür " + euro(tipp.karte.gebuehr) + " im Monat" : ", ohne Grundgebühr"}${tipp.karte.hinweis ? " (" + h(tipp.karte.hinweis) + ")" : ""}.</p>` : ""}
 `;
+  umAnzeige([st]);
   if ($("#planHin")) $("#planHin").onclick = () => planeZu(st);
   inhalt.scrollTop = 0; $("#zu").onclick = () => { offen = null; if (seite === "route") { zeigeRoute(); if (R.nachholen) rechne(false, !!R.unterwegs); } else zeichne(); }; if (seite === "karte") zeichne();
 }
@@ -232,6 +286,8 @@ const schnellwahl = feld => () => {
 const MODI = [[2, "Günstig"], [10, "Ausgewogen"], [35, "Schnell"]];
 const wahl = (id, werte, akt) => `<div class="wahl" id="${id}" role="group">${werte.map(([w, t]) => `<button type="button" data-w="${w}" aria-pressed="${w === akt}">${t}</button>`).join("")}</div>`;
 const amWahl = (id, f) => $("#" + id).querySelectorAll("button").forEach(b => b.onclick = () => { $("#" + id).querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b)); f(+b.dataset.w); });
+const mehrwahl = (id, an) => `<div class="wahl" id="${id}" role="group" aria-label="In der Nähe der Säule">${Object.entries(U.NAHE).map(([w, [t]]) => `<button type="button" data-w="${w}" aria-pressed="${an.includes(w)}">${t}</button>`).join("")}</div>`;
+const amMehr = (id, f) => $("#" + id).querySelectorAll("button").forEach(b => b.onclick = () => { b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") !== "true"); f([...$("#" + id).querySelectorAll("[aria-pressed=true]")].map(x => x.dataset.w)); });
 const lokalZeit = d => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
 // Gewähltes Auto. Home Assistant zählt beim Buzz von selbst, bei anderen Autos erst mit gewähltem Sensor
 const auto = () => AUTOS.find(x => x.id === M.autoId) || AUTOS[0], istBuzz = () => auto().id === "buzz";
@@ -263,6 +319,7 @@ function zeigeRoute(meldung) {
       <p class="leise" id="heimText"><small>${M.zuhause ? h(M.zuhause.zusatz) + ". " : ""}Wird nur auf diesem Gerät gespeichert.</small></p>${M.zuhause ? `<button type="button" class="text" id="heimWeg">Zu Hause löschen</button>` : ""}</details>
     <p>${autoZeile()}</p>${wahl("modus", MODI, M.plan.modus)}
     <p class="leise" style="margin:12px 0 4px">Nur Säulen mit mindestens</p>${wahl("routeKw", [[50, "50 kW"], [100, "100 kW"], [150, "150 kW"], [300, "300 kW"]], M.plan.minKw)}
+    <p class="leise" style="margin:12px 0 4px">Zu Fuß von der Säule erreichbar</p>${mehrwahl("routeNahe", M.plan.nahe)}
     <p class="leise" style="margin:12px 0 4px">Höchstens von der Route entfernt</p>${wahl("routeWeg", [[1, "1 km"], [2, "2 km"], [5, "5 km"], [10, "10 km"]], M.plan.maxWeg)}
     <p class="leise" style="margin:12px 0 4px">Ladestopps</p>${wahl("routeLive", [[0, "Alle Säulen"], [1, "Nur mit Belegungsanzeige"]], M.plan.nurLive ? 1 : 0)}
     <label for="p-ziel" class="regler">Am Ziel noch im Akku<b id="zielwert">${zielSoc()} %</b></label><input type="range" id="p-ziel" min="5" max="80" step="5" value="${zielSoc()}">
@@ -286,6 +343,7 @@ function zeigeRoute(meldung) {
   $("#von").onfocus = e => e.target.select();
   amWahl("modus", w => { M.plan.modus = w; merke(); neuRechnen(); });
   amWahl("routeKw", w => { M.plan.minKw = w; merke(); neuRechnen(); });
+  amMehr("routeNahe", w => { M.plan.nahe = w; merke(); neuRechnen(); });
   amWahl("routeWeg", w => { M.plan.maxWeg = w; merke(); neuRechnen(); });
   amWahl("routeLive", w => { M.plan.nurLive = !!w; merke(); neuRechnen(); });
   $("#p-ziel").oninput = e => { $("#zielwert").textContent = e.target.value + " %"; };
@@ -347,18 +405,27 @@ async function rechne(springen = true, unterwegs = false) {
     // Der Dienst braucht manchmal über 20 Sekunden: nach 6 Sekunden ohne ihn planen und nachbessern, sobald er da ist
     const frage = R.live, spaet = R.liveOk == null && !await Promise.race([frage.then(() => true), new Promise(f => setTimeout(f, 6000))]), liveOk = !!R.liveOk;
     if (spaet) frage.then(ok => { if (nr === lauf && seite === "route" && R.live === frage) { if (ok && !$("#rf")) R.nachholen = true; else if (ok) rechne(false, unterwegs); else if (plan) { plan.spaet = false; if ($("#rf")) zeigeRoute(); } } });
+    let nahe = M.plan.nahe.length ? [...M.plan.nahe] : null, naheAus = false, naheTeil = false, ohneNahe = false;
+    if (nahe) { // auf langen Strecken je Abschnitt nur die routennächsten Säulen prüfen, sonst dauert es zu lange
+      sag("WC, Essen und Hunderunde werden geprüft …");
+      const teile = new Map(); [...R.sts].sort((a, b) => a.off - b.off).forEach(s => { const k = Math.floor(s.km / 50); (teile.get(k) || teile.set(k, []).get(k)).push(s); });
+      const je = Math.max(8, Math.floor(240 / teile.size)), pruef = [...teile.values()].flatMap(x => x.slice(0, je)); naheTeil = pruef.length < R.sts.length;
+      const ok = pruef.every(um) || Date.now() - umFehler > 3e4 && await Promise.race([umfeldLaden(pruef), new Promise(f => setTimeout(f, 45000, false))]); if (nr !== lauf) return;
+      if (!ok) { naheAus = true; nahe = null; }
+    }
     sag("Günstigste Ladestopps werden ausgewählt …");
     const start = R.ab || new Date(), o = { strecke: R.laenge, akku: M.auto.akku, zehn80: zehn80(), soc, verbrauch: M.auto.verbrauch * (1 + M.plan.aufschlag / 100), reserve: M.plan.reserve, ziel: zielSoc(), maxSoc: Math.max(50, Math.min(100, M.plan.maxSoc)), stundenwert: M.plan.modus };
     const tempo = R.r.duration / 60 / R.laenge, zu = new Set(), besetzt = new Map(), echt = o.verbrauch;
     // Unbekannte Preise mit dem mittleren Ad-hoc-Preis (Dezember 2026: 0,79 €) ansetzen, damit die Reise nicht an Lücken scheitert
     const preis = s => K.allePreise(aktive, s, "dc", start)[0] || { karte: { name: "Preis nicht bekannt" }, preis: .79, rang: .79, start: 0, block: null, geschaetzt: true };
     let p, erg, voller = false, egal = false, knapp = false, nurLive = M.plan.nurLive && liveOk, ohneLive = false;
-    for (let n = 0; n < 24; n++) {
-      const v = R.sts.filter(s => !zu.has(s.id) && (!nurLive || K.belegung(s))).map(s => ({ ...s, preis: preis(s) }));
+    for (let n = 0; n < 30; n++) {
+      const v = R.sts.filter(s => !zu.has(s.id) && (!nurLive || K.belegung(s)) && (!nahe || hatNahe(s, nahe))).map(s => ({ ...s, preis: preis(s) }));
       p = K.plane(v, o);
       if (!p && besetzt.size && !egal) { egal = true; besetzt.forEach((_, id) => zu.delete(id)); continue; } // lieber eine volle Säule als gar kein Plan
       if (!p && !voller && o.maxSoc < 100) { voller = true; o.maxSoc = 100; continue; }
       if (!p && nurLive) { nurLive = false; ohneLive = true; voller = egal = false; besetzt.forEach((_, id) => zu.add(id)); o.maxSoc = Math.max(50, Math.min(100, M.plan.maxSoc)); continue; }
+      if (!p && nahe) { nahe = null; ohneNahe = true; nurLive = M.plan.nurLive && liveOk; ohneLive = voller = egal = false; besetzt.forEach((_, id) => zu.add(id)); o.maxSoc = Math.max(50, Math.min(100, M.plan.maxSoc)); continue; }
       if (!p && unterwegs && !knapp && o.reserve > 5) { knapp = true; o.reserve = 5; voller = false; o.maxSoc = Math.max(50, Math.min(100, M.plan.maxSoc)); continue; } // unterwegs lieber knapp zur Säule als gar kein Plan
       if (!p) throw new Error(`Mit ${soc} % beim Start, ${o.reserve} % Reserve und ${o.ziel} % am Ziel ist die Strecke so nicht zu schaffen. Nimm am Ziel weniger Rest, senk die Reserve oder die Mindestleistung, oder erlaube mehr Abstand zur Route${R.sts.length < R.laenge / 25 ? ". Säulen im Ausland kennt die App noch nicht" : ""}.`);
       let neu = false;
@@ -378,7 +445,7 @@ async function rechne(springen = true, unterwegs = false) {
       const zuhaben = halte.filter(s => !K.istOffen(s.st, s.ankunft)); if (zuhaben.length) { zuhaben.forEach(s => zu.add(s.st.id)); continue; }
       const ganz = p.stopps.length ? await strecke([A, ...p.stopps.map(s => [s.st.lon, s.st.lat]), Z], "full") : R.r;
       erg = K.nachrechnen(p, ganz.legs.map(l => ({ km: l.distance / 1000, min: l.duration / 60 })), { ...o, verbrauch: echt }, start); erg.linie = ganz.geometry.coordinates;
-      if ((p.stopps.length && erg.tief < o.reserve - 1.5 || erg.ankunftSoc < o.ziel - 1.5) && n < 18) { o.verbrauch *= 1.03; erg = null; continue; }
+      if ((p.stopps.length && erg.tief < o.reserve - 1.5 || erg.ankunftSoc < o.ziel - 1.5) && n < 24) { o.verbrauch *= 1.03; erg = null; continue; }
       break;
     }
     if (nr !== lauf) return;
@@ -386,17 +453,18 @@ async function rechne(springen = true, unterwegs = false) {
     if (!erg) throw new Error("Es wurde kein sicherer Ladeplan gefunden. Versuch es mit mehr Reserve oder einem anderen Zwischenziel.");
     erg.stopps.forEach(s => { const o = R.sts.find(x => x.id === s.st.id); s.st.umwegKm = o.umwegKm; s.st.umwegMin = o.umwegMin; });
     const drin = new Set(erg.stopps.map(s => s.st.id));
-    erg.stopps.forEach(s => { s.alt = R.sts.filter(x => !drin.has(x.id) && !zu.has(x.id) && Math.abs(x.km - s.st.km) < 20 && K.istOffen(x, s.ankunft)).map(x => ({ ...x, preis: K.allePreise(aktive, x, "dc", start)[0] })).filter(x => x.preis).sort((a, b) => blockiert(a) - blockiert(b) || a.preis.rang - b.preis.rang || a.off - b.off);
+    erg.stopps.forEach(s => { s.alt = R.sts.filter(x => !drin.has(x.id) && !zu.has(x.id) && (!nahe || hatNahe(x, nahe)) && Math.abs(x.km - s.st.km) < 20 && K.istOffen(x, s.ankunft)).map(x => ({ ...x, preis: K.allePreise(aktive, x, "dc", start)[0] })).filter(x => x.preis).sort((a, b) => blockiert(a) - blockiert(b) || a.preis.rang - b.preis.rang || a.off - b.off);
       const frei = s.alt.filter(x => K.belegung(x) === "frei").slice(0, 3); s.alt = K.belegung(s.st) === "frei" ? s.alt.slice(0, 3) : [...frei, ...s.alt.filter(x => !frei.includes(x))].slice(0, 4); });
-    plan = Object.assign(erg, { liveOk, spaet: spaet && R.liveOk == null, gemieden: egal ? [] : [...besetzt.values()], startSoc: soc, start, voller, ohneLive, knapp, unterwegs, von: R.start, nach: R.ziel }); if (seite === "route") { if (springen) setzeBlatt("mitte"); const oben = inhalt.scrollTop; if (springen || $("#rf")) zeigeRoute(); inhalt.scrollTop = oben; if (springen) $("#erg").scrollIntoView({ block: "start" }); maleRoute(springen || !blatt.classList.contains("klein")); }
+    plan = Object.assign(erg, { liveOk, spaet: spaet && R.liveOk == null, gemieden: egal ? [] : [...besetzt.values()], startSoc: soc, start, voller, ohneLive, nahe, naheAus, naheTeil, ohneNahe, knapp, unterwegs, von: R.start, nach: R.ziel }); if (seite === "route") { if (springen) setzeBlatt("mitte"); const oben = inhalt.scrollTop; if (springen || $("#rf")) zeigeRoute(); inhalt.scrollTop = oben; if (springen) $("#erg").scrollIntoView({ block: "start" }); maleRoute(springen || !blatt.classList.contains("klein")); }
   } catch (e) { if (nr === lauf) { plan = null; $("#legende").hidden = true; weg.clearLayers(); if (seite === "route") zeigeRoute(e.message); } }
   finally { if (nr === lauf && $("#los")) $("#los").disabled = false; }
 }
 let halte;
+const passtNahe = s => !plan.nahe || hatNahe(s, plan.nahe);
 const FARBE = { frei: "#22a35a", voll: "#d0432b", defekt: "#d0432b" };
 const maleHalte = () => { halte.clearLayers();
   const drin = new Set(plan.stopps.map(s => s.st.id)), rang = s => ({ frei: 2, voll: 1, defekt: 1 })[K.belegung(s)] || 0; // freie zuletzt, also obenauf
-  R.sts.filter(s => !drin.has(s.id)).sort((a, b) => rang(a) - rang(b)).forEach(s => { const f = FARBE[K.belegung(s)]; L.circleMarker([s.lat, s.lon], { radius: f ? 7 : 4, color: "#fff", weight: f ? 1.5 : 1, fillColor: f || "#7d8f96", fillOpacity: 1 }).on("click", () => zeigeStation(mitPreisDc(s))).addTo(halte); });
+  R.sts.filter(s => !drin.has(s.id) && passtNahe(s)).sort((a, b) => rang(a) - rang(b)).forEach(s => { const f = FARBE[K.belegung(s)]; L.circleMarker([s.lat, s.lon], { radius: f ? 7 : 4, color: "#fff", weight: f ? 1.5 : 1, fillColor: f || "#7d8f96", fillOpacity: 1 }).on("click", () => zeigeStation(mitPreisDc(s))).addTo(halte); });
   plan.stopps.forEach((s, i) => pin(s.st, `${i + 1} · ${s.st.preis.geschaetzt ? "?" : preisZahl(s.st.preis)}`, "halt", 0, liveKurz(s.st)).on("click", () => zeigeStation(s.st)).addTo(halte)); };
 function maleRoute(einpassen = true) { // wer die Karte gerade groß ansieht, behält seinen Ausschnitt
   weg.clearLayers(); saeulen.clearLayers(); hinweis(""); if (!plan) return;
@@ -415,17 +483,17 @@ function platzBild(st) {
   const n = Math.min(12, l.gesamt), teil = [["f", l.frei], ["b", l.belegt], ["g", l.gesamt - l.frei - l.belegt]].flatMap(([k, z]) => Array(Math.max(0, z)).fill(k)).slice(0, n);
   return `<div class="plaetze ${b}"><b>${b === "frei" ? `${l.frei} von ${l.gesamt} frei` : b === "voll" ? "Alle belegt" : "Außer Betrieb"}</b><span aria-hidden="true">${teil.map(k => `<i class="${k}"></i>`).join("")}</span><small>Letzte Änderung ${alter(l.zeit)}</small></div>`;
 }
-const freiListe = () => R.sts.filter(s => K.belegung(s) === "frei").sort((a, b) => a.km - b.km).map(mitPreisDc);
+const freiListe = () => R.sts.filter(s => K.belegung(s) === "frei" && passtNahe(s)).sort((a, b) => a.km - b.km).map(mitPreisDc);
 const mitPreisDc = s => ({ ...s, preis: K.allePreise(aktive, s, "dc", new Date())[0] || null });
 function maleFreiListe() { // eigene Liste, damit die Minutenaktualisierung nur sie neu zeichnet
-  const e = $("#freiListe"); if (!e || !plan) return; const l = freiListe(), gemeldet = R.sts.filter(s => K.belegung(s)).length;
+  const e = $("#freiListe"); if (!e || !plan) return; const l = freiListe(), alle = R.sts.filter(passtNahe), gemeldet = alle.filter(s => K.belegung(s)).length;
   $("#freiTitel").textContent = `Freie Säulen an der Route (${l.length})`;
-  e.innerHTML = `<p class="leise"><small>${gemeldet} von ${R.sts.length} Säulen melden ihre Belegung aktuell. Sortiert nach Entfernung vom Start.</small></p>` + l.slice(0, 60).map((s, i) => zeileSt(s, i, ` · bei km ${Math.round(s.km)}, ${wegText(s)}, ${h(s.ort)}`)).join("");
+  e.innerHTML = `<p class="leise"><small>${gemeldet} von ${alle.length} ${plan.nahe ? "passenden " : ""}Säulen melden ihre Belegung aktuell. Sortiert nach Entfernung vom Start.</small></p>` + l.slice(0, 60).map((s, i) => zeileSt(s, i, ` · bei km ${Math.round(s.km)}, ${wegText(s)}, ${h(s.ort)}`)).join("");
   e.querySelectorAll(".zeile").forEach(b => b.onclick = () => { const s = l[b.dataset.i]; karte.setView([s.lat, s.lon], 14); zeigeStation(s); });
 }
 function zielSaeule(p) { // Ziel ist selbst eine Säule: Belegung und bester Preis
   const s = p.nach.saeule; if (!s) return ""; const b = K.allePreise(aktive, s, art(s), p.ankunft)[0];
-  return `<small class="leise">${h(p.nach.zusatz)} · ${kw(s)}</small><div id="zielLive">${platzBild(s)}</div>${b ? `<p>${chip(b)} Mit ${h(b.karte.name)}</p>` : ""}`;
+  return `<small class="leise">${h(p.nach.zusatz)} · ${kw(s)}</small><div id="zielLive">${platzBild(s)}</div>${umFeld(s)}${b ? `<p>${chip(b)} Mit ${h(b.karte.name)}</p>` : ""}`;
 }
 function zeigePlan() {
   const p = plan, tagAnders = p.ankunft.toDateString() !== p.start.toDateString();
@@ -434,11 +502,12 @@ function zeigePlan() {
     <p class="leise">${Math.round(p.km)} km, ${dauer(p.fahrMin)} Fahrt ohne Verkehr${p.stopps.length ? ` und ${dauer(p.ladeMin)} an der Säule` : ". Du kommst ohne Laden an"}.</p>
     ${p.voller ? `<p class="meldung">Mit deiner Obergrenze geht es nicht. Dieser Plan lädt deshalb auch über ${M.plan.maxSoc} %.</p>` : ""}
     ${p.ohneLive ? `<p class="meldung">Nur mit Säulen, die ihre Belegung melden, geht diese Strecke nicht. Der Plan nutzt deshalb auch andere.</p>` : ""}
+    ${p.naheAus ? `<p class="meldung">WC, Essen und Hunderunde sind gerade nicht abrufbar. Dieser Plan berücksichtigt den Filter nicht. Such später noch einmal.</p>` : p.ohneNahe ? `<p class="meldung">Nur mit Säulen, an denen ${naheText(M.plan.nahe)} eingetragen ist, geht diese Strecke nicht. Der Plan nutzt deshalb auch andere.</p>` : p.nahe && p.naheTeil ? `<p class="meldung">Entlang der Route gibt es sehr viele Säulen. Geprüft wurden die, die ihr am nächsten liegen.</p>` : ""}
     ${p.knapp ? `<p class="meldung">Mit ${M.plan.reserve} % Reserve ist keine Säule erreichbar. Dieser Plan geht unterwegs bis auf 5 % herunter. Fahr sparsam.</p>` : ""}
     ${p.gemieden.length ? `<p class="meldung">Übersprungen, weil gerade voll oder gestört: ${p.gemieden.map(h).join(", ")}.</p>` : ""}
     <ol class="plan"><li><b>${uhr(p.start)} ${h(p.von.name)}</b><div class="akku"><i style="left:0;width:${p.startSoc}%"></i></div><small class="leise">Start mit ${p.startSoc} %</small></li>
     ${p.stopps.map((s, i) => `<li><div class="kopf"><div><b>${uhr(s.ankunft)} ${h(s.st.name)}</b><br><small class="leise">${h(s.st.adresse)}, ${h(s.st.ort)} · ${s.st.dc} kW, ${s.st.punkte} Ladepunkte<br>${wegText(s.st)} · ${umwegText(s.st)}</small></div>${s.st.preis.geschaetzt ? `<span class="preis">?</span>` : chip(s.st.preis)}</div>
-      <div data-live="${i}">${platzBild(s.st)}</div>
+      <div data-live="${i}">${platzBild(s.st)}</div>${umFeld(s.st)}
       <div class="akku"><i class="alt" style="left:0;width:${Math.max(0, s.von)}%"></i><i style="left:${Math.max(0, s.von)}%;width:${s.bis - Math.max(0, s.von)}%"></i></div>
       <p><b>${Math.round(s.von)} auf ${Math.round(s.bis)} % in ${Math.round(s.min)} Min., ${s.st.preis.geschaetzt ? "geschätzt " : "ca. "}${euro(s.euro)}</b><br>${s.st.preis.geschaetzt ? "Preis nicht bekannt, vorher prüfen" : "Mit " + h(s.st.preis.karte.name) + (s.st.preis.roaming ? ` (${fremdText(s.st.preis)})` : "")}${Array.isArray(s.st.preis.preis) || s.st.preis.teils ? ", vorsichtig gerechnet" : ""}</p>
       <a href="${navi(s.st)}" target="_blank" rel="noopener">Hierhin navigieren</a>
@@ -449,7 +518,7 @@ function zeigePlan() {
     ${p.stopps.length ? `<p class="leise"><small>Google Maps kennt deine Ladezeit nicht. Zur Ankunftszeit dort kommen rund ${dauer(p.ladeMin)} für ${p.stopps.length === 1 ? "den Ladestopp" : "die Ladestopps"} dazu.${p.stopps.length > 3 ? " Im Handybrowser nimmt Google nur drei Zwischenziele an. Prüfe, ob alle Ladestopps da sind." : ""}</small></p>` : ""}
     <p class="leise"><small>${p.liveOk ? "Die Belegung gilt für jetzt und wird jede Minute erneuert. Bis du ankommst, kann sie sich ändern: Schau kurz vorher noch einmal nach." : p.spaet ? "Die Belegung lädt noch. Der Plan wird danach automatisch geprüft." : "Die Belegung ist gerade nicht abrufbar."}</small></p>`;
   $("#erg").querySelectorAll(".plan .zeile").forEach(b => b.onclick = () => { const [i, n] = b.dataset.i.split("-"), s = p.stopps[i].alt[n]; karte.setView([s.lat, s.lon], 14); zeigeStation(s); });
-  maleFreiListe();
+  maleFreiListe(); umAnzeige([...p.stopps.flatMap(s => [s.st, ...s.alt]), ...(p.nach.saeule ? [p.nach.saeule] : [])]);
 }
 
 async function livePlan() {
@@ -573,6 +642,8 @@ document.querySelectorAll("#leiste button").forEach(b => b.onclick = () => wechs
   $("#kartegross").onclick = () => setzeBlatt(jetzt() === "klein" ? mitte() : "klein"); }
 $("#filter").outerHTML = wahl("filter", [[0, "Alle"], [50, "ab 50"], [150, "ab 150"], [300, "ab 300 kW"]], M.minKw);
 $("#filter").insertAdjacentHTML("afterend", `<button id="nurFrei" type="button" aria-pressed="${M.nurFrei}">Nur freie</button>`);
+$("#filterzeile").insertAdjacentHTML("afterend", mehrwahl("nahe", M.nahe));
+amMehr("nahe", w => { M.nahe = w; merke(); offen = null; umStand = ""; zeichne(); karteUmfeld(); });
 $("#nurFrei").onclick = e => { M.nurFrei = !M.nurFrei; e.currentTarget.setAttribute("aria-pressed", M.nurFrei); merke(); offen = null; zeichne(); };
 amWahl("filter", w => { M.minKw = w; merke(); offen = null; aktualisiere(); });
 suchfeld($("#ort"), o => { offen = null; karte.setView([o.lat, o.lon], 13); });
