@@ -111,14 +111,21 @@ async function planImAuto(knopf) { // Ladeplan mit den echten Diensten, wie vor 
     console.log(`  Versuch ${v}: ${f}`); assert.ok(v < 3, f); await pause(5000); await tippe("#los");
   }
 }
-async function wiederAuf() { starte(anzeige, "CAR_LAUNCHER"); await warte("Auto-Ansicht mit der Fahrt von vorhin", () => js("window.BORD&&!!document.querySelector('#neuAb')")); await tippe("#neuAb"); return planImAuto("#nf .knopf"); }
+async function wiederAuf() { // „Ab hier neu planen“, wie nach einer Pause
+  starte(anzeige, "CAR_LAUNCHER"); await warte("Auto-Ansicht mit der Fahrt von vorhin", () => js("window.BORD&&!!document.querySelector('#neuAb')")); await tippe("#neuAb");
+  await warte("Frage nach dem Akkustand", () => js("!!document.querySelector('#nf .knopf')"), 25000).catch(async e => { const was = await js("(e=>(document.querySelector('#neuAb')?.disabled?'Knopf wartet':'Knopf frei')+', darunter: '+(e?.innerText||'nichts'))(document.querySelector('#neuFrage'))"); await seitenbild("fehler-neu-planen-" + n); throw new Error(`${e.message}, ${was} ${await ortLage()}`); });
+  return planImAuto("#nf .knopf");
+}
+let gebeten = ""; // Die Sperrseite sieht von außen aus wie die PIN-Eingabe. Deshalb zählt erst, was nach einer neuen Bitte der App kommt
+const bitte = () => sh("logcat -d -v time -s ActivityTaskManager:I").split("\n").filter(z => /requesting to dismiss Keyguard.*Uebergabe/.test(z)).at(-1) || "";
 async function sperre(pin) { // so liegt das Handy während der Fahrt da: dunkel und gesperrt
   sh(`am force-stop ${MAPS}`); sh("input -d 0 keyevent 3"); if (pin) sh(`locksettings set-pin ${PIN}`); sh("input -d 0 keyevent 223"); await warte("Handy gesperrt", gesperrt, 15000); await pause(3000);
-  assert.ok(imAuto(), "Die App im Auto läuft bei gesperrtem Handy weiter"); assert.ok(await js("document.visibilityState==='visible'"), "Seite im Auto sichtbar"); assert.ok(!fuehrt());
+  assert.ok(imAuto(), "Die App im Auto läuft bei gesperrtem Handy weiter"); assert.ok(await js("document.visibilityState==='visible'"), "Seite im Auto sichtbar"); assert.ok(!fuehrt()); gebeten = bitte();
 }
 async function frageNachPin() { // Das Handy ist aufgewacht und fragt von selbst nach der PIN. Android macht davon kein Bild
-  const t = Date.now(); await warte("Übergabe auf dem Handy", () => /Uebergabe/.test(oben(0)), 10000);
-  await warte("PIN-Eingabe", () => /NotificationShade/.test(fokus()), 12000).catch(e => { throw new Error(`${e.message}, vorn ist ${fokus()}`); }); await pause(1500); assert.match(fokus(), /NotificationShade/, "PIN-Eingabe bleibt stehen"); assert.ok(!/android\.apps\.maps/.test(oben(0))); assert.ok(!fuehrt()); return `PIN-Eingabe nach ${((Date.now() - t - 1500) / 1000).toFixed(1)} s`;
+  const t = Date.now(), nach = () => ((Date.now() - t) / 1000).toFixed(1) + " s"; await warte("Übergabe auf dem Handy", () => /Uebergabe/.test(oben(0)), 10000);
+  await warte("Bitte um das Entsperren", () => bitte() !== gebeten, 12000); await warte("PIN-Eingabe", () => /NotificationShade/.test(fokus()), 12000).catch(e => { throw new Error(`${e.message}, vorn ist ${fokus()}`); }); const z = nach();
+  await pause(1500); assert.match(fokus(), /NotificationShade/, "PIN-Eingabe bleibt stehen"); assert.ok(!/android\.apps\.maps/.test(oben(0))); assert.ok(!fuehrt()); gebeten = bitte(); return "PIN-Eingabe nach " + z;
 }
 const pinEingeben = async () => { sh(`input -d 0 text ${PIN}`); sh("input -d 0 keyevent 66"); await pause(1000); };
 async function navigiert(name) { // Führung läuft und ist zu sehen, der Bildschirm im Auto ist frei
@@ -145,7 +152,7 @@ async function uebergabe() {
   });
   await pruefe("Handy geht zwischendurch wieder aus: Beim Einschalten fragt es noch einmal", async () => {
     await wiederAuf(); await sperre(); await tippe(ROUTE, 300); await frageNachPin(); sh("input -d 0 keyevent 223"); await pause(4000); assert.ok(gesperrt()); assert.ok(!fuehrt()); assert.match(await hinweis(), /Entsperre jetzt/);
-    sh("input -d 0 keyevent 224"); const z = await frageNachPin(); await pinEingeben(); return z + ", " + await navigiert("u3-handy-navigation");
+    gebeten = bitte(); sh("input -d 0 keyevent 224"); const z = await frageNachPin(); await pinEingeben(); return z + ", " + await navigiert("u3-handy-navigation");
   });
   await pruefe("Auf dem Handy abgebrochen: Hinweis im Auto, der zweite Versuch klappt", async () => {
     await wiederAuf(); await sperre(); await tippe(ROUTE, 300); await frageNachPin(); await pause(1500); sh("input -d 0 keyevent 4"); await pause(5000); bild("u4-handy-abbrechen"); assert.match(fokus(), /Uebergabe/, "Weggewischte PIN-Eingabe kommt nicht von selbst wieder"); // Zurück schließt nur die PIN-Eingabe
