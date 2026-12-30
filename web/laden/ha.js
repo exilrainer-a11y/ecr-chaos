@@ -52,12 +52,14 @@ const MUSTER = {
   reichweite: [/elektrische_reichweite$/, /reichweite$/, /range$/], energie: [/batterieenergie$/], akku: [/batteriekapazitat$/], zeit: [/letztes_fahrzeug_update$/],
 };
 // Sucht die Fahrzeugwerte heraus. socEntity = von Hand gewählter Sensor (optional)
-export function fahrzeug(states, socEntity) {
+// nurSoc: anderes Auto als der Buzz, dann zählt allein der gewählte Sensor
+export function fahrzeug(states, socEntity, nurSoc) {
   const auto = states.filter(s => s.entity_id.startsWith("sensor.") && /buzz/.test(s.entity_id));
   const zahl = s => { const n = s ? parseFloat(s.state) : NaN; return Number.isFinite(n) ? n : null; };
   const finde = art => { for (const m of MUSTER[art]) { const s = auto.find(s => m.test(s.entity_id) && !["unavailable", "unknown"].includes(s.state)); if (s) return s; } };
-  const socS = states.find(s => s.entity_id === socEntity) || finde("soc"), soc = zahl(socS);
+  const socS = states.find(s => s.entity_id === socEntity) || (nurSoc ? null : finde("soc")), soc = zahl(socS);
   if (soc == null) return null;
+  if (nurSoc) return { soc: Math.round(soc), reichweite: null, akku: null, verbrauch: null, zeit: socS.last_updated, sensor: socS.entity_id };
   const reichweite = zahl(finde("reichweite")), energie = zahl(finde("energie")), akku = zahl(finde("akku"));
   const v = reichweite > 20 && energie ? energie / reichweite * 100 : null, zeit = finde("zeit");
   return { soc: Math.round(soc), reichweite, akku: akku > 20 ? akku : null, verbrauch: v > 12 && v < 60 ? Math.round(v * 10) / 10 : null, zeit: zeit ? zeit.state : socS.last_updated, sensor: socS.entity_id };
