@@ -168,5 +168,9 @@ await pruefe("Android beendet die Webansicht bei Speichermangel: die App baut si
 });
 await pruefe("Zurück auf der Karte legt die App in den Hintergrund", async () => { await js("document.querySelector('[data-seite=karte]').click()"); await pause(800); sh("input keyevent 4"); await warte("Startbildschirm", () => !/de\.buzzlaedt/.test(oben(0)), 10000); return oben(0); });
 await pruefe("Android hat die App nie wegen eines Fehlers beendet", async () => { const g = ende(); assert.ok(!g.some(x => /CRASH|ANR/.test(x)), g.join(", ")); return g.join(", ") || "nie beendet"; });
-if (process.env.ECHT) await pruefe("Fertige App zeigt die veröffentlichte Seite", async () => { adb("uninstall", PAKET); adb("install", process.env.ECHT); sh(`pm grant ${PAKET} android.permission.ACCESS_FINE_LOCATION`); sh(`pm grant ${PAKET} android.permission.ACCESS_COARSE_LOCATION`); starte(0, "LAUNCHER"); await pause(12000); bild("40-echt"); assert.match(oben(0), /de\.buzzlaedt/); });
+if (process.env.ECHT) await pruefe("Fertige App zeigt die veröffentlichte Seite, auf dem Handy und im Auto", async () => {
+  adb("uninstall", PAKET); adb("install", process.env.ECHT); sh(`pm grant ${PAKET} android.permission.ACCESS_FINE_LOCATION`); sh(`pm grant ${PAKET} android.permission.ACCESS_COARSE_LOCATION`);
+  starte(0, "LAUNCHER"); await pause(12000); bild("40-echt"); assert.match(oben(0), /de\.buzzlaedt/);
+  const d = await autoAnzeige("1280x720/160"); starte(d, "CAR_LAUNCHER"); await pause(15000); bild("41-echt-auto"); assert.match(oben(d), /de\.buzzlaedt/); assert.ok(!ende().some(x => /CRASH|ANR/.test(x)), ende().join(", ")); await autoAnzeige(null);
+});
 console.log(schlecht ? `${schlecht} von ${n} Prüfungen fehlgeschlagen` : `Alle ${n} Prüfungen bestanden`); process.exit(schlecht ? 1 : 0);
