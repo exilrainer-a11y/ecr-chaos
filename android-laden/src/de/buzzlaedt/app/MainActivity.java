@@ -145,8 +145,13 @@ public class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration neu) {
         super.onConfigurationChanged(neu);
-        if (imAuto() != bord) recreate(); // vom Handy ins Auto oder zurück
-        else faerbe(); // hell und dunkel wechseln, ohne den Ladeplan zu verlieren
+        if (imAuto() != bord) { // vom Handy ins Auto oder zurück
+            recreate();
+            return;
+        }
+        // Hell und dunkel wechseln, ohne den Ladeplan zu verlieren. Android frischt das Thema einer laufenden App nicht selbst auf.
+        getTheme().applyStyle(R.style.Buzz, true);
+        faerbe();
     }
 
     @Override
