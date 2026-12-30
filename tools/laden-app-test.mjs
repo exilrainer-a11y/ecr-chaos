@@ -54,8 +54,8 @@ async function autoAnzeige(groesse) { // zweiter Bildschirm wie im Auto
   sh(`settings put global overlay_display_devices ${groesse ? `"${groesse}"` : "none"}`); await pause(2500); if (!groesse) return anzeige = 0;
   return anzeige = +await warte("zweite Anzeige", () => [...sh("dumpsys display").matchAll(/mDisplayId=(\d+)/g)].map(m => +m[1]).filter(Boolean).sort((a, b) => b - a)[0]);
 }
-let n = 0, schlecht = 0;
-async function pruefe(was, f) { n++; if (n > (+process.env.NUR || 99)) return; const t = Date.now(); try { const x = await f(); console.log(`ok ${n} ${was}${x ? ": " + x : ""} (${Math.round((Date.now() - t) / 1000)} s)`); } catch (e) { schlecht++; console.log(`FEHLER ${n} ${was}: ${e.message.slice(0, 6000)}`); try { bild("fehler-" + n); console.log("  App beendet: " + (ende().join(", ") || "nie") + "\n" + protokoll()); } catch {} } }
+let n = 0, schlecht = 0, NUR = +process.env.NUR || 99;
+async function pruefe(was, f) { n++; if (n > NUR) return; const t = Date.now(); try { const x = await f(); console.log(`ok ${n} ${was}${x ? ": " + x : ""} (${Math.round((Date.now() - t) / 1000)} s)`); } catch (e) { schlecht++; console.log(`FEHLER ${n} ${was}: ${e.message.slice(0, 6000)}`); try { bild("fehler-" + n); console.log("  App beendet: " + (ende().join(", ") || "nie") + "\n" + protokoll()); } catch {} } }
 
 const ende = () => [...sh(`dumpsys activity exit-info ${PAKET}`).matchAll(/process=de\.buzzlaedt\.app reason=\d+ \(([^)]*)\)(?: subreason=\d+ \(([^)]*)\))?/g)].map(m => m[1] + (m[2] && m[2] !== "UNKNOWN" ? "/" + m[2] : "")); // warum Android die App beendet hat
 const protokoll = () => sh("logcat -d -t 3000 -v time").split("\n").filter(z => /buzzlaedt|lowmemorykiller|Fatal signal|Renderer process/.test(z) && !/adbd|CompatChange|InputDispatcher|shared_image/.test(z)).slice(-14).map(z => "    " + z.slice(6, 230)).join("\n");
@@ -130,8 +130,19 @@ async function frageNachPin() { // Das Handy ist aufgewacht und fragt von selbst
 const pinEingeben = async () => { sh(`input -d 0 text ${PIN}`); sh("input -d 0 keyevent 66"); await pause(1000); };
 async function navigiert(name) { // Führung läuft und ist zu sehen, der Bildschirm im Auto ist frei
   const t = Date.now(), nach = () => ((Date.now() - t) / 1000).toFixed(0) + " s", text = () => knoepfe().map(k => k.text); await warte("Google Maps leitet", fuehrt, 40000); const s = nach(); await warte("App im Auto geschlossen", () => !imAuto(), 15000);
-  const da = await warte("Fahranweisung auf dem Handy", () => { const x = text(); return x.some(k => /^(?:toward|head) /i.test(k)) && x.find(k => /\d+ (?:min|hr)/.test(k)); }, 60000).catch(e => { throw new Error(`${e.message}, zu sehen ist: ${text().slice(0, 25).join(" | ")}`); }), z = nach();
+  const da = await warte("Fahranweisung auf dem Handy", () => { const x = text(); return x.some(k => /^(?:toward|head|turn) |^\d+(?:[.,]\d+)? (?:m|km|ft|mi)$/i.test(k)) && x.find(k => /\d+ (?:min|hr)/.test(k)); }, 60000).catch(e => { throw new Error(`${e.message}, zu sehen ist: ${text().slice(0, 25).join(" | ")}`); }), z = nach();
   bild(name); assert.ok(!gesperrt()); assert.match(oben(0), /android\.apps\.maps/); assert.ok(fuehrt()); return `Google Maps leitet nach ${s}, Anweisung zu sehen nach ${z} (${da})`;
+}
+async function dauertest() {
+  sh("logcat -G 16M");
+  for (let i = 1; i <= +(process.env.MAL || 14); i++) await pruefe("Runde " + i, async () => {
+    await tippe(ROUTE, 300); await warte("Google Maps leitet", fuehrt, 40000); await warte("App im Auto geschlossen", () => !imAuto(), 15000); await pause([0, 3000, 12000][i % 3]);
+    starte(anzeige, "CAR_LAUNCHER"); await warte("Auto-Ansicht mit der Fahrt von vorhin", () => js("window.BORD&&!!document.querySelector('#neuAb')"));
+    await js("(()=>{window.ortLog=[];const g=navigator.geolocation,alt=g.getCurrentPosition.bind(g);g.getCurrentPosition=(ok,nein,o)=>{const t=performance.now(),e={o,seitStart:Math.round(t)};ortLog.push(e);alt(p=>{e.ok=Math.round(performance.now()-t);e.alter=Date.now()-p.timestamp;ok(p)},f=>{e.fehler=f.code+' '+f.message;e.nach=Math.round(performance.now()-t);nein(f)},o)}})()");
+    await tippe("#neuAb", 0); const t = Date.now(), lage = () => js("JSON.stringify({ort:window.ortLog,knopf:document.querySelector('#neuAb')?.disabled,frage:document.querySelector('#neuFrage')?.innerText,sicht:document.visibilityState,vorn:document.hasFocus()})");
+    await warte("Frage nach dem Akkustand", () => js("!!document.querySelector('#nf .knopf')"), 25000).catch(async e => { const a = await lage(); console.log("  Protokoll:\n" + sh("logcat -d -v time -t 4000").split("\n").filter(z => /location|gnss|geoloc|cr_|chromium/i.test(z) && !/WifiNetwork|SensorManager/.test(z)).slice(-70).map(z => "    " + z.slice(6, 230)).join("\n")); throw new Error(`${e.message}, ${a} ${await ortLage()}`); });
+    const s = ((Date.now() - t) / 1000).toFixed(1), l = await lage(); await planImAuto("#nf .knopf"); return `Frage nach ${s} s, ${l}`;
+  });
 }
 async function uebergabe() {
   await pruefe("Vorbereitung: Google Maps leitet zum ersten Mal, die Hinweise dabei sind bestätigt", async () => {
@@ -176,6 +187,7 @@ sh("logcat -c");
 
 const fazit = () => { console.log(schlecht ? `${schlecht} von ${n} Prüfungen fehlgeschlagen` : `Alle ${n} Prüfungen bestanden`); process.exit(schlecht ? 1 : 0); };
 if (process.env.TEIL === "uebergabe") { await uebergabe(); fazit(); }
+if (process.env.TEIL === "neuplanen") { NUR = 2; await uebergabe(); NUR = 99; n = 2; await dauertest(); fazit(); }
 
 await pruefe("Funkloch beim ersten Start: Fehlerseite, danach geht es weiter", async () => {
   adb("reverse", "--remove", "tcp:8000"); starte(0, "LAUNCHER"); await warte("Fehlerseite", () => js("/Keine Verbindung/.test(document.body.innerText)")); await pause(1500); bild("01-funkloch");
