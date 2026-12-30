@@ -84,7 +84,7 @@ async function tagNacht(name) { // wie am Abend: hell und dunkel wechseln, ohne 
 }
 
 /* ---------- Übergabe an Google Maps auf dem Handy ---------- */
-const MAPS = "com.google.android.apps.maps", PIN = "1234", ROUTE = ".plan a.knopf[href*='/maps/dir']";
+const MAPS = "com.google.android.apps.maps", PIN = "1234", ROUTE = "#erg > a.knopf[href*='/maps/dir']";
 const gesperrt = () => /(?:mShowingLockscreen|isKeyguardShowing|mKeyguardShowing|showing)=true/.test(sh("dumpsys window policy; dumpsys activity activities | grep -i keyguard"));
 const fuehrt = () => { const d = sh(`dumpsys activity services ${MAPS}`); return /navcore\.service\.base\.NavigationService/.test(d) && /isForeground=true/.test(d); }; // Google Maps leitet gerade
 const hinweis = () => js("(e=>e&&!e.hidden?e.textContent:'')(document.querySelector('#aufHandy'))"), imAuto = () => /de\.buzzlaedt/.test(oben(anzeige));
