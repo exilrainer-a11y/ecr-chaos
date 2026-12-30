@@ -209,7 +209,7 @@ const LIVEKURZ = { frei: l => `${l.frei}/${l.gesamt} frei`, voll: () => "voll", 
 const liveKurz = st => { const b = K.belegung(st); return b ? LIVEKURZ[b](st.live) : ""; };
 const liveChip = st => { const b = K.belegung(st); return b ? `<b class="live ${b}">${b === "frei" ? `${st.live.frei} von ${st.live.gesamt} frei` : b === "voll" ? "Alle belegt" : "Außer Betrieb"}</b>` : st.live ? `<small class="leise">${standText(st) || "Belegung unbekannt"}</small>` : ""; };
 const standText = st => { const l = K.letzterStand(st); return l ? `${h(alter(l.zeit)).replace(/^v/, "V")}: ${l.frei} von ${l.gesamt} frei, neuer Stand fehlt` : ""; };
-const warum = st => !st.live ? "Der Betreiber meldet sie für diese Säule nicht." : standText(st) || (st.live.alt ? `Letzte Meldung ${alter(st.live.zeit)}` : "Der Betreiber meldet gerade keinen klaren Stand.");
+const warum = st => st.live === undefined ? "Noch keine Antwort vom Dienst." : !st.live ? "Der Betreiber meldet sie für diese Säule nicht." : standText(st) || (st.live.alt ? `Letzte Meldung ${alter(st.live.zeit)}` : "Der Betreiber meldet gerade keinen klaren Stand.");
 function liveZeile(st) {
   const l = st.live, b = K.belegung(st);
   if (b) return `${liveChip(st)} <small class="leise">${[l.belegt && l.belegt + " belegt", b !== "defekt" && l.defekt && l.defekt + " gestört", l.unklar && l.unklar + " unklar", "letzte Änderung " + alter(l.zeit)].filter(Boolean).join(" · ")}</small>`;
