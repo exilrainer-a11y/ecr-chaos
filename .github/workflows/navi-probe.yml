@@ -1,0 +1,57 @@
+name: Navigation probieren (vorübergehend)
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["tools/navi-probe.py", ".github/workflows/navi-probe.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Navigation API ${{ matrix.api }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [36, 37]
+        art: [google_apis, google_apis_playstore]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Testgerät starten
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          export ANDROID_AVD_HOME="$HOME/.android/avd" && mkdir -p "$ANDROID_AVD_HOME"
+          ABBILD=$(sdkmanager --list 2>/dev/null | grep -oE 'system-images;android-${{ matrix.api }}(\.[0-9]+)?;${{ matrix.art }};x86_64' | sort -u | tail -1)
+          echo "Abbild: $ABBILD"
+          yes | sdkmanager --install emulator platform-tools "$ABBILD" > /dev/null
+          echo no | avdmanager create avd -n test -k "$ABBILD" -d pixel_7 --force > /dev/null
+          ZUSATZ="${{ matrix.api >= 37 && '-feature GLDirectMem,HasSharedSlotsHostMemoryAllocator' || '' }}"
+          nohup emulator -avd test $ZUSATZ -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 6144 -cores 4 -partition-size 8000 > emulator.log 2>&1 &
+          sleep 15; tail -5 emulator.log; pgrep -f qemu-system > /dev/null || { echo "Testgerät startet nicht"; exit 1; }
+      - name: Probieren
+        run: |
+          timeout 120 adb wait-for-device || { tail -30 emulator.log; exit 1; }
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done' || { tail -30 emulator.log; exit 1; }
+          ruhig() { for i in $(seq 1 20); do a=$(adb shell pidof system_server); sleep 15; [ -n "$a" ] && [ "$a" = "$(adb shell pidof system_server)" ] && adb shell pm path android > /dev/null 2>&1 && return 0; done; return 1; }
+          ruhig || { tail -30 emulator.log; exit 1; }
+          for x in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $x 0 || true; done
+          timeout 780 python3 tools/navi-probe.py
+      - name: Bilder ins Protokoll
+        if: ${{ !cancelled() }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil > /dev/null
+          python3 - <<'PY'
+          import base64, glob, io, os
+          from PIL import Image
+          for f in sorted(glob.glob("bilder/*")):
+              try: b = Image.open(f).convert("RGB")
+              except Exception as e: print("kein Bild", f, e); continue
+              b.thumbnail((1100, 1100)); p = io.BytesIO(); b.save(p, "JPEG", quality=68, optimize=True); t = base64.b64encode(p.getvalue()).decode()
+              for i in range(0, len(t), 6000): print(f"@@BILD {os.path.basename(f).rsplit('.', 1)[0]} {i // 6000} {t[i:i + 6000]}")
+          PY
