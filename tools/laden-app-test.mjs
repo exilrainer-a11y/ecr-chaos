@@ -150,7 +150,7 @@ async function dauertest() {
     await js(MITSCHNITT); await tippe(sel, 0); const t1 = tipp;
     for (let v = 1; ; v++) { try { return [v, await warte(was, f, 7000)]; } catch (e) { verloren++; console.log(`  VERLOREN (Versuch ${v}): ${t1} ${await lage(sel)}`); console.log(sh("logcat -d -v time -t 5000").split("\n").filter(z => /InputDispatcher|InputReader|InputManager|ViewRootImpl|InputEventReceiver|ANR|Choreographer|not responding/.test(z)).slice(-25).map(z => "    " + z.slice(6, 260)).join("\n")); console.log((sh("dumpsys input").split(/^\s*Display(?:Id)?: /m).find(z => z.startsWith(String(anzeige))) || "").split("\n").filter(z => /name=|focus/i.test(z)).slice(0, 14).map(z => "    " + z.trim().slice(0, 300)).join("\n")); await seitenbild(`verloren-${n}-${v}`); if (v > 3) throw e; await tippe(sel, 0); } }
   };
-  for (let i = 1; i <= +(process.env.MAL || 16); i++) await pruefe("Runde " + i, async () => {
+  for (let i = 1; i <= +(process.env.MAL || 22) && sh("pidof system_server || true") === systemPid; i++) await pruefe("Runde " + i, async () => {
     sh(`am force-stop ${MAPS}`); const [a] = await sicher(ROUTE, "Übergabe", () => js("/übernimmt|startet auf dem Handy/.test(document.querySelector('#aufHandy').textContent)&&!document.querySelector('#aufHandy').hidden").catch(() => !imAuto()));
     await warte("Google Maps leitet", fuehrt, 40000); await warte("App im Auto geschlossen", () => !imAuto(), 15000); await pause([0, 3000, 12000][i % 3]);
     starte(anzeige, "CAR_LAUNCHER"); await warte("Auto-Ansicht mit der Fahrt von vorhin", () => js("window.BORD&&!!document.querySelector('#neuAb')"));
@@ -200,10 +200,18 @@ adb("reverse", "tcp:8000", "tcp:8000"); adb("reverse", "tcp:8123", "tcp:8123");
 console.log("Gerät: Android", sh("getprop ro.build.version.release"), "API", sh("getprop ro.build.version.sdk"), "Webansicht", sh("dumpsys webviewupdate | grep -m1 -o 'com[^)]*'"));
 sh("logcat -c");
 
-const fazit = () => { console.log(schlecht ? `${schlecht} von ${n} Prüfungen fehlgeschlagen` : `Alle ${n} Prüfungen bestanden`); process.exit(schlecht ? 1 : 0); };
+const systemPid = sh("pidof system_server"); // Startet Android selbst neu, hat system_server danach eine andere Nummer
+function systemabsturz() { // schreibt auf, warum
+  let jetzt = ""; try { jetzt = sh("pidof system_server"); } catch {} if (jetzt === systemPid) return false;
+  console.log(`ANDROID IST NEU GESTARTET (system_server ${systemPid} → ${jetzt || "weg"})`);
+  for (const b of ["logcat -d -b crash -v time -t 400", "logcat -d -b system,main -v time | grep -E 'WATCHDOG|Watchdog|FATAL EXCEPTION IN SYSTEM|JavaCrash|system_server.*(died|crash|Fatal)|Zygote|Blocked in|held by|!@Sync' | tail -60", "dumpsys dropbox | grep -E 'system_server|SYSTEM_RESTART|tombstone|TOMBSTONE' | tail -20", "dumpsys dropbox --print system_server_watchdog | head -260", "dumpsys dropbox --print system_server_crash | head -90", "dumpsys dropbox --print system_server_native_crash | head -90"])
+    try { console.log("  --- " + b.slice(0, 70) + "\n" + sh(b).split("\n").map(z => "    " + z.slice(0, 260)).join("\n")); } catch (e) { console.log("  --- " + b.slice(0, 70) + ": " + e.message.slice(0, 200)); }
+  return true;
+}
+const fazit = () => { if (systemabsturz()) schlecht++; console.log(schlecht ? `${schlecht} von ${n} Prüfungen fehlgeschlagen` : `Alle ${n} Prüfungen bestanden`); process.exit(schlecht ? 1 : 0); };
 if (process.env.TEIL === "uebergabe") { await uebergabe(); fazit(); }
 if (/^wechsel/.test(process.env.TEIL || "")) { await wechseltest(); fazit(); }
-if (process.env.TEIL === "neuplanen") { NUR = 2; await uebergabe(); NUR = 99; n = 2; await dauertest(); fazit(); }
+if (/^neuplanen/.test(process.env.TEIL || "")) { NUR = 2; await uebergabe(); NUR = 99; n = 2; await dauertest(); fazit(); }
 
 await pruefe("Funkloch beim ersten Start: Fehlerseite, danach geht es weiter", async () => {
   adb("reverse", "--remove", "tcp:8000"); starte(0, "LAUNCHER"); await warte("Fehlerseite", () => js("/Keine Verbindung/.test(document.body.innerText)")); await pause(1500); bild("01-funkloch");

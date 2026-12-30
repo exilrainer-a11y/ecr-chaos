@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{api: 37, teil: wechselalt}, {api: 36, teil: wechselalt}, {api: 37, teil: wechsel}, {api: 36, teil: wechsel}, {api: 35, teil: wechsel}]
+        include: [{api: 37, teil: neuplanen}, {api: 36, teil: neuplanen}, {api: 35, teil: neuplanen}, {api: 37, teil: neuplanen2}, {api: 36, teil: neuplanen2}, {api: 35, teil: neuplanen2}]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Testgerät starten
