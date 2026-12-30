@@ -610,7 +610,7 @@ function zeigeAuto() {
     : BORD ? `<h2>Akkustand vom Buzz</h2><p>Öffne „Buzz lädt Auto“ auf dem Handy und verbinde dort unter „Mein ${kurz()}“ Home Assistant. Danach kommt der Akkustand auch hier von selbst.</p>`
     : `<h2>Mit Home Assistant verbinden</h2><p>${istBuzz() ? "Akkustand und Verbrauch kommen dann automatisch vom Buzz." : "Den Sensor für den Akkustand wählst du nach dem Anmelden selbst aus."} Du meldest dich auf deiner eigenen Home-Assistant-Seite an.</p><form id="hf" novalidate><label>Adresse deines Home Assistant<input id="haUrl" type="url" inputmode="url" placeholder="https://…" autocomplete="url" value="${h(haVorschlag)}"></label><button class="knopf">Verbinden</button></form>`}
     ${ha && istBuzz() ? "" : `<h2>${M.ha ? "Werte von Hand" : "Oder von Hand"}</h2><div class="paar">${werte.map(([k, t]) => `<label>${t}<input type="number" step="any" id="a-${k}" value="${k === "zehn80" ? zehn80() : a[k]}"></label>`).join("")}</div>${istBuzz() ? "" : `<p class="leise"><small>Akku, Verbrauch und Ladezeit sind Richtwerte. Trag ein, was dein Auto wirklich anzeigt, dann passt der Plan besser.</small></p>`}`}`;
-  inhalt.insertAdjacentHTML("beforeend", `<p class="leise" id="version"><small>Buzz lädt, Version ${VERSION} vom ${datumText(VOM)}. Preise Stand ${datumText(STAND)}.${APP ? ` Android-App, Fassung ${FASSUNG}.` : ""}</small></p>`);
+  inhalt.insertAdjacentHTML("beforeend", `<p class="leise" id="version"><small>Buzz lädt, Version ${VERSION} vom ${datumText(VOM)}. Preise Stand ${datumText(STAND)}.${APP ? ` Android-App, Fassung ${FASSUNG}.` + uebergabeText() : ""}</small></p>`);
   $("#wagen").onchange = e => waehleAuto(e.target.value);
   if (BORD) {
     inhalt.firstElementChild.insertAdjacentHTML("afterend", `<div class="zeile"><div><b>Größe der Anzeige</b></div><div class="wahl" id="groesse"><button type="button" data-d="-1">Kleiner</button><button type="button" data-d="1">Größer</button></div></div>`);
@@ -699,14 +699,19 @@ const frisch = () => { if (seite === "karte") { ortStill(); if (karte.getZoom() 
 setInterval(() => { if (!document.hidden) frisch(); }, 6e4);
 setInterval(() => { if (!document.hidden) liesAuto(); }, 5 * 6e4);
 
+function uebergabeText() { // wie die letzte Übergabe vom Auto an das Handy lief
+  let l = []; try { l = JSON.parse(localStorage.getItem("laden-uebergabe") || "[]"); } catch {} if (!l.length) return "";
+  return ` Letzte Übergabe an das Handy am ${new Date(l[0][0]).toLocaleDateString("de-DE", { day: "numeric", month: "numeric" })}: ${l.map(([zeit, stand]) => new Date(zeit).toLocaleTimeString("de-DE") + " " + ({ gesperrt: "Handy gesperrt", offen: "geöffnet", ersatz: "keine Antwort vom Handy", fehlt: "keine App dafür" }[stand] || h(stand))).join(", ")}.`;
+}
 // Zurück-Taste der Android-App: erst Offenes schließen, dann zur Karte. false heißt, die App darf in den Hintergrund
 window.zurueck = () => { if ($("#dialog").open) $("#dialog").close(); else if (offen) $("#zu").click(); else if (seite !== "karte") wechsle("karte"); else return false; return true; };
 if (BORD) { // fremde Seiten öffnen sich auf dem Handy, im Auto steht dann, wie weit es ist
-  let t, maps = false; document.body.insertAdjacentHTML("beforeend", `<p id="aufHandy" role="status" hidden></p>`);
+  let t, maps = false, notiz = []; document.body.insertAdjacentHTML("beforeend", `<p id="aufHandy" role="status" hidden></p>`);
   const sage = (text, sek) => { const e = $("#aufHandy"); e.textContent = text; e.hidden = false; clearTimeout(t); t = setTimeout(() => { e.hidden = true; }, sek * 1000); };
+  const merkeStand = stand => { notiz.push([Date.now(), stand]); localStorage.setItem("laden-uebergabe", JSON.stringify(notiz.slice(-6))); }; // steht unter „Mein Buzz“, falls etwas nicht klappt
   // Fassung 1 der App öffnet Google Maps auch auf einem gesperrten Handy. Dort geht der Auftrag verloren, auch nach dem Entsperren
-  document.addEventListener("click", e => { const a = e.target.closest("a[target=_blank]"); if (!a) return; maps = a.href.includes("dir_action=navigate"); sage(FASSUNG > 1 ? "Einen Moment, dein Handy übernimmt …" : "Das geht auf dem Handy auf. War es gesperrt? Dann entsperre es und tippe hier noch einmal.", 9); });
-  window.uebergabe = stand => sage(...{ // meldet die App ab Fassung 2
+  document.addEventListener("click", e => { const a = e.target.closest("a[target=_blank]"); if (!a) return; maps = a.href.includes("dir_action=navigate"); notiz = []; merkeStand("getippt"); sage(FASSUNG > 1 ? "Einen Moment, dein Handy übernimmt …" : "Das geht auf dem Handy auf. War es gesperrt? Dann entsperre es und tippe hier noch einmal.", 9); });
+  window.uebergabe = stand => (merkeStand(stand), sage)(...{ // meldet die App ab Fassung 2
     gesperrt: ["Entsperre jetzt dein Handy. Danach " + (maps ? "startet die Navigation." : "öffnet sich die Seite."), 120],
     offen: [maps ? "Google Maps startet auf dem Handy. Buzz lädt schließt sich hier gleich und macht Platz für die Navigation." : "Das ist jetzt auf dem Handy offen.", 8],
     abgebrochen: ["Das Handy ist noch gesperrt. Tippe hier noch einmal und entsperre es dann.", 12],
