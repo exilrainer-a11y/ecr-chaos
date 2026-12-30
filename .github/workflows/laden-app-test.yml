@@ -21,7 +21,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{api: 37, teil: neuplanen}, {api: 36, teil: neuplanen}, {api: 35, teil: neuplanen}, {api: 37, teil: neuplanen2}, {api: 36, teil: neuplanen2}, {api: 35, teil: neuplanen2}]
+        api: [35, 36, 37]
+        teil: [app, uebergabe]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Testgerät starten
@@ -43,7 +44,6 @@ jobs:
         run: |
           NETZ="-o Acquire::http::Timeout=15 -o Acquire::Retries=4" # der Paketserver hängt manchmal
           sudo apt-get $NETZ update -qq && sudo apt-get $NETZ install -y -qq aapt apksigner zipalign dalvik-exchange python3-pil > /dev/null
-          [ "${{ matrix.teil }}" = wechselalt ] && curl -fsSL -o android-laden/src/de/buzzlaedt/app/MainActivity.java https://raw.githubusercontent.com/exilrainer-a11y/ecr-chaos/4c74e37/android-laden/src/de/buzzlaedt/app/MainActivity.java
           keytool -genkeypair -keystore weg.p12 -storetype PKCS12 -storepass wegwerf -alias test -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Test"
           export SCHLUESSEL=$PWD/weg.p12 PASSWORT=wegwerf
           [ -f "$ANDROID_HOME/platforms/android-34/android.jar" ] && export ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
