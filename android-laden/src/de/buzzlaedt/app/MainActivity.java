@@ -45,6 +45,7 @@ public class MainActivity extends Activity {
     private WebView web;
     private long gebaut;
     private boolean bord; // läuft gerade auf dem Bildschirm im Auto
+    private boolean vorn;
     private String ortFuer;
     private GeolocationPermissions.Callback ortAntwort;
 
@@ -116,16 +117,14 @@ public class MainActivity extends Activity {
     /** Zurück schließt erst, was in der Seite offen ist. Danach verschwindet die App in den Hintergrund. */
     private void zurueck() {
         String hier = web.getUrl();
-        if (hier == null || !hier.startsWith(SEITE)) { // Anmeldeseite von Home Assistant oder Fehlerseite
-            zeige(SEITE);
-            return;
-        }
-        web.evaluateJavascript("!!(window.zurueck && window.zurueck())", new ValueCallback<String>() {
+        if (hier != null && hier.startsWith(SEITE)) web.evaluateJavascript("!!(window.zurueck && window.zurueck())", new ValueCallback<String>() {
             @Override
             public void onReceiveValue(String erledigt) {
                 if (!"true".equals(erledigt)) moveTaskToBack(true);
             }
         });
+        else if (hier != null && hier.startsWith("http")) zeige(SEITE); // von der Anmeldung bei Home Assistant
+        else moveTaskToBack(true); // von der Fehlerseite
     }
 
     /** Link aus „Für die Familie freigeben“: trägt die Adresse von Home Assistant ein. Fremde Links zählen nicht. */
@@ -159,12 +158,14 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        vorn = false;
         web.onPause();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        vorn = true;
         web.onResume();
     }
 
@@ -223,9 +224,10 @@ public class MainActivity extends Activity {
         }
 
         @Override
-        public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail warum) { // etwa bei Speichermangel im Hintergrund
-            if (warum.didCrash() && SystemClock.elapsedRealtime() - gebaut < 10000) finish(); // nicht endlos neu starten
-            else zeige(SEITE);
+        public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail warum) { // Absturz oder Speichermangel
+            // Im Hintergrund nichts neu laden und nach einem Absturz nicht endlos neu starten
+            if (vorn && !(warum.didCrash() && SystemClock.elapsedRealtime() - gebaut < 10000)) zeige(SEITE);
+            else finish();
             return true;
         }
     }

@@ -23,3 +23,13 @@ der eigenen Ladekarten und Ladeplanung für den ID. Buzz mit Akkustand aus Home 
   Route von OSRM (Ersatz: FOSSGIS), Ortssuche von Photon (Ersatz: Nominatim), Karte von OpenStreetMap
 - Karten, Akkustand, letzte Strecken, Zuhause und der Home-Assistant-Zugang liegen nur im Browser des Geräts, nicht im Repo
 - Direktlink auf einen Ausschnitt: `<Pages-Adresse>/laden/#51.3127,9.4797,13` (Breite, Länge, Zoom)
+
+### Android-App für den Bildschirm im Auto (`android-laden/`)
+
+Dünne Hülle um dieselbe Webseite. Android Auto zeigt sie, solange das Auto steht. Die Browser-Version läuft unverändert weiter,
+und Änderungen an `web/laden/` kommen ohne neue APK in der App an.
+
+- **Voraussetzung:** Android 15 oder neuer; in Android Auto unter „Entwicklereinstellungen“ die Option „Unbekannte Quellen“
+- **Auto-Ansicht:** `web/laden/bord.js` und die Regeln mit `.bord` in `style.css`, nur aktiv, wenn die App sie über die Browserkennung anfordert
+- **Bauen:** `android-laden/build.sh` (Schlüssel und Passwort als Umgebungsvariablen, nie im Repo). Für Updates denselben Schlüssel nehmen und `versionCode` im Manifest erhöhen
+- **Prüfen:** `.github/workflows/laden-app-test.yml` probiert die App auf einem simulierten Handy mit zweitem Bildschirm aus

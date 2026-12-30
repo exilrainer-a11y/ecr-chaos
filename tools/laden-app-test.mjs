@@ -50,7 +50,7 @@ async function autoAnzeige(groesse) { // zweiter Bildschirm wie im Auto
   sh(`settings put global overlay_display_devices ${groesse ? `"${groesse}"` : "none"}`); await pause(2500); if (!groesse) return anzeige = 0;
   return anzeige = +await warte("zweite Anzeige", () => [...sh("dumpsys display").matchAll(/mDisplayId=(\d+)/g)].map(m => +m[1]).filter(Boolean).sort((a, b) => b - a)[0]);
 }
-let n = 0, schlecht = 0; const nur = process.env.NUR?.split(",");
+let n = 0, schlecht = 0;
 async function pruefe(was, f) { n++; const t = Date.now(); try { const x = await f(); console.log(`ok ${n} ${was}${x ? ": " + x : ""} (${Math.round((Date.now() - t) / 1000)} s)`); } catch (e) { schlecht++; console.log(`FEHLER ${n} ${was}: ${e.message.slice(0, 700)}`); try { bild("fehler-" + n); } catch {} } }
 
 /* ---------- Ablauf ---------- */
@@ -60,6 +60,7 @@ sh("logcat -c"); adb("emu", "geo", "fix", "9.4797", "51.3127");
 
 await pruefe("Funkloch beim ersten Start: Fehlerseite, danach geht es weiter", async () => {
   adb("reverse", "--remove", "tcp:8000"); starte(0, "LAUNCHER"); await warte("Fehlerseite", () => js("/Keine Verbindung/.test(document.body.innerText)")); bild("01-funkloch");
+  sh("input keyevent 4"); await warte("Zurück verlässt die Fehlerseite", () => !/de\.buzzlaedt/.test(oben(0)), 10000); starte(0, "LAUNCHER");
   adb("reverse", "tcp:8000", "tcp:8000"); await tippe("a"); await warte("Seite", () => js("!!document.querySelector('#leiste button[aria-current]')"));
 });
 await pruefe("Standort: Android fragt auf dem Handy nach, danach steht er auf der Karte", async () => {
@@ -76,6 +77,7 @@ await pruefe("Geteilter Link trägt Home Assistant ein, Anmeldung läuft in der 
   await warte("Adresse eingetragen", () => js("document.querySelector('#haUrl')?.value==='http://localhost:8123'")); bild("04-geteilt"); await tippe("#hf .knopf");
   await warte("Anmeldeseite in der App", () => js("location.port==='8123'")); bild("05-anmeldung"); await tippe("#rein"); await warte("Akkustand", () => js("/71 %/.test(document.querySelector('#leisteAuto')?.textContent)")); bild("06-verbunden");
 });
+await pruefe("Für die Familie freigeben funktioniert auch ohne Teilen-Menü", async () => { await tippe("[data-seite=auto]"); await tippe("#teilen"); return warte("Rückmeldung", () => js("document.querySelector('#teilText').textContent")); });
 await pruefe("Fremder Text in „Teilen“ öffnet nichts Fremdes", async () => { sh(`am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'https://example.com/laden/' -n ${START}`); await pause(1500); assert.equal(await js("location.port"), "8000"); });
 
 await pruefe("Wechsel auf den Bildschirm im Auto: große Ansicht, Anmeldung bleibt", async () => {

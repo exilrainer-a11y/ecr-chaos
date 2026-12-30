@@ -71,7 +71,7 @@ body[data-blatt=mitte] #karte{bottom:calc(var(--leiste) + var(--unten) + 50% - 1
 .bord{--seite:clamp(340px,42vw,440px);--leiste:68px}
 .bord #blatt,.bord #blatt.voll{top:0;right:auto;width:var(--seite);height:auto;border-radius:0;padding-top:0}.bord #griff,.bord #kartegross,.bord #teilen,.bord #teilText{display:none}
 .bord #inhalt,.bord #blatt.voll #inhalt{padding-top:18px;visibility:visible}.bord #leiste{right:auto;width:var(--seite)}.bord #leiste button{font-size:15px}
-.bord #karte,.bord body[data-blatt] #karte{left:var(--seite);bottom:0}.bord .leaflet-tile{width:257px!important;height:257px!important}.bord .leaflet-control-attribution{margin-bottom:0!important}.bord #legende{left:calc(var(--seite) + 12px)}
+.bord #karte,.bord body[data-blatt] #karte{left:var(--seite);bottom:0}.bord .leaflet-tile{width:257px!important;height:257px!important;mix-blend-mode:normal!important}.bord .leaflet-control-attribution{margin-bottom:0!important}.bord #legende{left:calc(var(--seite) + 12px)}
 .bord #oben{left:calc(var(--seite) + 12px);right:12px;display:flex;flex-wrap:wrap}.bord .suche{flex:1 1 300px;max-width:420px}.bord #oben .rund{width:56px}.bord #oben input,.bord #oben .rund{height:52px}.bord #hinweis{flex:0 1 auto}
 .bord #erg{scroll-margin-top:14px}.bord .wahl button{min-height:46px}.bord .text,.bord summary,.bord .umfeld summary,.bord .umfeld a{min-height:50px}.bord small,.bord label{font-size:15px}.bord label.regler{font-size:16px}
 .bord .plan a[target]{display:flex;align-items:center;justify-content:center;min-height:50px;border-radius:12px;background:var(--feld);color:var(--ink);font-weight:600;text-decoration:none}.bord .plan .umfeld a[target]{background:none;justify-content:space-between;font-weight:400}
