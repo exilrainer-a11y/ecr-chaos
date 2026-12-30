@@ -50,7 +50,11 @@ summary{min-height:44px;display:flex;align-items:center;color:var(--marke);font-
 .buzz{display:block;width:100%;max-width:420px;height:auto;margin:8px auto;stroke:none}
 dialog{width:min(560px,calc(100vw - 24px));max-height:88vh;overflow-y:auto;border:0;border-radius:18px;background:var(--bg);color:var(--ink);padding:18px}dialog::backdrop{background:#0008}
 .regel{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 8px;border-bottom:1px solid var(--linie);padding-bottom:12px}.regel label:first-child{grid-column:1/-1}
-@media(min-width:900px){#blatt,#blatt.gross,#blatt.voll{top:0;right:auto;width:420px;height:auto;border-radius:0;padding-top:0}#griff{display:none}#inhalt,#blatt.voll #inhalt{padding-top:20px}#leiste{right:auto;width:420px}#karte{left:420px;bottom:0}.leaflet-control-attribution{margin-bottom:0!important}#oben{left:432px;right:auto;width:420px}}
+#blatt.mitte{height:50%}#blatt.klein{height:52px}#blatt.klein #inhalt{visibility:hidden}#griff{touch-action:none}
+#blatt.klein #griff{height:52px;align-content:center;gap:6px}#blatt.klein #griff::before{content:attr(data-text);order:2;color:var(--marke);font-weight:600}
+body[data-blatt=mitte] #karte{bottom:calc(var(--leiste) + var(--unten) + 50% - 18px)}body[data-blatt=gross] #karte{bottom:calc(var(--leiste) + var(--unten) + 72% - 18px)}body[data-blatt=klein] #karte{bottom:calc(var(--leiste) + var(--unten) + 34px)}
+#kartegross{position:fixed;z-index:1000;top:calc(10px + env(safe-area-inset-top,0px));right:12px;width:48px}#kartegross .zu,#kartegross[aria-pressed=true] .auf{display:none}#kartegross[aria-pressed=true] .zu{display:inline}
+@media(min-width:900px){#blatt,#blatt.gross,#blatt.mitte,#blatt.klein,#blatt.voll{top:0;right:auto;width:420px;height:auto;border-radius:0;padding-top:0}#griff,#kartegross{display:none}#inhalt,#blatt.voll #inhalt{padding-top:20px}#leiste{right:auto;width:420px}#karte,body[data-blatt] #karte{left:420px;bottom:0}.leaflet-control-attribution{margin-bottom:0!important}#oben{left:432px;right:auto;width:420px}}
 
 .regler{display:flex;justify-content:space-between;align-items:baseline;font-size:16px;margin-top:14px}.regler b{color:var(--ink);font-size:20px;font-variant-numeric:tabular-nums}input[type=range]{height:44px;padding:0!important;border:0!important;background:none!important;accent-color:var(--marke)}
 .rechnet{opacity:.45;transition:opacity .2s}

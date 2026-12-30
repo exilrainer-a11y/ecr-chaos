@@ -9,8 +9,8 @@
 <meta name="description" content="Ladesäulen mit den Preisen deiner eigenen Ladekarten, und Ladeplanung für den ID. Buzz.">
 <title>Buzz lädt</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon.svg?v=10" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png?v=10">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="stylesheet" href="leaflet/leaflet.css">
 <link rel="stylesheet" href="style.css">
@@ -23,6 +23,7 @@
   <div id="filterzeile"><div id="filter" class="wahl" role="group" aria-label="Ladeleistung"></div></div>
   <p id="hinweis" role="status" hidden></p>
 </div>
+<button id="kartegross" class="rund" hidden><svg viewBox="0 0 24 24"><path class="auf" d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/><path class="zu" d="M20 10h-6V4M4 14h6v6M14 10l7-7M10 14l-7 7"/></svg></button>
 <main id="blatt"><button id="griff" aria-label="Bereich vergrößern oder verkleinern"></button><div id="inhalt"></div></main>
 <nav id="leiste">
   <button data-seite="karte"><svg viewBox="0 0 24 24"><path d="M12 22s7-7.2 7-12.5A7 7 0 0 0 5 9.500C5 14.800 12 22 12 22z"/><path d="M12.800 5.500 9.800 10h4.400l-3 4.500"/></svg>Karte</button>

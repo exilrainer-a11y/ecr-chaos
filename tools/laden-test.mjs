@@ -95,3 +95,8 @@ test("Andere Autos: Ladezeit 10–80 % trifft den Richtwert, langsame Säule bre
   assert.equal(new Set(AUTOS.map(a => a.id)).size, AUTOS.length);
   for (const a of AUTOS.filter(a => a.min)) { const m = K.ladeMinuten(10, 80, 400, a.akku, a.min); assert.ok(Math.abs(m - a.min) < 1, a.name + " " + m); assert.ok(K.ladeMinuten(10, 80, 50, a.akku, a.min) >= m); }
 });
+
+test("Versionsnummer passt zum Zwischenspeicher", async () => {
+  const { VERSION } = await import("../web/laden/version.js"), { readFileSync } = await import("node:fs");
+  assert.ok(readFileSync(new URL("../web/laden/sw.js", import.meta.url), "utf8").includes(`"laden-v${VERSION}"`));
+});
