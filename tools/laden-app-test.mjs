@@ -148,7 +148,7 @@ async function dauertest() {
   sh("logcat -G 16M"); let verloren = 0;
   const sicher = async (sel, was, f) => { // tippt, schreibt Verlorenes mit und versucht es dann wie ein Mensch noch einmal
     await js(MITSCHNITT); await tippe(sel, 0); const t1 = tipp;
-    for (let v = 1; ; v++) { try { return [v, await warte(was, f, 7000)]; } catch (e) { verloren++; console.log(`  VERLOREN (Versuch ${v}): ${t1} ${await lage(sel)}`); await seitenbild(`verloren-${n}-${v}`); if (v > 3) throw e; await tippe(sel, 0); } }
+    for (let v = 1; ; v++) { try { return [v, await warte(was, f, 7000)]; } catch (e) { verloren++; console.log(`  VERLOREN (Versuch ${v}): ${t1} ${await lage(sel)}`); console.log(sh("logcat -d -v time -t 5000").split("\n").filter(z => /InputDispatcher|InputReader|InputManager|ViewRootImpl|InputEventReceiver|ANR|Choreographer|not responding/.test(z)).slice(-25).map(z => "    " + z.slice(6, 260)).join("\n")); console.log((sh("dumpsys input").split(/^\s*Display(?:Id)?: /m).find(z => z.startsWith(String(anzeige))) || "").split("\n").filter(z => /name=|focus/i.test(z)).slice(0, 14).map(z => "    " + z.trim().slice(0, 300)).join("\n")); await seitenbild(`verloren-${n}-${v}`); if (v > 3) throw e; await tippe(sel, 0); } }
   };
   for (let i = 1; i <= +(process.env.MAL || 16); i++) await pruefe("Runde " + i, async () => {
     sh(`am force-stop ${MAPS}`); const [a] = await sicher(ROUTE, "Übergabe", () => js("/übernimmt|startet auf dem Handy/.test(document.querySelector('#aufHandy').textContent)&&!document.querySelector('#aufHandy').hidden").catch(() => !imAuto()));
