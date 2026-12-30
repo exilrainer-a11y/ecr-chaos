@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        art: [ohne-dma, ohne-dma-2, neuer-emulator]
+        art: [GLDirectMem, HasSharedSlotsHostMemoryAllocator]
     steps:
       - name: Probe
         run: |
@@ -28,11 +28,10 @@ jobs:
           export ANDROID_AVD_HOME="$HOME/.android/avd" && mkdir -p "$ANDROID_AVD_HOME"
           sdkmanager --list 2>/dev/null | grep -oE 'system-images;android-37[^ ]*x86_64' | sort -u | tee alle.txt
           ABBILD=$(grep -E ';google_apis;' alle.txt | sort -u | tail -1); echo "@@ Abbild $ABBILD"
-          [ ${{ matrix.art }} = neuer-emulator ] && KANAL=--channel=3 || KANAL=
-          yes | sdkmanager $KANAL --install emulator platform-tools > /dev/null || true; yes | sdkmanager --install "$ABBILD" > /dev/null || true
+          yes | sdkmanager --install emulator platform-tools > /dev/null || true; yes | sdkmanager --install "$ABBILD" > /dev/null || true
           echo "@@ $(emulator -version | grep -i 'emulator version' | head -1)"
           echo "@@ Merkmale: $(grep -rhoiE '^ *[A-Za-z]*ReadColorBuffer[A-Za-z]* *= *[a-z]+' "$ANDROID_HOME/emulator/lib/"*.ini "$ANDROID_HOME"/system-images/*/*/*/advancedFeatures.ini 2>/dev/null | sort | uniq -c | tr '\n' ';')"
-          case ${{ matrix.art }} in ohne-dma) ZUSATZ="-feature -ReadColorBufferDma";; ohne-dma-2) ZUSATZ="-feature -HasReadColorBufferDma";; *) ZUSATZ=;; esac
+          ZUSATZ="-feature -${{ matrix.art }}"
           echo no | avdmanager create avd -n test -k "$ABBILD" -d pixel_7 --force > /dev/null
           nohup emulator -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect $ZUSATZ -memory 6144 -cores 4 -partition-size 8000 > emulator.log 2>&1 &
           sleep 15; grep -iE 'feature|gles|renderer|dma' emulator.log | head -20; pgrep -f qemu-system > /dev/null || { tail -30 emulator.log; echo "@@ startet nicht"; exit 1; }
