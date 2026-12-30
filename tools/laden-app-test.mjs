@@ -121,9 +121,10 @@ async function frageNachPin() { // Das Handy ist aufgewacht und fragt von selbst
   await warte("PIN-Eingabe", () => /NotificationShade/.test(fokus()), 12000).catch(e => { throw new Error(`${e.message}, vorn ist ${fokus()}`); }); await pause(1500); assert.match(fokus(), /NotificationShade/, "PIN-Eingabe bleibt stehen"); assert.ok(!/android\.apps\.maps/.test(oben(0))); assert.ok(!fuehrt()); return `PIN-Eingabe nach ${((Date.now() - t - 1500) / 1000).toFixed(1)} s`;
 }
 const pinEingeben = async () => { sh(`input -d 0 text ${PIN}`); sh("input -d 0 keyevent 66"); await pause(1000); };
-async function navigiert(name) { // Führung läuft, der Bildschirm im Auto ist frei
-  const t = Date.now(); await warte("Google Maps leitet", fuehrt, 40000); const s = ((Date.now() - t) / 1000).toFixed(0); await warte("App im Auto geschlossen", () => !imAuto(), 15000); await pause(4000); bild(name); assert.ok(!gesperrt()); assert.match(oben(0), /android\.apps\.maps/); assert.ok(fuehrt());
-  return `Führung nach ${s} s, auf dem Handy steht ` + knoepfe().map(k => k.text).filter(k => /\d+ (?:min|hr)|toward|km/i.test(k)).slice(0, 4).join(" | ");
+async function navigiert(name) { // Führung läuft und ist zu sehen, der Bildschirm im Auto ist frei
+  const t = Date.now(), nach = () => ((Date.now() - t) / 1000).toFixed(0) + " s", text = () => knoepfe().map(k => k.text); await warte("Google Maps leitet", fuehrt, 40000); const s = nach(); await warte("App im Auto geschlossen", () => !imAuto(), 15000);
+  const da = await warte("Fahranweisung auf dem Handy", () => { const x = text(); return x.some(k => /^(?:toward|head) /i.test(k)) && x.find(k => /\d+ (?:min|hr)/.test(k)); }, 60000).catch(e => { throw new Error(`${e.message}, zu sehen ist: ${text().slice(0, 25).join(" | ")}`); }), z = nach();
+  bild(name); assert.ok(!gesperrt()); assert.match(oben(0), /android\.apps\.maps/); assert.ok(fuehrt()); return `Google Maps leitet nach ${s}, Anweisung zu sehen nach ${z} (${da})`;
 }
 async function uebergabe() {
   await pruefe("Vorbereitung: Google Maps leitet zum ersten Mal, die Hinweise dabei sind bestätigt", async () => {
