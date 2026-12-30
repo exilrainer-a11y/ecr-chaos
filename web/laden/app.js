@@ -125,11 +125,11 @@ let zuletzt = null; // letzter Standort, gilt 3 Minuten
 const standort = (genau = false, geduld = 15000) => new Promise((ok, nein) => {
   if (!genau && zuletzt && Date.now() - zuletzt.um < 18e4) return ok(zuletzt.ort);
   if (!navigator.geolocation) return nein(new Error("Dieses Gerät liefert keinen Standort."));
-  // Die eigene Uhr ist nötig: Solange die Freigabefrage offen ist, zählt die Zeitgrenze des Browsers nicht
+  // Zwei Uhren: Neuere Browser zählen ihre Zeitgrenze schon, während die Freigabefrage noch offen ist, ältere erst danach
   const uhrwerk = setTimeout(() => nein(new Error(`Dein Standort wurde nicht gefunden. Erlaube ihn ${APP ? "der App" : "im Browser"} oder tippe beim Start einen Ort ein.`)), geduld);
   navigator.geolocation.getCurrentPosition(p => { clearTimeout(uhrwerk); zuletzt = { um: Date.now(), ort: { name: "Mein Standort", lat: p.coords.latitude, lon: p.coords.longitude } }; ok(zuletzt.ort); },
-    e => { clearTimeout(uhrwerk); nein(new Error(e.code === 1 ? "Dein Standort ist nicht freigegeben. " + (BORD ? "Öffne die App einmal auf dem Handy und erlaube ihn dort." : "Tippe beim Start stattdessen einen Ort ein.") : "Dein Standort wurde nicht gefunden. Tippe beim Start stattdessen einen Ort ein.")); },
-    { enableHighAccuracy: genau || APP, timeout: 12000, maximumAge: genau ? 5000 : 18e4 });
+    e => { clearTimeout(uhrwerk); nein(new Error(e.code === 1 ? "Dein Standort ist nicht freigegeben. " + (BORD ? "Öffne die App auf dem Handy, tippe dort auf das Standort-Symbol und erlaube ihn." : APP ? "Erlaube ihn in den Android-Einstellungen der App oder tippe beim Start einen Ort ein." : "Tippe beim Start stattdessen einen Ort ein.") : "Dein Standort wurde nicht gefunden. Tippe beim Start stattdessen einen Ort ein.")); },
+    { enableHighAccuracy: genau || APP, timeout: geduld - 3000, maximumAge: genau ? 5000 : 18e4 });
 });
 
 /* ---------- Ortssuche mit Vorschlägen ---------- */
@@ -168,7 +168,9 @@ let geladen = null, sicht = [], offen = null, seite = "karte", abbruch, plan = n
 const blockiert = st => /voll|defekt/.test(K.belegung(st) || ""); // volle und gestörte Säulen ans Ende
 const mitPreis = st => { const p = K.allePreise(aktive, st, art(st)); return { ...st, preise: p, preis: p[0] || null }; };
 const minZoom = () => M.minKw === 0 ? 12 : M.minKw === 50 ? 9 : 8;
-const hinweis = t => { $("#hinweis").hidden = !t; $("#hinweis").textContent = t || ""; };
+let ortHinweis = "", ortUhr; // warum der Standort fehlt: steht zwölf Sekunden da, auch wenn die Karte inzwischen fertig lädt
+const hinweis = t => { t ||= ortHinweis; $("#hinweis").hidden = !t; $("#hinweis").textContent = t; };
+const ortMeldung = t => { clearTimeout(ortUhr); const alt = ortHinweis; ortHinweis = t; if (t) { hinweis(t); ortUhr = setTimeout(ortMeldung, 12000, ""); } else if (alt && $("#hinweis").textContent === alt) hinweis(""); };
 
 async function aktualisiere() {
   if (seite === "route" && plan) return;
@@ -665,8 +667,8 @@ $("#nurFrei").onclick = e => { M.nurFrei = !M.nurFrei; e.currentTarget.setAttrib
 amWahl("filter", w => { M.minKw = w; merke(); offen = null; aktualisiere(); });
 suchfeld($("#ort"), o => { offen = null; karte.setView([o.lat, o.lon], 13); });
 async function orten(leise) { // leise: beim ersten Start, wartet auch länger auf die Antwort zur Freigabe und lässt eine inzwischen verschobene Karte stehen
-  const mitte = karte.getCenter(), zoom = karte.getZoom();
-  try { const p = await standort(false, leise ? 18e4 : undefined); ich?.remove(); ich = L.circleMarker([p.lat, p.lon], { radius: 8, color: "#fff", weight: 3, fillColor: "#1677ff", fillOpacity: 1 }).addTo(karte); if (!leise || karte.getZoom() === zoom && karte.distance(karte.getCenter(), mitte) < 2e4) karte.setView([p.lat, p.lon], Math.max(12, minZoom())); } catch (e) { if (!leise) hinweis(e.message); }
+  const mitte = karte.getCenter(), zoom = karte.getZoom(); ortMeldung("");
+  try { const p = await standort(false, leise ? 18e4 : undefined); ich?.remove(); ich = L.circleMarker([p.lat, p.lon], { radius: 8, color: "#fff", weight: 3, fillColor: "#1677ff", fillOpacity: 1 }).addTo(karte); if (!leise || karte.getZoom() === zoom && karte.distance(karte.getCenter(), mitte) < 2e4) karte.setView([p.lat, p.lon], Math.max(12, minZoom())); } catch (e) { if (!leise) ortMeldung(e.message); }
 }
 $("#orten").onclick = () => orten();
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { liesAuto(); frisch(); } });

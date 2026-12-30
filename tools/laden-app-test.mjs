@@ -59,6 +59,13 @@ async function pruefe(was, f) { n++; if (n > (+process.env.NUR || 99)) return; c
 const ende = () => [...sh(`dumpsys activity exit-info ${PAKET}`).matchAll(/process=de\.buzzlaedt\.app reason=\d+ \(([^)]*)\)(?: subreason=\d+ \(([^)]*)\))?/g)].map(m => m[1] + (m[2] && m[2] !== "UNKNOWN" ? "/" + m[2] : "")); // warum Android die App beendet hat
 const protokoll = () => sh("logcat -d -t 3000 -v time").split("\n").filter(z => /buzzlaedt|lowmemorykiller|Fatal signal|Renderer process/.test(z) && !/adbd|CompatChange|InputDispatcher|shared_image/.test(z)).slice(-14).map(z => "    " + z.slice(6, 230)).join("\n");
 
+const fragen = () => (sh("logcat -d").match(/START u\d+ \{[^\n]*REQUEST_PERMISSIONS[^\n]*/g) || []).length; // wie oft Android bisher nach einem Recht gefragt hat
+async function antworte(knopf) { // auf die Frage nach dem Standort. Zu frühe Tipps verwirft Android, deshalb so lange, bis sie weg ist
+  await warte("Antwort " + knopf, async () => {
+    sh("uiautomator dump /sdcard/x.xml"); const m = sh("cat /sdcard/x.xml").match(new RegExp(knopf + '"[^>]*?bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]'));
+    if (m) sh(`input tap ${(+m[1] + +m[3]) / 2 | 0} ${(+m[2] + +m[4]) / 2 | 0}`); await pause(1500); return !/GrantPermissions/.test(oben(0));
+  });
+}
 async function ortLage() { // warum der Standort fehlt: Rechte, Anmeldung beim System und ein eigener Versuch der Seite
   const rechte = [...sh(`dumpsys package ${PAKET}`).matchAll(/ACCESS_(FINE|COARSE)_LOCATION: granted=(\w+)/g)].map(m => m[1] + " " + m[2]).join(", "), system = sh("dumpsys location").split("\n").filter(z => /buzzlaedt|last location=|location mode|GMS|enabled=/.test(z)).slice(0, 40).map(z => "    " + z.trim().slice(0, 220)).join("\n");
   const seite = await js("(async()=>{const t=performance.now(),s=()=>((performance.now()-t)/1000).toFixed(1)+' s',r=(await navigator.permissions.query({name:'geolocation'})).state,v=o=>new Promise(f=>navigator.geolocation.getCurrentPosition(p=>f('ok '+s()+' ±'+Math.round(p.coords.accuracy)),e=>f('Fehler '+e.code+' '+e.message+' '+s()),o));return r+'; genau: '+await v({enableHighAccuracy:true,timeout:6000,maximumAge:0})+'; grob: '+await v({enableHighAccuracy:false,timeout:6000,maximumAge:0})})()").catch(e => e.message);
@@ -86,13 +93,21 @@ await pruefe("Funkloch beim ersten Start: Fehlerseite, danach geht es weiter", a
   sh("input keyevent 4"); await warte("Zurück verlässt die Fehlerseite", () => !/de\.buzzlaedt/.test(oben(0)), 10000); starte(0, "LAUNCHER");
   adb("reverse", "tcp:8000", "tcp:8000"); await tippe("a"); await warte("Seite", () => js("!!document.querySelector('#leiste button[aria-current]')"));
 });
+await pruefe("Standort abgelehnt: Android fragt nicht von selbst noch einmal, danach hilft ein Hinweis", async () => {
+  const nein = "permission_deny(?:_and_dont_ask_again)?_button"; await warte("Nachfrage", () => /GrantPermissions/.test(oben(0))); await antworte(nein); await pause(5000);
+  assert.match(oben(0), /de\.buzzlaedt/); const a = fragen(); assert.equal(a, 1, `Android hat ${a} Mal gefragt`);
+  await tippe("#orten"); await warte("zweite Nachfrage", () => /GrantPermissions/.test(oben(0))); await antworte(nein); const hinweis = () => js("document.querySelector('#hinweis').textContent.match(/.*nicht freigegeben.*/)?.[0]"), h = await warte("Hinweis", hinweis);
+  await pause(13000); await tippe("#orten"); await warte("Hinweis auch beim dritten Mal", hinweis); await pause(4000); bild("09-abgelehnt"); assert.match(oben(0), /de\.buzzlaedt/); const b = fragen(); assert.ok(b <= 3, `Android hat ${b} Mal gefragt`); return h;
+});
+await pruefe("Im Auto ohne freigegebenen Standort: Hinweis auf das Handy statt einer Frage", async () => {
+  const vorher = fragen(), d = await autoAnzeige("1280x720/160"); starte(d, "CAR_LAUNCHER"); await warte("Auto-Ansicht", () => js("document.documentElement.className==='bord'&&!!document.querySelector('#leiste button[aria-current]')"));
+  const h = await warte("Hinweis", () => js("document.querySelector('#hinweis').textContent.match(/.*nicht freigegeben.*Handy.*/)?.[0]")); await seitenbild("09-auto-ohne-ort"); assert.equal(fragen(), vorher);
+  await autoAnzeige(null); sh("pm clear " + PAKET); starte(0, "LAUNCHER"); return h; // weiter wie beim ersten Start
+});
 await pruefe("Standort: Android fragt auf dem Handy nach, danach steht er auf der Karte", async () => {
   await warte("Nachfrage", () => /GrantPermissions/.test(oben(0)));
   await pause(16000); bild("02-standortfrage"); // die Frage in Ruhe lesen: Der Standort muss danach trotzdem noch ankommen
-  await warte("Freigabe", async () => { // zu frühe Tipps verwirft Android, deshalb so lange, bis die Frage weg ist
-    sh("uiautomator dump /sdcard/x.xml"); const m = sh("cat /sdcard/x.xml").match(/permission_allow_foreground_only_button"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]/);
-    if (m) sh(`input tap ${(+m[1] + +m[3]) / 2 | 0} ${(+m[2] + +m[4]) / 2 | 0}`); await pause(1500); return !/GrantPermissions/.test(oben(0));
-  });
+  await antworte("permission_allow_foreground_only_button");
   const t = Date.now(); await warte("Karte am Standort", () => js("Math.abs((JSON.parse(localStorage.laden||'{}').blick||[0])[0]-51.3127)<.05")).catch(async e => { throw new Error(e.message + " " + await ortLage()); }); const s = ((Date.now() - t) / 1000).toFixed(1), z = await warte("Säulen mit Preis", () => js("document.querySelectorAll('.pin').length"), 45000); await pause(2500); bild("03-handy"); return s + " s nach der Freigabe, " + z + " Säulen auf der Karte, Ortung: " + (sh("dumpsys location").match(/\S+ provider \+registration[^\n]*buzzlaedt[^\n]*/)?.[0].slice(0, 130) || "?");
 });
 await pruefe("Auf dem Handy sieht die Seite aus wie im Browser", async () => { const r = await js("({bord:window.BORD,klasse:document.documentElement.className,breite:innerWidth,app:/BuzzLaedtApp/.test(navigator.userAgent)})"); assert.equal(r.bord, false); assert.equal(r.klasse, ""); assert.ok(r.app && r.breite < 500); return `Breite ${r.breite}`; });

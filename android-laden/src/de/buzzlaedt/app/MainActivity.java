@@ -158,7 +158,8 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         vorn = false;
-        web.onPause();
+        // Nicht bei der Frage nach dem Standort: Eine pausierte Seite bekommt die Antwort nicht mit und fragt sofort wieder
+        if (ortAntwort == null) web.onPause();
     }
 
     @Override
@@ -238,8 +239,8 @@ public class MainActivity extends Activity {
     private class Ortung extends WebChromeClient {
         @Override
         public void onGeolocationPermissionsShowPrompt(String seite, GeolocationPermissions.Callback antwort) {
-            if (!SEITE.startsWith(seite) || darfOrten()) {
-                antwort.invoke(seite, SEITE.startsWith(seite), false);
+            if (!SEITE.startsWith(seite) || darfOrten() || bord) { // im Auto lässt sich nichts freigeben, die Seite verweist dann auf das Handy
+                antwort.invoke(seite, SEITE.startsWith(seite) && darfOrten(), false);
                 return;
             }
             ortFuer = seite;

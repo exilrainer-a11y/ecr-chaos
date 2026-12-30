@@ -1,6 +1,6 @@
 name: Probe Android 17
 
-# Nur vorübergehend: Wie schnell kommt nach der Freigabe der erste Standort?
+# Nur vorübergehend: Stand vor der Korrektur, zum Vergleich
 
 on:
   push:
@@ -12,16 +12,17 @@ permissions:
 
 jobs:
   probe:
-    name: Android API ${{ matrix.api }} ${{ matrix.lauf }}
+    name: Android API ${{ matrix.api }} alt
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         api: [36, 37]
-        lauf: [a, b]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { fetch-depth: 0 }
+      - run: git checkout 553c318 -- android-laden/src web/laden/app.js
       - name: Testgerät starten
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -56,11 +57,10 @@ jobs:
           ruhig || { tail -30 emulator.log; exit 1; }
           for x in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $x 0 || true; done
           for i in 1 2 3 4 5 6 7 8; do adb install -r test.apk && break; [ $i = 8 ] && exit 1; sleep 10; done # nach dem Hochfahren dauert es etwas
-          NUR=2 ECHT=echt.apk timeout 500 node tools/laden-app-test.mjs
+          NUR=4 ECHT=echt.apk timeout 600 node tools/laden-app-test.mjs
       - name: Bilder ins Protokoll
         if: ${{ !cancelled() }}
         run: |
-          adb logcat -d -v time | grep -iE 'buzzlaedt|cr_Location|Geolocation|LocationManager|FusedLocation|GnssLocation|flp' | tail -80 | cut -c1-260 | sed 's/^/@@LOG /'
           python3 - <<'PY'
           import base64, glob, io, os
           from PIL import Image
