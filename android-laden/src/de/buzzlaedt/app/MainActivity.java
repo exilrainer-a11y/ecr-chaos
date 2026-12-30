@@ -1,0 +1,250 @@
+package de.buzzlaedt.app;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.ActivityOptions;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.Insets;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.Display;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.webkit.GeolocationPermissions;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.LinearLayout;
+import android.widget.Toast;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
+
+/**
+ * Hülle um die Webseite „Buzz lädt“ (web/laden). Sie zeigt sie auf dem Handy und, solange das Auto steht,
+ * über Android Auto auf dem Bildschirm im Auto. Karte, Preise und Ladeplan stecken allein in der Webseite,
+ * deshalb hat die App immer denselben Stand wie die Browser-Version.
+ *
+ * Keine Lambdas: Der Übersetzer dalvik-exchange kennt sie nicht.
+ */
+public class MainActivity extends Activity {
+    static final String SEITE = "https://exilrainer-a11y.github.io/ecr-chaos/laden/";
+    private static final int ORTUNG = 1;
+
+    private LinearLayout rahmen;
+    private View statusstreifen;
+    private WebView web;
+    private long gebaut;
+    private boolean bord; // läuft gerade auf dem Bildschirm im Auto
+    private String ortFuer;
+    private GeolocationPermissions.Callback ortAntwort;
+
+    @Override
+    protected void onCreate(Bundle zustand) {
+        super.onCreate(zustand);
+        bord = imAuto();
+        statusstreifen = new View(this);
+        statusstreifen.setBackgroundColor(getColor(R.color.marke));
+        rahmen = new LinearLayout(this);
+        rahmen.setOrientation(LinearLayout.VERTICAL);
+        rahmen.addView(statusstreifen, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0));
+        rahmen.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets w) { // nichts liegt unter Statusleiste, Kamera oder Tastatur
+                Insets i = w.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                statusstreifen.getLayoutParams().height = i.top;
+                statusstreifen.requestLayout();
+                v.setPadding(i.left, 0, i.right, i.bottom);
+                return WindowInsets.CONSUMED;
+            }
+        });
+        setContentView(rahmen);
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, new OnBackInvokedCallback() {
+            @Override
+            public void onBackInvoked() {
+                zurueck();
+            }
+        });
+        String link = zustand == null ? geteilterLink(getIntent()) : null;
+        zeige(link == null ? SEITE : link);
+    }
+
+    private boolean imAuto() {
+        return getDisplay().getDisplayId() != Display.DEFAULT_DISPLAY;
+    }
+
+    /** Baut die Webansicht neu auf und öffnet darin die Adresse. */
+    private void zeige(String adresse) {
+        if (web != null) {
+            rahmen.removeView(web);
+            web.destroy();
+        }
+        gebaut = SystemClock.elapsedRealtime();
+        web = new WebView(this);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true); // Ladekarten, Strecken und der Zugang zu Home Assistant
+        s.setUseWideViewPort(true); // die Seite legt ihre Breite selbst fest, siehe bord.js
+        s.setLoadWithOverviewMode(true);
+        s.setTextZoom(100);
+        s.setUserAgentString(s.getUserAgentString() + " BuzzLaedtApp/1" + (bord ? " BuzzLaedtBord" : ""));
+        web.setWebViewClient(new Seiten());
+        web.setWebChromeClient(new Ortung());
+        rahmen.addView(web, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+        faerbe();
+        web.loadUrl(adresse);
+    }
+
+    private void faerbe() {
+        int grund = getColor(R.color.grund);
+        rahmen.setBackgroundColor(grund);
+        web.setBackgroundColor(grund);
+        boolean nacht = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        getWindow().getInsetsController().setSystemBarsAppearance(nacht ? 0 : WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS | WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS);
+    }
+
+    /** Zurück schließt erst, was in der Seite offen ist. Danach verschwindet die App in den Hintergrund. */
+    private void zurueck() {
+        String hier = web.getUrl();
+        if (hier == null || !hier.startsWith(SEITE)) { // Anmeldeseite von Home Assistant oder Fehlerseite
+            zeige(SEITE);
+            return;
+        }
+        web.evaluateJavascript("!!(window.zurueck && window.zurueck())", new ValueCallback<String>() {
+            @Override
+            public void onReceiveValue(String erledigt) {
+                if (!"true".equals(erledigt)) moveTaskToBack(true);
+            }
+        });
+    }
+
+    /** Link aus „Für die Familie freigeben“: trägt die Adresse von Home Assistant ein. Fremde Links zählen nicht. */
+    private static String geteilterLink(Intent i) {
+        String text = Intent.ACTION_SEND.equals(i.getAction()) ? i.getStringExtra(Intent.EXTRA_TEXT) : null;
+        int ab = text == null ? -1 : text.indexOf(SEITE);
+        return ab < 0 ? null : text.substring(ab).split("\\s")[0];
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        String link = geteilterLink(i);
+        if (link != null) zeige(link);
+        else if (Intent.ACTION_SEND.equals(i.getAction())) Toast.makeText(this, "Das ist kein Link aus Buzz lädt.", Toast.LENGTH_LONG).show();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration neu) {
+        super.onConfigurationChanged(neu);
+        if (imAuto() != bord) recreate();
+        else faerbe(); // hell und dunkel wechseln, ohne den Ladeplan zu verlieren
+    }
+
+    @Override
+    public void onMovedToDisplay(int anzeige, Configuration neu) {
+        super.onMovedToDisplay(anzeige, neu);
+        if (imAuto() != bord) recreate();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        web.onPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        web.onResume();
+    }
+
+    @Override
+    protected void onDestroy() {
+        rahmen.removeView(web);
+        web.destroy();
+        super.onDestroy();
+    }
+
+    private boolean darfOrten() {
+        return checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int nr, String[] rechte, int[] antworten) {
+        super.onRequestPermissionsResult(nr, rechte, antworten);
+        if (nr != ORTUNG || ortAntwort == null) return;
+        ortAntwort.invoke(ortFuer, darfOrten(), false);
+        ortAntwort = null;
+    }
+
+    /** Fremde Seiten und Google Maps öffnen sich immer auf dem Handy, denn im Auto lässt Android Auto keine anderen Apps zu. */
+    private void aufDemHandy(Uri ziel) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, ziel).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY).toBundle());
+        } catch (ActivityNotFoundException | SecurityException e) {
+            Toast.makeText(this, "Dafür wurde auf dem Handy keine App gefunden.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private class Seiten extends WebViewClient {
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest anfrage) {
+            Uri ziel = anfrage.getUrl();
+            if (!anfrage.isForMainFrame() || ziel.toString().startsWith(SEITE) || anmeldung(ziel)) return false;
+            aufDemHandy(ziel);
+            return true;
+        }
+
+        /** Anmeldeseite von Home Assistant, von unserer Seite aus aufgerufen (ha.js). Sie führt danach hierher zurück. */
+        private boolean anmeldung(Uri ziel) {
+            String wer = ziel.isHierarchical() && "/auth/authorize".equals(ziel.getPath()) ? ziel.getQueryParameter("client_id") : null;
+            return wer != null && wer.length() > 8 && SEITE.startsWith(wer);
+        }
+
+        @Override
+        public void onReceivedError(WebView v, WebResourceRequest anfrage, WebResourceError fehler) {
+            if (!anfrage.isForMainFrame()) return;
+            v.loadDataWithBaseURL(null, "<!doctype html><html lang=de><meta name=viewport content='width=device-width'><style>:root{color-scheme:light dark}"
+                    + "body{font:" + (bord ? 28 : 18) + "px/1.5 sans-serif;margin:0;min-height:90vh;display:grid;place-content:center;text-align:center;padding:0 1.5em}"
+                    + "a{display:inline-block;margin-top:1em;padding:.8em 1.4em;border-radius:.7em;background:#0b4a5a;color:#fff;font-weight:600;text-decoration:none}</style>"
+                    + "<h1 style='margin:0'>Keine Verbindung</h1><p>Die Seite ist gerade nicht erreichbar. Prüf das Internet am Handy und versuch es noch einmal.</p>"
+                    + "<p><a href='" + SEITE + "'>Noch einmal versuchen</a></p>", "text/html", "utf-8", null);
+        }
+
+        @Override
+        public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail warum) { // etwa bei Speichermangel im Hintergrund
+            if (warum.didCrash() && SystemClock.elapsedRealtime() - gebaut < 10000) finish(); // nicht endlos neu starten
+            else zeige(SEITE);
+            return true;
+        }
+    }
+
+    private class Ortung extends WebChromeClient {
+        @Override
+        public void onGeolocationPermissionsShowPrompt(String seite, GeolocationPermissions.Callback antwort) {
+            if (!SEITE.startsWith(seite) || darfOrten()) {
+                antwort.invoke(seite, SEITE.startsWith(seite), false);
+                return;
+            }
+            ortFuer = seite;
+            ortAntwort = antwort;
+            requestPermissions(new String[] {Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, ORTUNG);
+        }
+
+        @Override
+        public void onGeolocationPermissionsHidePrompt() {
+            ortAntwort = null;
+        }
+    }
+}

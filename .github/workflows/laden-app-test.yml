@@ -1,0 +1,70 @@
+name: Android-App „Buzz lädt“ prüfen
+
+# Baut die App mit einem Wegwerf-Schlüssel und probiert sie auf einem simulierten Handy mit zweitem Bildschirm aus.
+# Ohne Geheimnisse und nur mit Leserechten. Die Bilder stehen als Text im Protokoll (Zeilen mit @@BILD).
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["android-laden/**", "web/laden/**", "tools/laden-app-test.mjs", ".github/workflows/laden-app-test.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: laden-app-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  geraet:
+    name: Android API ${{ matrix.api }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [35, 36, 37]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Testgerät starten
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          sdkmanager --list 2>/dev/null | grep -oE 'system-images;android-(35|36|37)[^ |]*;google_apis[^ |]*;x86_64' | sort -u
+          ABBILD=$(sdkmanager --list 2>/dev/null | grep -oE 'system-images;android-${{ matrix.api }}(\.[0-9]+)?;google_apis(_ps16k)?;x86_64' | sort -u | tail -1)
+          echo "Abbild: $ABBILD"
+          yes | sdkmanager --install emulator platform-tools "$ABBILD" > /dev/null
+          echo no | avdmanager create avd -n test -k "$ABBILD" -d pixel_7 --force > /dev/null
+          nohup emulator -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 > emulator.log 2>&1 &
+      - name: App bauen
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq aapt apksigner zipalign dalvik-exchange python3-pil > /dev/null
+          keytool -genkeypair -keystore weg.p12 -storetype PKCS12 -storepass wegwerf -alias test -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Test"
+          export SCHLUESSEL=$PWD/weg.p12 PASSWORT=wegwerf
+          AUSGABE=$PWD/echt.apk ./android-laden/build.sh && unzip -v echt.apk
+          TESTSEITE=http://localhost:8000/laden/ AUSGABE=$PWD/test.apk ./android-laden/build.sh
+          npm install --no-save --silent ws@8.18.0
+      - name: Prüfen
+        run: |
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done' || { tail -30 emulator.log; exit 1; }
+          adb shell settings put global window_animation_scale 0; adb shell settings put global transition_animation_scale 0; adb shell settings put global animator_duration_scale 0
+          adb install test.apk
+          ECHT=echt.apk timeout 900 node tools/laden-app-test.mjs
+      - name: Bilder ins Protokoll
+        if: always()
+        run: |
+          adb logcat -d -t 400 '*:E' | grep -iE 'buzzlaedt|AndroidRuntime|chromium' | tail -40 || true
+          python3 - <<'PY'
+          import base64, glob, io, os
+          from PIL import Image
+          for f in sorted(glob.glob("bilder/*")):
+              b = Image.open(f).convert("RGB")
+              if b.width > 1280: b.thumbnail((1280, 1280))
+              if b.height > 1400: b.thumbnail((1400, 1400))
+              p = io.BytesIO(); b.save(p, "JPEG", quality=68, optimize=True); t = base64.b64encode(p.getvalue()).decode()
+              for i in range(0, len(t), 6000): print(f"@@BILD {os.path.basename(f).rsplit('.', 1)[0]} {i // 6000} {t[i:i + 6000]}")
+          PY

@@ -1,0 +1,118 @@
+// Prüft die Android-App „Buzz lädt“ auf einem simulierten Handy mit zweitem Bildschirm, wie Android Auto ihn anlegt.
+// Läuft auf GitHub über .github/workflows/laden-app-test.yml. Karten- und Säulendaten kommen von den echten Diensten,
+// die Seite aus diesem Repo und Home Assistant ist nachgestellt.
+import { execFileSync } from "node:child_process";
+import http from "node:http"; import fs from "node:fs"; import path from "node:path"; import assert from "node:assert/strict";
+import { WebSocket, WebSocketServer } from "ws";
+
+const PAKET = "de.buzzlaedt.app", START = PAKET + "/.MainActivity", BILDER = process.env.BILDER || "bilder", WEB = new URL("../web", import.meta.url).pathname;
+fs.mkdirSync(BILDER, { recursive: true });
+const adb = (...a) => execFileSync("adb", a, { encoding: "utf8", maxBuffer: 5e7, timeout: 60000 }), sh = b => adb("shell", b).replace(/\r/g, "").trim();
+const pause = ms => new Promise(f => setTimeout(f, ms));
+
+/* ---------- Webserver für die Seite und ein nachgestelltes Home Assistant ---------- */
+const ART = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/json", ".woff2": "font/woff2" };
+http.createServer((q, r) => { let p = WEB + decodeURI(q.url.split("?")[0]); if (p.endsWith("/")) p += "index.html"; fs.readFile(p, (e, d) => { r.writeHead(e ? 404 : 200, { "content-type": ART[path.extname(p)] || "x", "cache-control": "no-store" }); r.end(d); }); }).listen(8000);
+const ha = http.createServer((q, r) => {
+  const u = new URL(q.url, "http://localhost:8123"), h = { "access-control-allow-origin": "*", "content-type": "application/json" };
+  if (u.pathname === "/auth/authorize") { r.writeHead(200, { "content-type": "text/html" }); return r.end(`<meta name=viewport content="width=device-width"><h1>Nachgestelltes Home Assistant</h1><button id="rein" style="font-size:24px;padding:20px" onclick="location.href='${u.searchParams.get("redirect_uri")}?code=abc&state=${u.searchParams.get("state")}'">Anmelden</button>`); }
+  if (u.pathname === "/auth/token") { r.writeHead(200, h); return r.end(JSON.stringify({ access_token: "A", refresh_token: "R", expires_in: 1800 })); }
+  r.writeHead(404, h); r.end("{}");
+}).listen(8123);
+const wert = (id, state, unit_of_measurement, x = {}) => ({ entity_id: "sensor." + id, state, last_updated: new Date().toISOString(), attributes: { unit_of_measurement, friendly_name: id, ...x } });
+new WebSocketServer({ server: ha, path: "/api/websocket" }).on("connection", w => { w.on("message", m => { const d = JSON.parse(m); w.send(JSON.stringify(d.type === "auth" ? { type: "auth_ok" } : { id: d.id, type: "result", success: true,
+  result: [wert("id_buzz_ladestand_letzter_wert", "71", "%", { device_class: "battery" }), wert("x_buzz_elektrische_reichweite", "196", "km"), wert("x_buzz_batterieenergie", "48.0", "kWh"), wert("x_buzz_batteriekapazitat", "76.5", "kWh")] })); }); w.send(JSON.stringify({ type: "auth_required" })); });
+
+/* ---------- Fernsteuerung ---------- */
+async function befehl(methode, params) { // Entwicklerschnittstelle der Webansicht, jedes Mal frisch verbunden
+  const pid = sh(`pidof ${PAKET}`).split(" ")[0]; if (!pid) throw new Error("App läuft nicht");
+  adb("forward", "tcp:9222", `localabstract:webview_devtools_remote_${pid}`);
+  const seiten = await (await fetch("http://localhost:9222/json", { signal: AbortSignal.timeout(5000) })).json(), s = seiten.filter(x => x.type === "page" && !/"attached":false/.test(x.description || "")).at(-1); if (!s) throw new Error("keine Webansicht");
+  return new Promise((ok, nein) => {
+    const w = new WebSocket(s.webSocketDebuggerUrl, { perMessageDeflate: false }), uhr = setTimeout(() => { w.terminate(); nein(new Error("Webansicht antwortet nicht")); }, 15000);
+    w.on("error", e => { clearTimeout(uhr); nein(e); }); w.on("open", () => w.send(JSON.stringify({ id: 1, method: methode, params })));
+    w.on("message", m => { const d = JSON.parse(m); if (d.id !== 1) return; clearTimeout(uhr); w.close(); d.error ? nein(new Error(d.error.message)) : ok(d.result); });
+  });
+}
+async function js(ausdruck) { const r = await befehl("Runtime.evaluate", { expression: ausdruck, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; }
+async function warte(was, f, ms = 30000) { const ende = Date.now() + ms; let fehler = ""; while (Date.now() < ende) { try { const x = await f(); if (x) return x; fehler = ""; } catch (e) { fehler = e.message; } await pause(400); } throw new Error(`Zeit um: ${was} ${fehler}`); }
+const bild = n => fs.writeFileSync(`${BILDER}/${n}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"], { maxBuffer: 5e7 }));
+const seitenbild = async n => fs.writeFileSync(`${BILDER}/${n}.jpg`, Buffer.from((await befehl("Page.captureScreenshot", { format: "jpeg", quality: 72 })).data, "base64"));
+let anzeige = 0;
+async function tippe(sel, warten = 700) { // echter Fingertipp auf der Anzeige, auf der die App gerade läuft
+  const r = await warte(sel, () => js(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(), f = visualViewport.scale * devicePixelRatio; return r.width ? { x: (r.x + r.width / 2) * f, y: (r.y + r.height / 2) * f } : null; })()`));
+  const m = sh(`dumpsys activity ${PAKET}`).match(/android\.webkit\.WebView\{[^}]*? (\d+),(\d+)-(\d+),(\d+)/); // Lage der Webansicht in der Anzeige
+  sh(`input -d ${anzeige} tap ${Math.round(r.x + +m[1])} ${Math.round(r.y + +m[2])}`); await pause(warten);
+}
+const oben = d => { const t = sh("dumpsys activity activities"), a = t.split(/^Display #/m).find(x => x.startsWith(d + " ")) || ""; return a.match(/(?:topResumedActivity|mResumedActivity|ResumedActivity)[:=]\s*ActivityRecord\{\S+ \S+ (\S+)/)?.[1] || ""; };
+const starte = (d, art) => sh(`am start -W ${d ? "--display " + d : ""} -a android.intent.action.MAIN -c android.intent.category.${art} -n ${START}`);
+async function autoAnzeige(groesse) { // zweiter Bildschirm wie im Auto
+  sh(`settings put global overlay_display_devices ${groesse ? `"${groesse}"` : "none"}`); await pause(2500); if (!groesse) return anzeige = 0;
+  return anzeige = +await warte("zweite Anzeige", () => [...sh("dumpsys display").matchAll(/mDisplayId=(\d+)/g)].map(m => +m[1]).filter(Boolean).sort((a, b) => b - a)[0]);
+}
+let n = 0, schlecht = 0; const nur = process.env.NUR?.split(",");
+async function pruefe(was, f) { n++; const t = Date.now(); try { const x = await f(); console.log(`ok ${n} ${was}${x ? ": " + x : ""} (${Math.round((Date.now() - t) / 1000)} s)`); } catch (e) { schlecht++; console.log(`FEHLER ${n} ${was}: ${e.message.slice(0, 700)}`); try { bild("fehler-" + n); } catch {} } }
+
+/* ---------- Ablauf ---------- */
+adb("reverse", "tcp:8000", "tcp:8000"); adb("reverse", "tcp:8123", "tcp:8123");
+console.log("Gerät: Android", sh("getprop ro.build.version.release"), "API", sh("getprop ro.build.version.sdk"), "Webansicht", sh("dumpsys webviewupdate | grep -m1 -o 'com[^)]*'"));
+sh("logcat -c"); adb("emu", "geo", "fix", "9.4797", "51.3127");
+
+await pruefe("Funkloch beim ersten Start: Fehlerseite, danach geht es weiter", async () => {
+  adb("reverse", "--remove", "tcp:8000"); starte(0, "LAUNCHER"); await warte("Fehlerseite", () => js("/Keine Verbindung/.test(document.body.innerText)")); bild("01-funkloch");
+  adb("reverse", "tcp:8000", "tcp:8000"); await tippe("a"); await warte("Seite", () => js("!!document.querySelector('#leiste button[aria-current]')"));
+});
+await pruefe("Standort: Android fragt auf dem Handy nach, danach steht er auf der Karte", async () => {
+  await warte("Nachfrage", () => /GrantPermissions/.test(oben(0))); bild("02-standortfrage");
+  const m = await warte("Knopf", () => { sh("uiautomator dump /sdcard/x.xml"); return sh("cat /sdcard/x.xml").match(/permission_allow_foreground_only_button"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]/); });
+  sh(`input tap ${(+m[1] + +m[3]) / 2 | 0} ${(+m[2] + +m[4]) / 2 | 0}`);
+  for (let i = 0; i < 6; i++) { adb("emu", "geo", "fix", "9.4797", "51.3127"); await pause(700); }
+  if (!await js("JSON.parse(localStorage.laden||'{}').blick?.[2]>=9")) await tippe("#orten", 4000);
+  await warte("Karte am Standort", () => js("Math.abs(JSON.parse(localStorage.laden).blick[0]-51.3127)<.05")); const z = await warte("Säulen mit Preis", () => js("document.querySelectorAll('.pin').length"), 45000); await pause(2500); bild("03-handy"); return z + " Säulen auf der Karte";
+});
+await pruefe("Auf dem Handy sieht die Seite aus wie im Browser", async () => { const r = await js("({bord:window.BORD,klasse:document.documentElement.className,breite:innerWidth,app:/BuzzLaedtApp/.test(navigator.userAgent)})"); assert.equal(r.bord, false); assert.equal(r.klasse, ""); assert.ok(r.app && r.breite < 500); return `Breite ${r.breite}`; });
+await pruefe("Geteilter Link trägt Home Assistant ein, Anmeldung läuft in der App", async () => {
+  sh(`am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'Unsere Lade-App. http://localhost:8000/laden/#ha=http%3A%2F%2Flocalhost%3A8123' -n ${START}`);
+  await warte("Adresse eingetragen", () => js("document.querySelector('#haUrl')?.value==='http://localhost:8123'")); bild("04-geteilt"); await tippe("#hf .knopf");
+  await warte("Anmeldeseite in der App", () => js("location.port==='8123'")); bild("05-anmeldung"); await tippe("#rein"); await warte("Akkustand", () => js("/71 %/.test(document.querySelector('#leisteAuto')?.textContent)")); bild("06-verbunden");
+});
+await pruefe("Fremder Text in „Teilen“ öffnet nichts Fremdes", async () => { sh(`am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'https://example.com/laden/' -n ${START}`); await pause(1500); assert.equal(await js("location.port"), "8000"); });
+
+await pruefe("Wechsel auf den Bildschirm im Auto: große Ansicht, Anmeldung bleibt", async () => {
+  const d = await autoAnzeige("1280x720/160"); starte(d, "CAR_LAUNCHER"); await warte("Auto-Ansicht", () => js("document.documentElement.className==='bord'&&!!document.querySelector('#leiste button[aria-current]')"));
+  await warte("Akkustand", () => js("/71 %/.test(document.querySelector('#leisteAuto').textContent)")); await warte("Säulen", () => js("document.querySelectorAll('#inhalt .zeile').length"), 45000); await pause(3500); bild("10-auto"); await seitenbild("11-auto-karte");
+  assert.match(oben(d), /de\.buzzlaedt/); return `Anzeige ${d}, Seite ${await js("innerWidth+' × '+innerHeight+', Faktor '+visualViewport.scale.toFixed(2)")}`;
+});
+await pruefe("Tippen auf eine Säule, Google Maps geht auf dem Handy auf, die App bleibt im Auto", async () => {
+  await tippe("#inhalt .zeile", 1500); await warte("Säule", () => js("!!document.querySelector('#planHin')")); await seitenbild("12-auto-saeule"); const vorher = oben(0);
+  await tippe(".paar a.knopf", 400); const hinweis = await js("!document.querySelector('#aufHandy').hidden"); await seitenbild("13-auto-hinweis");
+  const wer = await warte("Karten-App auf dem Handy", () => { const x = oben(0); return x && x !== vorher && x; }, 20000); assert.match(oben(anzeige), /de\.buzzlaedt/); assert.ok(hinweis); await pause(2500); bild("14-handy-maps"); return wer;
+});
+await pruefe("Zurück schließt erst die Säule", async () => { sh(`input -d ${anzeige} keyevent 4`); await warte("Liste", () => js("!document.querySelector('#planHin')")); assert.match(oben(anzeige), /de\.buzzlaedt/); });
+await pruefe("Ladeplan mit echten Daten auf dem Bildschirm im Auto", async () => {
+  await js("(()=>{const m=JSON.parse(localStorage.laden);m.strecken=[{von:{name:'Mein Standort',ich:true},nach:{name:'Würzburg',zusatz:'Bayern',lat:49.7939,lon:9.9333}}];m.plan.ziel=60;localStorage.laden=JSON.stringify(m);location.reload()})()"); await pause(2500);
+  await tippe("[data-seite=route]"); await tippe(".strecke button"); await warte("Plan", () => js("!!document.querySelector('.plan')||document.querySelector('.fehler')?.innerText"), 90000); await pause(4000); await seitenbild("15-auto-plan"); bild("16-auto-plan"); return (await js("(document.querySelector('.summe')||document.querySelector('.fehler')).innerText")).replace(/\n/g, " ");
+});
+await pruefe("WC, Essen und Hunderunde kommen von OpenStreetMap", async () => { const t = await warte("Umgebung", () => js("[...document.querySelectorAll('.plan .umfeld summary')].map(e=>e.innerText).join(' | ')"), 40000); return t; });
+await pruefe("Nachtansicht schaltet um, der Ladeplan bleibt stehen", async () => {
+  await js("window.marke=7"); sh("cmd uimode night yes"); await warte("dunkel", () => js("matchMedia('(prefers-color-scheme: dark)').matches"), 15000); await pause(1200); await seitenbild("17-auto-nacht"); bild("18-auto-nacht"); assert.equal(await js("window.marke"), 7); assert.ok(await js("!!document.querySelector('.plan')"));
+  sh("cmd uimode night no"); await warte("hell", () => js("!matchMedia('(prefers-color-scheme: dark)').matches"), 15000); assert.equal(await js("window.marke"), 7);
+});
+await pruefe("Tastatur auf dem Bildschirm im Auto: Feld bleibt sichtbar, Größe unverändert", async () => {
+  await tippe("[data-seite=karte]"); const f = await js("visualViewport.scale"); await tippe("#ort", 2500); bild("19-auto-tastatur"); const w = sh("dumpsys input_method | grep -m3 -E 'mInputShown|mCurTokenDisplayId|mImeDisplayId|displayId='").replace(/\s+/g, " ").slice(0, 160);
+  assert.equal(await js("visualViewport.scale"), f); assert.ok(await js("document.activeElement.id==='ort'&&document.activeElement.getBoundingClientRect().bottom<=innerHeight")); sh(`input -d ${anzeige} text Kassel`); await pause(1500); assert.equal(await js("document.querySelector('#ort').value"), "Kassel"); bild("20-auto-suche"); sh(`input -d ${anzeige} keyevent 111`); return w;
+});
+await pruefe("Bildschirm im Auto weg (Zündung aus): kein Absturz, auf dem Handy geht es weiter", async () => { const pid = sh(`pidof ${PAKET}`); await autoAnzeige(null); starte(0, "LAUNCHER"); await warte("Handy-Ansicht", () => js("window.BORD===false&&!!document.querySelector('#leiste button[aria-current]')")); assert.equal(sh(`pidof ${PAKET}`), pid); bild("21-wieder-handy"); });
+for (const [g, name] of [["800x480/160", "klein"], ["1920x1080/160", "gross"], ["1042x1080/160", "hoch"]]) await pruefe("Bildschirm im Auto " + g, async () => {
+  const d = await autoAnzeige(g); starte(d, "CAR_LAUNCHER"); await warte("Auto-Ansicht", () => js("window.BORD&&!!document.querySelector('#leiste button[aria-current]')")); await js("document.querySelector('[data-seite=karte]').click()"); await warte("Liste", () => js("document.querySelectorAll('#inhalt .zeile').length"), 45000); await pause(2500); await seitenbild("30-" + name);
+  assert.equal(await js("[...document.querySelectorAll('#oben *, #leiste *')].filter(e=>e.offsetParent&&e.getBoundingClientRect().right>innerWidth+1).length"), 0); return await js("innerWidth+' × '+innerHeight+', Faktor '+visualViewport.scale.toFixed(2)");
+});
+await autoAnzeige(null);
+await pruefe("Android beendet die Webansicht bei Speichermangel: die App baut sie neu auf", async () => {
+  starte(0, "LAUNCHER"); await warte("Seite", () => js("!!document.querySelector('#leiste button[aria-current]')")); await pause(10500); const pid = sh(`pidof ${PAKET}`); await js("window.marke=9"); adb("root"); await pause(2500); adb("wait-for-device"); adb("reverse", "tcp:8000", "tcp:8000"); adb("reverse", "tcp:8123", "tcp:8123");
+  const r = sh("ps -A -o PID,NAME | grep sandboxed_process"); for (const z of r.split("\n")) if (/webview/.test(z)) sh("kill -9 " + z.trim().split(/\s+/)[0]); await warte("neu aufgebaut", () => js("window.marke===undefined&&!!document.querySelector('#leiste button[aria-current]')")); assert.equal(sh(`pidof ${PAKET}`), pid);
+});
+await pruefe("Zurück auf der Karte legt die App in den Hintergrund", async () => { await js("document.querySelector('[data-seite=karte]').click()"); await pause(800); sh("input keyevent 4"); await warte("Startbildschirm", () => !/de\.buzzlaedt/.test(oben(0)), 10000); return oben(0); });
+await pruefe("Kein Absturz im Protokoll", async () => { const t = sh("logcat -d -s AndroidRuntime:E ActivityManager:E"); assert.ok(!t.split("\n").some(z => z.includes(PAKET) && /FATAL|ANR|Process:/.test(z)), t.slice(0, 1500)); });
+if (process.env.ECHT) await pruefe("Fertige App zeigt die veröffentlichte Seite", async () => { adb("uninstall", PAKET); adb("install", process.env.ECHT); sh(`pm grant ${PAKET} android.permission.ACCESS_FINE_LOCATION`); sh(`pm grant ${PAKET} android.permission.ACCESS_COARSE_LOCATION`); starte(0, "LAUNCHER"); await pause(12000); bild("40-echt"); assert.match(oben(0), /de\.buzzlaedt/); });
+console.log(schlecht ? `${schlecht} von ${n} Prüfungen fehlgeschlagen` : `Alle ${n} Prüfungen bestanden`); process.exit(schlecht ? 1 : 0);
