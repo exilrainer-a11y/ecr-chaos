@@ -110,7 +110,7 @@ async function planImAuto(knopf) { // Ladeplan mit den echten Diensten, wie vor 
     console.log(`  Versuch ${v}: ${f}`); assert.ok(v < 3, f); await pause(5000); await tippe("#los");
   }
 }
-async function wiederAuf() { starte(anzeige, "CAR_LAUNCHER"); await warte("Auto-Ansicht mit der Fahrt von vorhin", () => js("window.BORD&&!!document.querySelector('#neuAb')")); return planImAuto("#neuAb"); }
+async function wiederAuf() { starte(anzeige, "CAR_LAUNCHER"); await warte("Auto-Ansicht mit der Fahrt von vorhin", () => js("window.BORD&&!!document.querySelector('#neuAb')")); await tippe("#neuAb"); return planImAuto("#nf .knopf"); }
 async function sperre(pin) { // so liegt das Handy während der Fahrt da: dunkel und gesperrt
   sh(`am force-stop ${MAPS}`); sh("input -d 0 keyevent 3"); if (pin) sh(`locksettings set-pin ${PIN}`); sh("input -d 0 keyevent 223"); await warte("Handy gesperrt", gesperrt, 15000); await pause(3000);
   assert.ok(imAuto(), "Die App im Auto läuft bei gesperrtem Handy weiter"); assert.ok(await js("document.visibilityState==='visible'"), "Seite im Auto sichtbar"); assert.ok(!fuehrt());
