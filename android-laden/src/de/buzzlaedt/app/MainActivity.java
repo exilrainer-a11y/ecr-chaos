@@ -145,14 +145,8 @@ public class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration neu) {
         super.onConfigurationChanged(neu);
-        if (imAuto() != bord) recreate();
+        if (imAuto() != bord) recreate(); // vom Handy ins Auto oder zurück
         else faerbe(); // hell und dunkel wechseln, ohne den Ladeplan zu verlieren
-    }
-
-    @Override
-    public void onMovedToDisplay(int anzeige, Configuration neu) {
-        super.onMovedToDisplay(anzeige, neu);
-        if (imAuto() != bord) recreate();
     }
 
     @Override
@@ -190,9 +184,13 @@ public class MainActivity extends Activity {
 
     /** Fremde Seiten und Google Maps öffnen sich immer auf dem Handy, denn im Auto lässt Android Auto keine anderen Apps zu. */
     private void aufDemHandy(Uri ziel) {
+        Intent oeffnen = new Intent(Intent.ACTION_VIEW, ziel).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
-            startActivity(new Intent(Intent.ACTION_VIEW, ziel).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                    ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY).toBundle());
+            try {
+                startActivity(oeffnen, ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY).toBundle());
+            } catch (SecurityException e) {
+                startActivity(oeffnen); // Android Auto leitet Webseiten auch von sich aus auf das Handy um
+            }
         } catch (ActivityNotFoundException | SecurityException e) {
             Toast.makeText(this, "Dafür wurde auf dem Handy keine App gefunden.", Toast.LENGTH_LONG).show();
         }
