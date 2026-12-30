@@ -698,7 +698,7 @@ async function ortStill() {
   // Browser sagen, ob der Standort freigegeben ist. Die Webansicht der Android-App weiß es nicht, dort zählt das letzte Mal
   if (!(APP ? M.ortFrei : (await navigator.permissions?.query({ name: "geolocation" }).catch(() => null))?.state === "granted")) return;
   const imBild = () => !!ich && karte.getBounds().contains(ich.getLatLng()), war = imBild();
-  try { zeigeIch(await standort()); } catch { return; }
+  try { zeigeIch(await standort()); } catch { still = 0; return; } // beim nächsten Auffrischen noch einmal
   if (BORD && war && !imBild() && !offen && seite === "karte") karte.setView(ich.getLatLng()); else listeNeu();
 }
 $("#orten").onclick = () => orten();

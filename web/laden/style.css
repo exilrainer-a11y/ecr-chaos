@@ -68,7 +68,7 @@ body[data-blatt=mitte] #karte{bottom:calc(var(--leiste) + var(--unten) + 50% - 1
 #neuAb{flex-direction:column;gap:0;margin:10px 0 8px}#neuFrage input{margin-top:8px}#neuAb small{font-weight:400}#neuAb:disabled{opacity:.6}
 .akku.gross{height:26px;border-radius:8px;margin:14px 0}
 /* Bildschirm im Auto (nur in der Android-App, siehe bord.js): links die Liste, rechts die Karte, größere Tippflächen */
-.bord{--seite:clamp(340px,42vw,440px);--leiste:68px}
+.bord{--seite:clamp(340px,42vw,440px);--leiste:68px}.bord body{-webkit-user-select:none;user-select:none}
 .bord #blatt,.bord #blatt.voll{top:0;right:auto;width:var(--seite);height:auto;border-radius:0;padding-top:0}.bord #griff,.bord #kartegross,.bord #teilen,.bord #teilText{display:none}
 .bord #inhalt,.bord #blatt.voll #inhalt{padding-top:18px;visibility:visible}.bord #leiste{right:auto;width:var(--seite)}.bord #leiste button{font-size:15px}
 .bord #karte,.bord body[data-blatt] #karte{left:var(--seite);bottom:0}.bord .leaflet-tile{width:257px!important;height:257px!important;mix-blend-mode:normal!important}.bord .leaflet-control-attribution{margin-bottom:0!important}.bord #legende{left:calc(var(--seite) + 12px)}

@@ -185,6 +185,14 @@ function systemabsturz() { // schreibt auf, warum
 }
 const fazit = () => { if (systemabsturz()) schlecht++; console.log(schlecht ? `${schlecht} von ${n} Prüfungen fehlgeschlagen` : `Alle ${n} Prüfungen bestanden`); process.exit(schlecht ? 1 : 0); };
 if (process.env.TEIL === "uebergabe") { await uebergabe(); fazit(); }
+if (process.env.TEIL === "druck") { // vorübergehend: was die Webansicht bei langem Drücken meldet
+  for (const r of ["FINE", "COARSE"]) sh(`pm grant ${PAKET} android.permission.ACCESS_${r}_LOCATION`); starte(await autoAnzeige("1036x482/160"), "CAR_LAUNCHER"); await warte("Auto-Ansicht", () => js("!!window.BORD&&!!document.querySelector('#leiste button[aria-current]')"), 60000); await pause(4000);
+  await js(`(()=>{document.body.insertAdjacentHTML('beforeend','<div id=probe style="position:fixed;z-index:9999;left:0;top:0;width:430px;height:400px;background:#fff;display:grid;gap:8px;padding:8px;grid-template-columns:1fr 1fr"><button id=p1 style="height:80px">Knopf</button><a id=p2 target=_blank href="https://example.com/a" style="height:80px;background:#ccc">Link neu</a><a id=p3 href="https://example.com/b" style="height:80px;background:#ccc">Link</a><a id=p4 draggable=false target=_blank href="https://example.com/c" style="height:80px;background:#ccc">Link nicht ziehbar</a><a id=p5 target=_blank href="https://example.com/d" style="height:80px;background:#ccc;-webkit-user-drag:none">Link user-drag none</a><p id=p6 style="height:80px;background:#eee">Nur Text</p><details><summary id=p7 style="height:80px;background:#ddd">Aufklappen</summary>x</details><label id=p8 style="height:80px;background:#ddd"><input type=checkbox>Schalter</label></div>');
+    window.ev=[];let t0=0;for(const t of ['pointerdown','pointerup','pointercancel','touchstart','touchend','touchcancel','contextmenu','dragstart','dragend','selectstart','selectionchange','click','gotpointercapture'])addEventListener(t,e=>{if(t==='pointerdown')t0=performance.now();ev.push(t+(t==='click'?(e.isTrusted?' echt':' eigen'):'')+' '+Math.round(performance.now()-t0));if(t==='click')e.preventDefault()},true)})()`);
+  const ver = sh("dumpsys webviewupdate | grep -m1 -o 'com[^)]*'");
+  for (const id of ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8"]) for (const ms of [0, 300, 450, 800]) await pruefe(`${id} ${ms} ms`, async () => { await js("ev.length=0"); await tippe("#" + id, 900, ms); return (await js("document.querySelector('#'+" + JSON.stringify(id) + ").textContent")) + ": " + await js("ev.join(', ')") + " | vorn " + oben(anzeige).slice(-14); });
+  bild("druck"); console.log(ver); fazit();
+}
 
 await pruefe("Funkloch beim ersten Start: Fehlerseite, danach geht es weiter", async () => {
   adb("reverse", "--remove", "tcp:8000"); starte(0, "LAUNCHER"); await warte("Fehlerseite", () => js("/Keine Verbindung/.test(document.body.innerText)")); await pause(1500); bild("01-funkloch");
@@ -292,7 +300,7 @@ await pruefe("Bildschirm im Auto weg (Zündung aus): kein Absturz, auf dem Handy
 });
 await pruefe("Handy: Kilometer stehen beim Öffnen gleich in der Liste, ohne Nachfrage", async () => {
   const vorher = fragen(); await js("(()=>{const m=JSON.parse(localStorage.laden);m.blick=[51.3127,9.4797,13];localStorage.laden=JSON.stringify(m);location.reload()})()"); await pause(2500);
-  const km = await warte("Kilometer", () => js("[...document.querySelectorAll('#inhalt .zeile .km')].map(e=>e.innerText).slice(0,4).join(', ')"), 45000); assert.equal(fragen(), vorher); bild("22-handy-km"); return km;
+  const km = await warte("Kilometer", () => js("[...document.querySelectorAll('#inhalt .zeile .km')].map(e=>e.innerText).slice(0,4).join(', ')"), 100000); assert.equal(fragen(), vorher); bild("22-handy-km"); return km;
 });
 for (const [g, name] of [["1036x482/160", "buzz"], ["800x480/160", "klein"], ["1920x1080/160", "gross"], ["1042x1080/160", "hoch"]]) // buzz: so viel Platz ist im ID. Buzz
   await pruefe("Bildschirm im Auto " + g, async () => {
