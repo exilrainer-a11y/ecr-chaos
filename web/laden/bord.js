@@ -13,5 +13,10 @@ window.BORD = /BuzzLaedtBord/.test(navigator.userAgent) && (() => {
     if (meta.content !== neu) meta.content = neu;
   };
   sicht.addEventListener("resize", anpassen); addEventListener("resize", anpassen); anpassen();
+  // Im Auto drückt man leicht etwas länger. Ab 0,4 Sekunden ist das für die Webansicht kein Tipp mehr, und es passiert nichts. Hier zählt es trotzdem
+  let druck = null; const bei = (was, f) => addEventListener(was, f, true);
+  bei("contextmenu", e => { if (e.target.closest("input")) return; e.preventDefault(); druck = e.target.closest("button, a, summary, label, .leaflet-marker-icon"); });
+  bei("pointerdown", () => { druck = null; }); bei("pointercancel", () => { druck = null; }); bei("click", e => { if (e.isTrusted) druck = null; });
+  bei("pointerup", e => { const z = druck; if (z?.contains(document.elementFromPoint(e.clientX, e.clientY))) setTimeout(() => { if (druck === z) { druck = null; z.click(); } }, 50); });
   return { groesse(d) { stufe = Math.max(-3, Math.min(3, stufe + d)); localStorage.setItem("laden-bord", stufe); anpassen(); } };
 })();

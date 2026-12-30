@@ -43,11 +43,11 @@ const seitenbild = async n => { // Die Aufnahme lässt gemalte Flächen weg (Rou
   fs.writeFileSync(`${BILDER}/${n}.jpg`, Buffer.from((await befehl("Page.captureScreenshot", { format: "jpeg", quality: 72 })).data, "base64")); await js("document.querySelectorAll('.kopie').forEach(e=>e.remove())");
 };
 let anzeige = 0;
-async function tippe(sel, warten = 700) { // echter Fingertipp auf der Anzeige, auf der die App gerade läuft
+async function tippe(sel, warten = 700, ms = 0) { // echter Fingertipp auf der Anzeige, auf der die App gerade läuft. ms: so lange bleibt der Finger liegen
   const mitte = () => js(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(), f = visualViewport.scale * devicePixelRatio; return r.width ? { x: Math.round((r.x + r.width / 2) * f), y: Math.round((r.y + r.height / 2) * f) } : null; })()`);
   let r = await warte(sel, mitte); for (let v = 0; v < 12; v++) { await pause(200); const s = await warte(sel, mitte); if (s.x === r.x && s.y === r.y) break; r = s; } // erst tippen, wenn die Seite steht
   const m = sh(`dumpsys activity ${PAKET}`).match(/android\.webkit\.WebView\{[^}]*? (\d+),(\d+)-(\d+),(\d+)/); // Lage der Webansicht in der Anzeige
-  sh(`input -d ${anzeige} tap ${r.x + +m[1]} ${r.y + +m[2]}`); await pause(warten);
+  const wo = `${r.x + +m[1]} ${r.y + +m[2]}`; sh(`input -d ${anzeige} ${ms ? `swipe ${wo} ${wo} ${ms}` : "tap " + wo}`); await pause(warten);
 }
 const oben = d => { const t = sh("dumpsys activity activities"), a = t.split(/^Display #/m).find(x => x.startsWith(d + " ")) || ""; return a.match(/(?:topResumedActivity|mResumedActivity|ResumedActivity)[:=]\s*ActivityRecord\{\S+ \S+ (\S+)/)?.[1] || ""; };
 const starte = (d, art) => sh(`am start -W ${d ? "--display " + d : ""} -a android.intent.action.MAIN -c android.intent.category.${art} -n ${START}`);
@@ -146,7 +146,7 @@ async function uebergabe() {
     await js("(()=>{const m=JSON.parse(localStorage.laden||'{}');m.strecken=[{von:{name:'Mein Standort',ich:true},nach:{name:'Würzburg',zusatz:'Bayern',lat:49.7939,lon:9.9333}}];m.plan={reserve:10,ziel:60,maxSoc:80,aufschlag:10,modus:10,minKw:100};localStorage.laden=JSON.stringify(m);location.reload()})()"); await pause(2500);
     await tippe("[data-seite=route]"); const ziel = await planImAuto(".strecke button"); assert.match(ziel, /dir_action=navigate/); return `Anzeige ${anzeige}, ${ziel.match(/waypoints=[^&]*/)?.[0].slice(0, 60) || "ohne Ladestopp"}`;
   });
-  await pruefe("Handy entsperrt: Google Maps leitet sofort, danach macht die App im Auto Platz", async () => { assert.ok(!gesperrt()); await tippe(ROUTE, 1200); const h = await hinweis(); await seitenbild("u1-auto-offen"); assert.match(h, /startet auf dem Handy/); return await navigiert("u1-handy"); });
+  await pruefe("Handy entsperrt: Google Maps leitet sofort, danach macht die App im Auto Platz", async () => { assert.ok(!gesperrt()); await tippe(ROUTE, 1200, 800); /* der Finger liegt etwas länger */ const h = await hinweis(); await seitenbild("u1-auto-offen"); assert.match(h, /startet auf dem Handy/); return await navigiert("u1-handy"); });
   await pruefe("Handy dunkel und mit PIN gesperrt: Es wacht auf und fragt danach, erst dann startet Google Maps", async () => {
     await wiederAuf(); await sperre(true); await tippe(ROUTE, 300); const z = await frageNachPin(), h = await hinweis(); await seitenbild("u2-auto-gesperrt");
     assert.match(h, /Entsperre jetzt dein Handy/); assert.ok(gesperrt()); await pause(4000); assert.ok(imAuto(), "wartet im Auto"); await pinEingeben(); return z + ", " + await navigiert("u2-handy-navigation");
@@ -228,6 +228,15 @@ await pruefe("Wechsel auf den Bildschirm im Auto: große Ansicht, Anmeldung blei
   const d = await autoAnzeige("1280x720/160"); starte(d, "CAR_LAUNCHER"); await warte("Auto-Ansicht", () => js("document.documentElement.className==='bord'&&!!document.querySelector('#leiste button[aria-current]')"));
   await warte("Akkustand", () => js("/71 %/.test(document.querySelector('#leisteAuto').textContent)")); await warte("Säulen mit Kilometern", () => js("document.querySelectorAll('#inhalt .zeile .km').length"), 45000); await pause(3500); bild("10-auto"); await seitenbild("11-auto-karte");
   assert.match(oben(d), /de\.buzzlaedt/); return `Anzeige ${d}, Seite ${await js("innerWidth+' × '+innerHeight+', Faktor '+visualViewport.scale.toFixed(2)")}`;
+});
+await pruefe("Im Auto zählt ein Knopf auch, wenn der Finger länger liegen bleibt, und zwar genau einmal", async () => {
+  const nurFrei = () => js("document.querySelector('#nurFrei').getAttribute('aria-pressed')"), t = []; await js("window.klicks=[];addEventListener('click',e=>klicks.push(e.isTrusted?'Android':'Seite'),true)");
+  for (const ms of [450, 700, 1500]) {
+    const v = await nurFrei(); await tippe("#nurFrei", 900, ms); assert.notEqual(await nurFrei(), v, `nach ${ms} ms`); await tippe("#nurFrei", 900, ms); assert.equal(await nurFrei(), v, `zurück nach ${ms} ms`);
+    await tippe("[data-seite=route]", 900, ms); assert.ok(await js("!!document.querySelector('#rf')"), `Route nach ${ms} ms`); await tippe("[data-seite=karte]", 900, ms); assert.ok(await js("!document.querySelector('#rf')"), `Karte nach ${ms} ms`);
+    t.push(`${ms} ms: ${await js("klicks.splice(0).join(' ')")}`);
+  }
+  await warte("Liste", () => js("document.querySelectorAll('#inhalt .zeile .km').length"), 45000); await tippe("#inhalt .zeile", 1200, 900); assert.ok(await js("!!document.querySelector('#planHin')"), "Säule"); await tippe("#zu", 900, 900); assert.ok(await js("!document.querySelector('#planHin')"), "Schließen"); return t.join(", ");
 });
 const saeule = () => tippe("#inhalt .zeile", 1500).then(() => warte("Säule", () => js("!!document.querySelector('#planHin')")));
 await pruefe("Zurück schließt erst die Säule", async () => { await saeule(); await seitenbild("12-auto-saeule"); sh(`input -d ${anzeige} keyevent 4`); await warte("Liste", () => js("!document.querySelector('#planHin')")); assert.match(oben(anzeige), /de\.buzzlaedt/); });

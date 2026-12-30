@@ -79,7 +79,7 @@ function umInhalt(s) {
 }
 const umOffen = new Set(), umFeld = s => `<div class="umfeld" data-um="${U.ortKey(s)}">${umInhalt(s)}</div>`;
 function umAnzeige(sts) { // füllt die Felder, sobald die Daten da sind; nach einem Fehler eine Minute Pause
-  const male = () => sts.forEach(s => { document.querySelectorAll(`[data-um="${U.ortKey(s)}"]`).forEach(e => { e.innerHTML = umInhalt(s); e.querySelector("details")?.addEventListener("toggle", x => umOffen[x.target.open ? "add" : "delete"](U.ortKey(s))); }); document.querySelectorAll(`[data-umt="${U.ortKey(s)}"]`).forEach(e => { e.textContent = umText(s); }); });
+  const male = () => ohneRutschen(() => sts.forEach(s => { document.querySelectorAll(`[data-um="${U.ortKey(s)}"]`).forEach(e => { e.innerHTML = umInhalt(s); e.querySelector("details")?.addEventListener("toggle", x => umOffen[x.target.open ? "add" : "delete"](U.ortKey(s))); }); document.querySelectorAll(`[data-umt="${U.ortKey(s)}"]`).forEach(e => { e.textContent = umText(s); }); }));
   if (Date.now() - umFehler > 6e4 && !sts.every(um)) umfeldLaden(sts).then(male); male();
 }
 async function register(where, geo, signal) {
@@ -202,7 +202,7 @@ async function liveKarte() { // höchstens einmal je Minute
   const g = geladen; if (!g || Date.now() - (g.live || 0) < 55e3) return; g.live = Date.now();
   g.ok = await belegungLaden(g.sts, [[g.b.getWest(), g.b.getSouth(), g.b.getEast(), g.b.getNorth()]], !g.kw);
   if (g !== geladen || seite !== "karte") return;
-  zeichne(); const s = offen && g.sts.find(x => x.id === offen.id); if (s && $("#live")) { offen.live = s.live; $("#live").innerHTML = liveZeile(s); }
+  zeichne(); const s = offen && g.sts.find(x => x.id === offen.id); if (s && $("#live")) { offen.live = s.live; ohneRutschen(() => { $("#live").innerHTML = liveZeile(s); }); }
 }
 // Kurz für Karte und Liste, lang für die Einzelansicht
 const LIVEKURZ = { frei: l => `${l.frei}/${l.gesamt} frei`, voll: () => "voll", defekt: () => "gestört" };
@@ -391,6 +391,13 @@ async function abHier() {
 let lauf = 0, sprung = false; // sprung: Das Ergebnis soll noch nach oben rücken, auch wenn eine neuere Rechnung die erste ablöst
 const neuRechnen = () => { if (plan || R.key || $("#los")?.disabled) rechne(false, !!R.unterwegs); }; // sobald einmal gesucht wurde, wirkt jede Änderung sofort
 const zumErgebnis = () => { inhalt.scrollTop += $("#erg").getBoundingClientRect().top - inhalt.getBoundingClientRect().top - (BORD ? 14 : 0); }; // scrollIntoView tut in der Auto-Ansicht älterer Webansichten manchmal nichts
+// Kommen Daten nach, wächst die Liste. Was jemand gerade antippen will, bleibt dabei an seinem Platz: der Knopf für die ganze Route oder, weiter oben im Plan, „Hierhin navigieren“
+function ohneRutschen(f) {
+  const lage = e => e.getBoundingClientRect(), knoepfe = () => [...inhalt.querySelectorAll(".paar > a.knopf, .plan > li > a, #erg > a.knopf")].reverse(), vor = knoepfe().map(lage), feld = lage(inhalt), mitte = (feld.top + feld.bottom) / 2;
+  const da = r => r.bottom > feld.top && r.top < feld.bottom, weit = r => Math.abs((r.top + r.bottom) / 2 - mitte), summe = $("#erg .summe");
+  const i = summe && lage(summe).top >= feld.top - 1 ? -1 : vor.length && da(vor[0]) ? 0 : vor.reduce((b, r, k) => da(r) && (b < 0 || weit(r) < weit(vor[b])) ? k : b, -1); // steht der Plan noch von oben da, bleibt er so stehen
+  f(); const nach = knoepfe(); if (i >= 0 && nach[i] && (!i || nach.length === vor.length)) inhalt.scrollTop += lage(nach[i]).top - vor[i].top;
+}
 const frischRoute = meldung => { const oben = inhalt.scrollTop; zeigeRoute(meldung); inhalt.scrollTop = oben; }; // neu aufbauen, ohne dass die Liste springt
 async function rechne(springen = true, unterwegs = false, halten = false) { // halten: Scheitert diese Nachbesserung, bleibt der gezeigte Plan stehen
   springen = sprung ||= springen; R.unterwegs = unterwegs; R.nachholen = false; const nr = ++lauf, knopf = $("#los"), sag = t => { if (nr !== lauf || !$("#erg")) return; if (!springen && plan) $("#erg").classList.add("rechnet"); else $("#erg").innerHTML = `<p class="meldung">${t}</p>`; };
@@ -419,7 +426,7 @@ async function rechne(springen = true, unterwegs = false, halten = false) { // h
     if (R.liveKey !== key || Date.now() - R.liveUm > 6e4) { R.liveKey = key; R.liveUm = Date.now(); R.liveOk = null; const p = R.live = belegungLaden(R.sts, R.kaesten).then(ok => { if (R.live === p) { R.liveOk = ok; if (!ok) R.liveUm = 0; } return ok; }); }
     // Der Dienst braucht manchmal über 20 Sekunden: nach 6 Sekunden ohne ihn planen und nachbessern, sobald er da ist
     const frage = R.live, spaet = R.liveOk == null && !await Promise.race([frage.then(() => true), new Promise(f => setTimeout(f, 6000))]), liveOk = !!R.liveOk;
-    if (spaet) frage.then(ok => { if (nr === lauf && seite === "route" && R.live === frage) { if (ok && !$("#rf")) R.nachholen = true; else if (ok) rechne(springen && plan?.nr !== nr, unterwegs, plan?.nr === nr); else if (plan?.nr === nr) { plan.spaet = false; if ($("#rf")) frischRoute(); } } });
+    if (spaet) frage.then(ok => { if (nr === lauf && seite === "route" && R.live === frage) { if (ok && !$("#rf")) R.nachholen = true; else if (ok) rechne(springen && plan?.nr !== nr, unterwegs, plan?.nr === nr); else if (plan?.nr === nr) { plan.spaet = false; if ($("#rf")) ohneRutschen(frischRoute); } } });
     let nahe = M.plan.nahe.length ? [...M.plan.nahe] : null, naheAus = false, naheTeil = false, ohneNahe = false;
     if (nahe) { // auf langen Strecken je Abschnitt nur die routennächsten Säulen prüfen, sonst dauert es zu lange
       sag("WC, Essen und Hunderunde werden geprüft …");
@@ -470,9 +477,9 @@ async function rechne(springen = true, unterwegs = false, halten = false) { // h
     const drin = new Set(erg.stopps.map(s => s.st.id));
     erg.stopps.forEach(s => { s.alt = R.sts.filter(x => !drin.has(x.id) && !zu.has(x.id) && (!nahe || hatNahe(x, nahe)) && Math.abs(x.km - s.st.km) < 20 && K.istOffen(x, s.ankunft)).map(x => ({ ...x, preis: K.allePreise(aktive, x, "dc", start)[0] })).filter(x => x.preis).sort((a, b) => K.blockiert(a) - K.blockiert(b) || a.preis.rang - b.preis.rang || a.off - b.off);
       const frei = s.alt.filter(x => K.belegung(x) === "frei").slice(0, 3); s.alt = K.belegung(s.st) === "frei" ? s.alt.slice(0, 3) : [...frei, ...s.alt.filter(x => !frei.includes(x))].slice(0, 4); });
-    sprung = false; plan = Object.assign(erg, { nr, liveOk, spaet: spaet && R.liveOk == null, gemieden: egal ? [] : [...besetzt.values()], startSoc: soc, start, voller, ohneLive, nahe, naheAus, naheTeil, ohneNahe, knapp, unterwegs, von: R.start, nach: R.ziel }); if (seite === "route") { if (springen) setzeBlatt("mitte"); if (springen || $("#rf")) frischRoute(); if (springen) zumErgebnis(); maleRoute(springen || !blatt.classList.contains("klein")); }
+    sprung = false; plan = Object.assign(erg, { nr, liveOk, spaet: spaet && R.liveOk == null, gemieden: egal ? [] : [...besetzt.values()], startSoc: soc, start, voller, ohneLive, nahe, naheAus, naheTeil, ohneNahe, knapp, unterwegs, von: R.start, nach: R.ziel }); if (seite === "route") { if (springen) setzeBlatt("mitte"); if (halten && !springen && $("#rf")) ohneRutschen(frischRoute); else if (springen || $("#rf")) frischRoute(); if (springen) zumErgebnis(); maleRoute(springen || !blatt.classList.contains("klein")); }
   } catch (e) {
-    if (nr === lauf && halten && plan) { plan.spaet = false; if (seite === "route" && $("#rf")) frischRoute(); }
+    if (nr === lauf && halten && plan) { plan.spaet = false; if (seite === "route" && $("#rf")) ohneRutschen(frischRoute); }
     else if (nr === lauf) { plan = null; sprung = false; $("#legende").hidden = true; weg.clearLayers(); if (seite === "route") { frischRoute(e.message); if (springen) zumErgebnis(); } }
   }
   finally { if (nr === lauf && $("#los")) $("#los").disabled = false; }
@@ -548,9 +555,9 @@ function zeigePlan() {
 
 async function livePlan() {
   const p = plan; if (!p) return; const ok = await belegungLaden(R.sts, R.kaesten); if (!ok || p !== plan) return;
-  p.stopps.forEach((s, i) => { const neu = R.sts.find(x => x.id === s.st.id); if (!neu) return; s.st.live = neu.live; const e = document.querySelector(`[data-live="${i}"]`); if (e) e.innerHTML = platzBild(s.st); });
-  if (p.nach.saeule) { const s = p.nach.saeule; if (await belegungLaden([s], [[s.lon - .01, s.lat - .006, s.lon + .01, s.lat + .006]], true) && p === plan && $("#zielLive")) $("#zielLive").innerHTML = platzBild(s); }
-  if (p === plan && seite === "route") { maleHalte(); maleFreiListe(); }
+  ohneRutschen(() => p.stopps.forEach((s, i) => { const neu = R.sts.find(x => x.id === s.st.id); if (!neu) return; s.st.live = neu.live; const e = document.querySelector(`[data-live="${i}"]`); if (e) e.innerHTML = platzBild(s.st); }));
+  if (p.nach.saeule) { const s = p.nach.saeule; if (await belegungLaden([s], [[s.lon - .01, s.lat - .006, s.lon + .01, s.lat + .006]], true) && p === plan && $("#zielLive")) ohneRutschen(() => { $("#zielLive").innerHTML = platzBild(s); }); }
+  if (p === plan && seite === "route") { maleHalte(); ohneRutschen(maleFreiListe); }
 }
 
 /* ---------- Ladekarten ---------- */
