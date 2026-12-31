@@ -3,6 +3,7 @@ import * as K from "./kern.js";
 import * as HA from "./ha.js";
 import { AUTOS } from "./autos.js";
 import * as U from "./umfeld.js";
+import { getippt, mikrofone } from "./sprache.js";
 import { VERSION, VOM, APP_FASSUNG } from "./version.js";
 
 // Die Android-App gibt sich über die Browserkennung zu erkennen. BORD: Sie zeigt die Seite gerade auf dem Bildschirm im Auto (siehe bord.js)
@@ -146,7 +147,7 @@ function suchfeld(input, gewaehlt, schnell = () => []) {
   const angebot = () => { liste.dataset.schnell = 1; zeig(schnell()); }, nimmErsten = () => { gleich = false; liste.querySelector("button:not([disabled])")?.click(); };
   input.addEventListener("focus", () => { if (liste.hidden) angebot(); });
   input.addEventListener("input", () => {
-    clearTimeout(t); ab?.abort(); gleich = false; const q = input.value.trim(); if (!q) return angebot(); if (q.length < 3) return leer();
+    clearTimeout(t); ab?.abort(); gleich = false; const q = getippt(input.value.trim()); if (!q) return angebot(); if (q.length < 3) return leer();
     const passend = schnell().filter(x => x.name.toLowerCase().startsWith(q.toLowerCase())); delete liste.dataset.schnell; zeig(passend);
     t = setTimeout(async () => {
       const meins = ab = new AbortController();
@@ -390,7 +391,7 @@ function maleLuft() {
   if ($("#luftAuto")) $("#luftAuto").onclick = () => { R.luft = null; maleLuft(); neuRechnen(); };
 }
 async function ortAus(id, r) {
-  const t = $(id).value.trim();
+  let t = $(id).value.trim(); if (r?.name !== t) t = getippt(t);
   if (HEIM.test(t)) { if (heim()) return heim(); throw new Error("Dein Zuhause ist noch nicht eingetragen. Tippe auf „Zu Hause festlegen“."); }
   if (r?.name === t && r.lat != null) return r;
   if (!t || /^mein standort$/i.test(t)) { if (id === "#nach") throw new Error("Wohin soll es gehen? Bitte ein Ziel eintragen."); return { ...await standort(), ich: true }; }
@@ -785,8 +786,9 @@ function uebergabeText() { // wie die letzte Übergabe vom Auto an das Handy lie
   let l = []; try { l = JSON.parse(localStorage.getItem("laden-uebergabe") || "[]"); } catch {} if (!l.length) return "";
   return ` Letzte Übergabe an das Handy am ${new Date(l[0][0]).toLocaleDateString("de-DE", { day: "numeric", month: "numeric" })}: ${l.map(([zeit, stand]) => new Date(zeit).toLocaleTimeString("de-DE") + " " + ({ gesperrt: "Handy gesperrt", offen: "geöffnet", ersatz: "keine Antwort vom Handy", fehlt: "keine App dafür" }[stand] || h(stand))).join(", ")}.`;
 }
+const eingabeZu = BORD ? () => BORD.zu?.() : mikrofone(FASSUNG); // im Auto die eigene Tastatur, sonst das Mikrofon neben den Ortsfeldern
 // Zurück-Taste der Android-App: erst Offenes schließen, dann zur Karte. false heißt, die App darf in den Hintergrund
-window.zurueck = () => { if (BORD?.zu?.()) return true; if ($("#dialog").open) $("#dialog").close(); else if (offen) $("#zu").click(); else if (seite !== "karte") wechsle("karte"); else return false; return true; };
+window.zurueck = () => { if (eingabeZu()) return true; if ($("#dialog").open) $("#dialog").close(); else if (offen) $("#zu").click(); else if (seite !== "karte") wechsle("karte"); else return false; return true; };
 window.ansage = stand => { const e = $("#ansageStand"); if (e) e.textContent = { laeuft: "Dein Handy spricht jetzt.", fertig: "Hast du es gehört? Genauso klingt die Erinnerung unterwegs.", // meldet die App ab Fassung 4
   belegt: "Der Ton ist gerade belegt, zum Beispiel durch ein Telefonat. Versuch es danach noch einmal.", stumm: "Dein Handy konnte die Ansage nicht sprechen. Prüf in den Android-Einstellungen die „Sprachausgabe“." }[stand] || ""; };
 if (BORD) { // fremde Seiten öffnen sich auf dem Handy, im Auto steht dann, wie weit es ist

@@ -64,8 +64,7 @@ public class MainActivity extends Activity {
         @Override
         public void run() { // Das Handy meldet sich nicht. Webseiten leitet Android Auto auch von sich aus dorthin um
             if (Uebergabe.MIKROFON.equals(uebergeben)) { // dann über Android Auto selbst, es verweist auf das Handy
-                sprache("frage", "");
-                requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, MIKROFON);
+                frageMikrofon();
                 return;
             }
             String stand = "ersatz";
@@ -144,7 +143,7 @@ public class MainActivity extends Activity {
         s.setUseWideViewPort(true); // die Seite legt ihre Breite selbst fest, siehe bord.js
         s.setLoadWithOverviewMode(true);
         s.setTextZoom(100);
-        s.setUserAgentString(s.getUserAgentString() + " BuzzLaedtApp/5" + (bord ? " BuzzLaedtBord" : ""));
+        s.setUserAgentString(s.getUserAgentString() + " BuzzLaedtApp/6" + (bord ? " BuzzLaedtBord" : ""));
         web.setWebViewClient(new Seiten());
         web.setWebChromeClient(new Ortung());
         rahmen.addView(web, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
@@ -329,7 +328,12 @@ public class MainActivity extends Activity {
         if ("offen".equals(stand) && Uebergabe.navigation(uebergeben)) uhr.postDelayed(schluss, 4000);
     }
 
-    /** Spracheingabe im Auto, siehe tasten.js. Zuhören und Verstehen übernimmt die Spracherkennung des Handys. */
+    private void frageMikrofon() {
+        sprache("frage", "");
+        requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, MIKROFON);
+    }
+
+    /** Spracheingabe, siehe sprache.js und für das Auto tasten.js. Zuhören und Verstehen übernimmt die Spracherkennung des Handys. */
     private void hoere() {
         still();
         // Mikrofon und Erlaubnis gehören zum Handy. Für den Bildschirm im Auto kann Android eigene führen
@@ -436,7 +440,7 @@ public class MainActivity extends Activity {
             return true;
         }
 
-        /** Aufträge der eigenen Seite an die App: „ansage?…“, im Auto auch „hoeren“ und „still“. */
+        /** Aufträge der eigenen Seite an die App: „ansage?…“, „hoeren“ und „still“. */
         private void auftrag(final String was) {
             if (was.startsWith("ansage?")) {
                 mitMitteilung(new Runnable() {
@@ -447,11 +451,11 @@ public class MainActivity extends Activity {
                 });
                 return;
             }
-            if (!bord) return;
             still();
             if (!"hoeren".equals(was)) return;
             if (createDeviceContext(Context.DEVICE_ID_DEFAULT).checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) hoere();
-            else aufDemHandy(Uebergabe.MIKROFON); // im Auto lässt sich nichts freigeben, deshalb fragt das Handy
+            else if (bord) aufDemHandy(Uebergabe.MIKROFON); // im Auto lässt sich nichts freigeben, deshalb fragt das Handy
+            else frageMikrofon();
         }
 
         /** Anmeldeseite von Home Assistant, von unserer Seite aus aufgerufen (ha.js). Sie führt danach hierher zurück. */

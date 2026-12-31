@@ -26,6 +26,7 @@ der eigenen Ladekarten und Ladeplanung für den ID. Buzz mit Akkustand aus Home 
   (`kern.js`, abgeglichen mit veröffentlichten Messungen am ID. Buzz und ID.7). Einschalten muss man es im Auto selbst, VW lässt andere Apps nicht heran
 - Karten, Akkustand, letzte Strecken, Zuhause und der Home-Assistant-Zugang liegen nur im Browser des Geräts, nicht im Repo
 - Direktlink auf einen Ausschnitt: `<Pages-Adresse>/laden/#51.3127,9.4797,13` (Breite, Länge, Zoom)
+- **Spracheingabe:** `web/laden/sprache.js` setzt ein Mikrofon in jedes Ortsfeld und macht aus dem Satz den Ort („Plane die Route nach Erfurt“). Zuhören übernimmt im Browser dessen Spracherkennung, in der Android-App die des Handys, dort ab Fassung 6. Wo es beides nicht gibt, verweist das Feld auf das Mikrofon der Tastatur
 
 ### Android-App für den Bildschirm im Auto (`android-laden/`)
 
