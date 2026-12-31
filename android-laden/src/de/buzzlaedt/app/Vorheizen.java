@@ -28,7 +28,7 @@ import org.json.JSONObject;
 
 /**
  * Sagt unterwegs Bescheid, wann die Batterie vorgeheizt werden soll. Wo und wann das ist, hat die Webseite ausgerechnet
- * und an den Link zu Google Maps gehängt (mitAnsage in app.js). Solange eine Erinnerung aussteht, läuft dieser Dienst sichtbar
+ * und an den Link zu Google Maps gehängt (ansageAnhang in app.js). Solange eine Erinnerung aussteht, läuft dieser Dienst sichtbar
  * mit, sonst dürfte er weder den Standort lesen noch sprechen. Der Standort bleibt auf dem Handy.
  */
 public class Vorheizen extends Service implements LocationListener, Ansage.Zuhoerer {

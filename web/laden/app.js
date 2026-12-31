@@ -567,13 +567,20 @@ function zielSaeule(p) { // Ziel ist selbst eine Säule: Belegung und bester Pre
 }
 /* ---------- Batterie vorheizen ---------- */
 const ansageText = () => `Hinweis vom Ladeplan. Jetzt die Batterie vorheizen. Im ${kurz()} auf ${auto().heizt.join(", dann auf ")}.`;
-// Ab Fassung 4 sagt die Android-App unterwegs Bescheid. Was sie dafür braucht, hängt hinten am Link, Google Maps bekommt es nicht zu sehen.
-// Nur für eine Fahrt, die bald und hier losgeht. Der erste Satz wird auf dem Handy zur Überschrift. halte: [Heizen, Säule, geplante Minuten bis dahin]. Fällig ist es, sobald die Säule höchstens m Meter Luftlinie entfernt ist, frühestens nach ab und spätestens nach bis Minuten
-function mitAnsage(url, halte) {
-  const v = plan.von, hier = v.ich || !zuletzt || K.km([v.lon, v.lat], [zuletzt.ort.lon, zuletzt.ort.lat]) < 5;
-  const stopps = FASSUNG > 3 && hier && plan.start - Date.now() < 36e5 ? halte.filter(([H]) => H?.plan).map(([H, s, min]) => ({ lat: s.lat, lon: s.lon, m: H.ab ? Math.round(K.km(H.ort, [s.lon, s.lat]) * 1000) : 1e7, ab: Math.round(min / 2), bis: Math.round(min * 1.5 + 90) })) : [];
-  return stopps.length ? `${url}#vorheizen=${encodeURIComponent(JSON.stringify({ text: ansageText(), stopps }))}` : url;
+// Ab Fassung 4 sagt die Android-App unterwegs Bescheid. Was sie dafür braucht, hängt hinten am Link, Google Maps bekommt es nicht zu sehen. Der erste Satz wird auf dem Handy zur Überschrift.
+// Fällig ist die Ansage, sobald die Säule höchstens m Meter Luftlinie entfernt ist, frühestens nach ab und spätestens nach bis Minuten. welche: Nummer des Halts oder "alle"
+function ansageAnhang(welche) {
+  const v = plan.von, alle = welche === "alle"; // nur für eine Fahrt, die bald und hier losgeht
+  if (plan.start - Date.now() > 36e5 || !v.ich && zuletzt && K.km([v.lon, v.lat], [zuletzt.ort.lon, zuletzt.ort.lat]) > 5) return "";
+  const stopps = [...plan.stopps.map((s, i) => [s.heizen, s.st, i]), [plan.heizen, plan.nach, plan.stopps.length]].filter(([H, , i]) => H?.plan && (alle || i === +welche)).map(([H, s, i]) => {
+    const rest = Math.max(0, (H.um - Date.now()) / 6e4), sofort = !H.ab && !(alle && i); // gleich nach einem Ladestopp heißt: sobald der 3 km zurückliegt
+    return { lat: s.lat, lon: s.lon, m: sofort ? 1e7 : Math.round((K.km(H.ort, [s.lon, s.lat]) - (H.ab ? 0 : 3)) * 1000), ab: sofort ? 0 : Math.round(rest / 2), bis: Math.round(rest * 1.5 + 90) };
+  });
+  return stopps.length ? "#vorheizen=" + encodeURIComponent(JSON.stringify({ text: ansageText(), stopps })) : "";
 }
+if (FASSUNG > 3) document.addEventListener("click", e => { // erst beim Antippen, denn der Plan kann schon lange offen sein
+  const a = e.target.closest("a[data-halt]"); if (a && plan) a.href = a.href.split("#")[0] + ansageAnhang(a.dataset.halt);
+}, true);
 const heizKosten = H => `rund ${euro(Math.ceil(H.euro * 10) / 10)} Strom`, heizSpart = H => `etwa ${Math.round(H.spart)} Min.`;
 const heizEintrag = (H, wo) => !H?.plan ? "" : `<li class="heizen"><b>${uhr(H.um)} Batterie vorheizen</b>
   <p>${H.ab ? `Rund ${kmText(H.km)} vor ${wo}` : "Gleich beim Losfahren"}${H.mit < 22 ? ". Ganz warm wird der Akku bis dahin nicht, es hilft trotzdem" : `, dauert etwa ${dauer(Math.ceil(H.min / 5) * 5)}`}<br>Im ${kurz()}: <b>${auto().heizt.join(" → ")}</b></p>
@@ -586,7 +593,7 @@ function heizHinweis(H) { // warum es an dieser Säule nicht eingeplant ist, abe
   return t && `<p class="leise"><small>${t}.</small></p>`;
 }
 function zeigePlan() {
-  const p = plan, tagAnders = p.ankunft.toDateString() !== p.start.toDateString(), minBis = H => H?.plan ? (H.um - p.start) / 6e4 : 0;
+  const p = plan, tagAnders = p.ankunft.toDateString() !== p.start.toDateString();
   const zwischen = p.stopps.map(s => `${s.st.lat},${s.st.lon}`).join("|");
   $("#erg").innerHTML = `<div class="summe"><div><b>${p.stopps.length ? euro(p.euro) : "0 €"}</b><span>Laden, ${Math.round(p.kwh)} kWh</span></div><div><b>${uhr(p.ankunft)}</b><span>Ankunft${tagAnders ? " " + p.ankunft.toLocaleDateString("de-DE", { day: "numeric", month: "numeric" }) : ""}</span></div><div><b>${Math.round(p.ankunftSoc)} %</b><span>am Ziel</span></div></div>
     <p class="leise">${Math.round(p.km)} km, ${dauer(p.fahrMin)} Fahrt ohne Verkehr${p.stopps.length ? ` und ${dauer(p.ladeMin)} an der Säule` : ". Du kommst ohne Laden an"}.</p>
@@ -600,11 +607,11 @@ function zeigePlan() {
       <div data-live="${i}">${platzBild(s.st)}</div>${umFeld(s.st)}
       <div class="akku"><i class="alt" style="left:0;width:${Math.max(0, s.von)}%"></i><i style="left:${Math.max(0, s.von)}%;width:${s.bis - Math.max(0, s.von)}%"></i></div>
       <p><b>${Math.round(s.von)} auf ${Math.round(s.bis)} % in ${Math.round(s.min)} Min., ${s.st.preis.geschaetzt ? "geschätzt " : "ca. "}${euro(s.euro)}</b><br>${s.st.preis.geschaetzt ? "Preis nicht bekannt, vorher prüfen" : "Mit " + h(s.st.preis.karte.name) + (s.st.preis.roaming ? ` (${fremdText(s.st.preis)})` : "")}${Array.isArray(s.st.preis.preis) || s.st.preis.teils ? ", vorsichtig gerechnet" : ""}</p>${heizHinweis(s.heizen)}
-      <a href="${mitAnsage(navi(s.st), [[s.heizen, s.st, s.heizen?.ab]])}" target="_blank" rel="noopener">Hierhin navigieren</a>
+      <a href="${navi(s.st)}" data-halt="${i}" target="_blank" rel="noopener">Hierhin navigieren</a>
       ${s.alt.length ? `<details ${K.belegung(s.st) !== "frei" && K.belegung(s.alt[0]) === "frei" ? "open" : ""}><summary>${K.belegung(s.st) !== "frei" && K.belegung(s.alt[0]) === "frei" ? "In der Nähe ist gerade frei" : "Alternativen in der Nähe"}</summary>${s.alt.map((x, n) => zeileSt(x, i + "-" + n, ` · ${Math.abs(x.km - s.st.km) < 1 ? "gleiche Stelle" : Math.round(Math.abs(x.km - s.st.km)) + " km " + (x.km < s.st.km ? "vorher" : "danach")}, ${wegText(x)}, ${h(x.ort)}`)).join("")}</details>` : ""}</li>`).join("")}
     ${heizEintrag(p.heizen, "dem Ziel")}<li><b>${uhr(p.ankunft)} ${h(p.nach.name)}</b><div class="akku"><i style="left:0;width:${Math.max(0, p.ankunftSoc)}%"></i></div>${zielSaeule(p)}${heizHinweis(p.heizen)}</li></ol>
     <details id="freiAlle"><summary id="freiTitel"></summary><div id="freiListe"></div></details>
-    <a class="knopf" target="_blank" rel="noopener" href="${mitAnsage(`https://www.google.com/maps/dir/?api=1&travelmode=driving${LOS}${p.von.ich ? "" : `&origin=${p.von.lat},${p.von.lon}`}&destination=${p.nach.lat},${p.nach.lon}${zwischen ? "&waypoints=" + encodeURIComponent(zwischen) : ""}`, [...p.stopps.map(s => [s.heizen, s.st, minBis(s.heizen)]), [p.heizen, p.nach, minBis(p.heizen)]])}">Ganze Route in Google Maps</a>
+    <a class="knopf" target="_blank" rel="noopener" data-halt="alle" href="https://www.google.com/maps/dir/?api=1&travelmode=driving${LOS}${p.von.ich ? "" : `&origin=${p.von.lat},${p.von.lon}`}&destination=${p.nach.lat},${p.nach.lon}${zwischen ? "&waypoints=" + encodeURIComponent(zwischen) : ""}">Ganze Route in Google Maps</a>
     ${p.stopps.length ? `<p class="leise"><small>Google Maps kennt deine Ladezeit nicht. Zur Ankunftszeit dort kommen rund ${dauer(p.ladeMin)} für ${p.stopps.length === 1 ? "den Ladestopp" : "die Ladestopps"} dazu.${p.stopps.length > 3 ? " Im Handybrowser nimmt Google nur drei Zwischenziele an. Prüfe, ob alle Ladestopps da sind." : ""}</small></p>` : ""}
     <p class="leise"><small>${p.liveOk ? "Die Belegung gilt für jetzt und wird jede Minute erneuert. Bis du ankommst, kann sie sich ändern: Schau kurz vorher noch einmal nach." : p.spaet ? "Die Belegung lädt noch. Der Plan wird danach automatisch geprüft." : "Die Belegung ist gerade nicht abrufbar."}</small></p>`;
   $("#erg").querySelectorAll(".plan .zeile").forEach(b => b.onclick = () => { const [i, n] = b.dataset.i.split("-"), s = p.stopps[i].alt[n]; karte.setView([s.lat, s.lon], 14); zeigeStation(s); });
