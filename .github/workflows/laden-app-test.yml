@@ -86,12 +86,15 @@ jobs:
         run: |
           pip install --quiet --break-system-packages faster-whisper
           python3 - <<'PY'
-          import glob
+          import glob, wave
+          import numpy as np
           from faster_whisper import WhisperModel
           m = WhisperModel("small", device="cpu", compute_type="int8")
           for f in sorted(glob.glob("ton/*.wav")):
-              teile, was = m.transcribe(f, language="de", vad_filter=True)
-              print(f, "|", " ".join(f"[{t.start:.1f} s]{t.text}" for t in teile) or "nichts zu hören")
+              w = wave.open(f); t = np.frombuffer(w.readframes(w.getnframes()), np.int16).reshape(-1, 2).mean(1) / 32768 # 48 kHz, zwei Kanäle
+              t = t[: len(t) // 3 * 3].reshape(-1, 3).mean(1).astype(np.float32); spitze = float(abs(t).max()) if len(t) else 0 # 16 kHz
+              teile, was = m.transcribe(t / max(spitze, .01), language="de", vad_filter=True)
+              print(f, f"{len(t) / 16000:.0f} s, Spitze {spitze:.3f} |", " ".join(f"[{t.start:.1f} s]{t.text}" for t in teile) or "nichts zu hören")
           PY
       - name: Bilder ins Protokoll
         if: ${{ !cancelled() }}

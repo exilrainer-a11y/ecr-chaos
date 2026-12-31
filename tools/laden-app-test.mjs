@@ -288,7 +288,7 @@ async function hoeren() {
 /* ---------- Erinnerung ans Vorheizen ---------- */
 const SATZ = "Hinweis vom Ladeplan. Jetzt die Batterie vorheizen. Im Buzz auf Laden, dann auf Optimieren, dann auf Batterieheizung starten.";
 const dienst = () => { const d = sh(`dumpsys activity services ${PAKET}/.Vorheizen`); return /isForeground=true/.test(d) ? d.match(/isForeground=true[^\n]*types=(\w+)/)?.[1] || "läuft" : ""; };
-const mitteilungen = () => sh("dumpsys notification --noredact").split(/\n\s*NotificationRecord\(/).slice(1).filter(x => /pkg=de\.buzzlaedt\.app/.test(x.split("\n")[0])).map(x => ({ id: +x.match(/ id=(\d+)/)?.[1], wann: x.match(/mUpdateTimeMs=(\d+)/)?.[1], titel: x.match(/android\.title=String \((.*)\)/)?.[1], text: x.match(/android\.text=String \((.*)\)/)?.[1] }));
+const mitteilungen = () => sh("dumpsys notification --noredact").split(/\n\s*NotificationRecord\(/).slice(1).filter(x => /pkg=de\.buzzlaedt\.app/.test(x.split("\n")[0])).map(x => ({ id: +x.match(/ id=(\d+)/)?.[1], wann: x.match(/mUpdateTimeMs=(\d+)/)?.[1], titel: x.match(/android\.title=String \((.*)\)/)?.[1], text: x.match(/android\.text=String \((.*)\)/)?.[1] })).filter(m => m.id < 100); // ohne die Klammer, mit der Android mehrere zusammenfasst
 const erinnert = () => mitteilungen().find(m => m.id === 2), vorrang = () => sh("dumpsys audio").split("\n").filter(z => /(?:request|abandon)AudioFocus\(\)/.test(z) && /buzzlaedt/.test(z)).map(z => z.trim().slice(0, 260));
 let aufnahmen = 0;
 async function horche(name) { // nimmt auf, was aus dem simulierten Handy zu hören ist. Zurück kommt eine Funktion, die die Aufnahme beendet
@@ -297,7 +297,7 @@ async function horche(name) { // nimmt auf, was aus dem simulierten Handy zu hö
   p.stdout.on("data", x => { text += x; }); p.stderr.on("data", x => { text += x; }); await pause(1500); adb("forward", "tcp:" + tor, "localabstract:scrcpy_" + nr);
   const s = await warte("Tonaufnahme", () => new Promise((ok, nein) => { const s = net.connect(tor, "127.0.0.1"); s.once("data", d => { stuecke.push(d); s.on("data", x => stuecke.push(x)); ok(s); }); s.once("error", nein); s.once("close", () => nein(new Error(text.slice(-400)))); }), 25000);
   return () => { // 48 kHz, zwei Kanäle, 16 Bit
-    s.destroy(); p.kill(); const d = Buffer.concat(stuecke), kopf = Buffer.alloc(44); let laut = 0; for (let i = 0; i + 3840 <= d.length; i += 3840) { let q = 0; for (let k = i; k < i + 3840; k += 8) q += d.readInt16LE(k) ** 2; if (Math.sqrt(q / 480) > 150) laut += .02; }
+    s.destroy(); p.kill(); const d = Buffer.concat(stuecke), kopf = Buffer.alloc(44); let laut = 0; for (let i = 0; i + 3840 <= d.length; i += 3840) { let q = 0; for (let k = i; k < i + 3840; k += 8) q += d.readInt16LE(k) ** 2; if (Math.sqrt(q / 480) > 60) laut += .02; }
     kopf.write("RIFF", 0); kopf.writeUInt32LE(36 + d.length, 4); kopf.write("WAVEfmt ", 8); [16, 0x20001, 48000, 192000, 0x100004].forEach((x, i) => kopf.writeUInt32LE(x, 16 + 4 * i)); kopf.write("data", 36); kopf.writeUInt32LE(d.length, 40);
     fs.writeFileSync(`ton/${name}.wav`, Buffer.concat([kopf, d])); return `${Math.round(laut * 10) / 10} s Ton in ${Math.round(d.length / 192000)} s`;
   };
@@ -305,7 +305,7 @@ async function horche(name) { // nimmt auf, was aus dem simulierten Handy zu hö
 const verweis = url => js(`(()=>{document.querySelector('#v')?.remove();document.body.insertAdjacentHTML('beforeend','<a id=v target=_blank rel=noopener style="position:fixed;z-index:9999;top:0;left:0;padding:24px;background:#fff">Los</a>');document.querySelector('#v').href=${JSON.stringify(url)}})()`);
 const NAVI = "https://www.google.com/maps/dir/?api=1&travelmode=driving&dir_action=navigate&destination=50.55,9.70", mitStopps = (stopps, text = SATZ) => NAVI + "#vorheizen=" + encodeURIComponent(JSON.stringify({ text, stopps }));
 async function amHandy(url) { // Link in der Ansicht auf dem Handy antippen
-  sh(`am force-stop ${MAPS}`); starte(0, "LAUNCHER"); await warte("Ansicht auf dem Handy", () => js("!window.BORD&&!!document.querySelector('#leiste button[aria-current]')")); await verweis(url); await tippe("#v", 300);
+  if (anzeige && imAuto()) sh("am force-stop " + PAKET); sh(`am force-stop ${MAPS}`); sh("input keyevent 3"); await pause(1500); starte(0, "LAUNCHER"); if (/GrantPermissions/.test(oben(0))) await antworte("permission_deny(?:_and_dont_ask_again)?_button"); await warte("Ansicht auf dem Handy", () => js("!window.BORD&&!!document.querySelector('#leiste button[aria-current]')")); await verweis(url); const auto = anzeige; anzeige = 0; try { await tippe("#v", 300); } finally { anzeige = auto; } // getippt wird auf dem Handy
 }
 async function angesagt(ms = 60000, vor = erinnert()?.wann) { // wartet auf die nächste Erinnerung und bis sie zu Ende gesprochen ist
   const t = Date.now(), n = vorrang().length; await warte("Erinnerung", () => { const m = erinnert(); return m && m.wann !== vor; }, ms); const nach = Math.round((Date.now() - t) / 1000); assert.equal(erinnert().titel, "Hinweis vom Ladeplan"); assert.match(erinnert().text, /^Jetzt die Batterie vorheizen\. Im Buzz auf Laden/);
@@ -316,16 +316,16 @@ async function vorheizen() {
   hier = [9.4797, 51.3127]; const A = { lat: 50.55, lon: 9.70 }, B = { lat: 49.98, lon: 9.95 };
   await pruefe("Vorbereitung: Google Maps leitet zum ersten Mal", mapsBereit);
   await pruefe("„Ansage testen“ auf dem Handy: fragt einmal nach den Mitteilungen, spricht und meldet sich in der Seite", async () => {
-    sh(`am force-stop ${MAPS}`); sh("input keyevent 3"); starte(0, "LAUNCHER"); await tippe("[data-seite=auto]"); await warte("Knopf", () => js("!!document.querySelector('#ansage')")); const zu = await horche("test-handy"); await tippe("#ansage", 300);
+    sh("cmd media_session volume --stream 3 --set 15 || true"); sh(`am force-stop ${MAPS}`); sh("input keyevent 3"); await pause(1500); starte(0, "LAUNCHER"); await tippe("[data-seite=auto]"); await warte("Knopf", () => js("!!document.querySelector('#ansage')")); const zu = await horche("test-handy"); await tippe("#ansage", 300);
     await warte("Frage nach den Mitteilungen", () => /GrantPermissions/.test(oben(0)), 10000); await pause(800); const frage = knoepfe().map(k => k.text).find(x => /notif|mitteil/i.test(x)); bild("v1-frage"); await antworte("permission_allow_button");
     const stand = () => js("document.querySelector('#ansageStand').textContent"); await warte("spricht", async () => /spricht jetzt/.test(await stand()), 20000); const t = Date.now(); await warte("fertig", async () => /Hast du es gehört/.test(await stand()), 30000).catch(async e => { throw new Error(`${e.message} ${await stand()} ${vorrang().slice(-4).join(" | ")}`); });
     const s = ((Date.now() - t) / 1000).toFixed(1); await pause(700); await seitenbild("v1-handy"); return `„${frage}“, gesprochen ${s} s, ${zu()}\n    ${vorrang().slice(-2).join("\n    ")}`;
   });
   let eintrag; await pruefe("Ladeplan im Auto bei Kälte: Vorheizen steht im Plan und hängt am Link, die Vorhersage kommt an", async () => {
     sh("input keyevent 3"); starte(await bordAnzeige("1036x482/160"), "CAR_LAUNCHER"); await warte("Auto-Ansicht", () => js("window.BORD&&!!document.querySelector('#leiste button[aria-current]')"));
-    await setze("m.auto=Object.assign(m.auto||{},{soc:48});m.strecken=[{von:{name:'Mein Standort',ich:true},nach:{name:'Würzburg',zusatz:'Bayern',lat:49.7939,lon:9.9333}}];m.plan={reserve:10,ziel:40,maxSoc:80,aufschlag:10,modus:10,minKw:100,heizen:2}"); await pause(2500); await tippe("[data-seite=route]"); await planImAuto(".strecke button");
+    await setze("m.auto=Object.assign(m.auto||{},{soc:62});m.strecken=[{von:{name:'Mein Standort',ich:true},nach:{name:'Würzburg',zusatz:'Bayern',lat:49.7939,lon:9.9333}}];m.plan={reserve:10,ziel:25,maxSoc:80,aufschlag:10,modus:10,minKw:100,heizen:2}"); await pause(2500); await tippe("[data-seite=route]"); await planImAuto(".strecke button");
     const luft = await js("document.querySelector('#luftwert').textContent+', '+document.querySelector('#luftText').textContent"); assert.match(luft, /Vorhersage für unterwegs von Open-Meteo/);
-    await js("(()=>{const e=document.querySelector('#p-luft');e.value=-8;for(const a of ['input','change'])e.dispatchEvent(new Event(a,{bubbles:true}))})()"); await pause(1500); await warte("neuer Plan", () => js("!document.querySelector('#los').disabled&&!!document.querySelector('.plan>li.heizen')"), 60000);
+    await js("(()=>{const e=document.querySelector('#p-luft');e.value=-8;for(const a of ['input','change'])e.dispatchEvent(new Event(a,{bubbles:true}))})()"); await pause(1500); await warte("neuer Plan", () => js("!document.querySelector('#los').disabled&&!!document.querySelector('.plan>li.heizen')"), 30000).catch(async e => { throw new Error(e.message + " " + await js("document.querySelector('#erg').innerText.slice(0,1500)")); });
     const li = await js("document.querySelector('.plan>li.heizen').innerText.replace(/\\s*\\n\\s*/g,' | ')"), link = await js(`(()=>{const a=document.querySelector(${JSON.stringify(ROUTE)});addEventListener('click',e=>e.preventDefault(),{once:true});a.click();return a.href})()`); /* den Anhang bekommt der Link erst beim Antippen */ eintrag = JSON.parse(decodeURIComponent(link.split("#vorheizen=")[1])); assert.equal(eintrag.text, SATZ); assert.ok(eintrag.stopps.length); await tippe(".plan>li.heizen", 300); await seitenbild("v2-auto-plan"); return `${luft} | ${li} | ${JSON.stringify(eintrag.stopps)}`;
   });
   await pruefe("„Ansage testen“ im Auto: spricht ohne Frage", async () => {
@@ -340,7 +340,7 @@ async function vorheizen() {
     await warte("Dienst beendet", () => !dienst(), 15000); assert.equal(mitteilungen().map(m => m.id).join(), "2"); assert.deepEqual(TONHARSCH(), []); return `${streng ? "strenge Regeln: " + streng + ", " : ""}Art ${art}, ${e.join("; ")}`;
   });
   await pruefe("Vom Handy aus, Vorheizen gleich beim Losfahren: Erinnerung nach der ersten Ansage von Google Maps", async () => {
-    sh("input -d 0 keyevent 224"); await pause(800); sh("wm dismiss-keyguard"); await pause(1200); await pinEingeben(); await warte("entsperrt", () => !gesperrt(), 10000); sh(`locksettings clear --old ${PIN}`); hier = [9.4797, 51.3127]; const zu = await horche("losfahren");
+    sh("input -d 0 keyevent 224"); await pause(800); if (gesperrt()) { sh("wm dismiss-keyguard"); await pause(1200); await pinEingeben(); await warte("entsperrt", () => !gesperrt(), 10000); } sh(`locksettings clear --old ${PIN} || true`); hier = [9.4797, 51.3127]; const zu = await horche("losfahren");
     await amHandy(mitStopps([{ ...A, m: 1e7, ab: 0, bis: 90 }])); await warte("Google Maps leitet", fuehrt, 40000); assert.ok(dienst()); const nach = await angesagt(45000); assert.ok(nach > 8); bild("v6-losfahren"); await warte("Dienst beendet", () => !dienst(), 15000); return `nach ${nach} s, ${zu()}`;
   });
   await pruefe("Nur eine neue Navigation löst die alte Erinnerung ab, der Fußweg nicht. „Beenden“ in der Mitteilung hört auf", async () => {
