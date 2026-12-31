@@ -260,6 +260,19 @@ async function mund() { // spricht über den Emulator in das Mikrofon des simuli
     strom.end();
   }); };
 }
+async function mikroReihe() { // vorübergehend: Hört das Handy entsperrt schlechter als gesperrt?
+  for (const r of ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "RECORD_AUDIO"]) sh(`pm grant ${PAKET} android.permission.${r}`); await bordAnzeige("1036x482/160"); const sprich = await mund(), saetze = fs.readdirSync("saetze").filter(f => f.endsWith(".wav")).sort(), zahl = {};
+  const auf = () => { sh(`locksettings clear --old ${PIN} || true`); sh("input -d 0 keyevent 224"); sh("wm dismiss-keyguard || true"); sh("input -d 0 keyevent 3"); };
+  for (let runde = 1; runde <= 5; runde++) for (const zustand of ["offen", "gesperrt", "Maps vorn"]) for (const f of saetze) await pruefe(`Runde ${runde}, ${zustand}, „${f.slice(2, -4)}“`, async () => {
+    auf(); await pause(1200); await autoNeu(); if (zustand === "gesperrt") await sperre(true); else if (zustand === "Maps vorn") { sh(`am start --display 0 -n ${MAPS}/com.google.android.maps.MapsActivity || true`); await pause(4000); }
+    await js("(()=>{const s=window.sprache;window.buch=[];window.sprache=(a,b)=>{window.buch.push([Math.round(performance.now()),a,b]);return s(a,b)}})()"); const last = sh("cat /proc/loadavg"), vorher = sh("dumpsys audio").split("\n").filter(z => / rec (?:start|stop|update|release)/.test(z)).length;
+    await tippe(NACH + " ~ .mikro", 200); await warte("hört zu", async () => /hört zu/.test(await hinweisHier()), 12000); const los = await js("performance.now()"); let fertig = ""; sprich("saetze/" + f).then(x => { fertig = x; }, e => { fertig = e.message; }); await warte("Ergebnis", async () => !await hoertZu(), 28000);
+    const buch = await js("window.buch"), z = await zeile(), rec = sh("dumpsys audio").split("\n").filter(z => / rec (?:start|stop|update|release)/.test(z)).slice(vorher).map(z => z.trim().replace(/^\S+ /, "").slice(0, 170)), gut = f.slice(2, -4).split(" ").slice(-2).every(w => z.includes(w)), k = `${zustand}, ${f.slice(2, 12)}`;
+    (zahl[k] ??= [0, 0])[gut ? 0 : 1]++; const pegel = buch.filter(x => x[1] === "pegel").map(x => `${((x[0] - los) / 1000).toFixed(1)}:${Math.round(+x[2])}`);
+    return `${gut ? "GUT" : "SCHLECHT"} „${z}“ | ${buch.filter(x => x[1] !== "pegel").map(x => `${((x[0] - los) / 1000).toFixed(1)} ${x[1]} ${x[2] || ""}`).join(", ")} | Ton ${fertig || "läuft noch"} | Pegel ${pegel.join(" ")} | Last ${last}\n      ${rec.join("\n      ")}`;
+  });
+  for (const [k, [g, s]] of Object.entries(zahl)) console.log(`Summe ${k}: ${g} gut, ${s} schlecht`);
+}
 async function hoeren() {
   for (const r of ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "RECORD_AUDIO"]) sh(`pm grant ${PAKET} android.permission.${r}`); const wer = sh("settings get secure voice_recognition_service");
   console.log(`Spracherkennung: ${wer} ${sh(`dumpsys package ${wer.split("/")[0]}`).match(/versionName=\S+/)?.[0]}`); await bordAnzeige("1036x482/160"); const dateien = o => fs.readdirSync(o).filter(f => f.endsWith(".wav")).sort();
@@ -420,6 +433,7 @@ const fazit = () => { if (systemabsturz()) schlecht++; console.log(schlecht ? `$
 if (process.env.TEIL === "uebergabe") { await uebergabe(); fazit(); }
 if (process.env.TEIL === "eingabe") { await eingabe(); fazit(); }
 if (process.env.TEIL === "hoeren") { await hoeren(); fazit(); }
+if (process.env.TEIL === "hoeren-reihe") { await mikroReihe(); fazit(); }
 if (process.env.TEIL === "vorheizen") { await vorheizen(); fazit(); }
 
 await pruefe("Funkloch beim ersten Start: Fehlerseite, danach geht es weiter", async () => {
