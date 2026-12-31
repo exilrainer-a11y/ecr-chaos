@@ -134,3 +134,15 @@ test("Auto-Ansicht: im Browser aus, in der Android-App passt sie auf jeden Autob
   const fremd = lies("style.css").split("/* Bildschirm im Auto")[1].replace(/\/\*.*?\*\//g, "").split("}").map(z => z.split("{")[0].split("*/").at(-1).trim()).filter(Boolean).flatMap(z => z.split(",")).filter(z => !/^(\.bord\b|#aufHandy)/.test(z.trim()));
   assert.deepEqual(fremd, [], "Regeln für den Autobildschirm gelten nur dort");
 });
+test("Tastatur im Auto: Wörter beginnen groß, Zahlen und Umlaute bleiben", async () => {
+  const { dazu } = await import("../web/laden/tasten.js"), tippe = w => [...w].reduce((t, z) => dazu(t, z), "");
+  for (const w of ["Bad Hersfeld", "Baden-Baden", "Musterstraße 12, Köln", "Überlingen", "St. Wendel"]) assert.equal(tippe(w.replace(/[a-zäöü]/g, z => z.toUpperCase())), w);
+});
+test("Spracheingabe: Aus dem Satz bleibt der Ort", async () => {
+  const { gesprochen } = await import("../web/laden/tasten.js");
+  for (const [satz, ort] of [["Würzburg", "Würzburg"], ["würzburg hauptbahnhof", "Würzburg hauptbahnhof"], ["Navigiere bitte nach Würzburg.", "Würzburg"], ["navigiere mich zum Hauptbahnhof Kassel", "Hauptbahnhof Kassel"], ["fahr nach Bad Hersfeld", "Bad Hersfeld"], ["bitte fahre mich nach Fulda", "Fulda"],
+    ["ich möchte nach Frankfurt am Main fahren", "Frankfurt am Main"], ["Route nach Göttingen bitte", "Göttingen"], ["suche Musterstraße 12 in Köln", "Musterstraße 12 in Köln"], ["nach München", "München"], ["Ziel Berlin", "Berlin"], ["bring mich zur Messe Hannover", "Messe Hannover"],
+    ["nach Hause", "Zu Hause"], ["fahr mich nach Hause", "Zu Hause"], ["zuhause", "Zu Hause"], ["Navigiere nach Hause bitte", "Zu Hause"],
+    // Ortsnamen, die wie ein Befehl anfangen, bleiben ganz
+    ["Zum Wiesengrund 4", "Zum Wiesengrund 4"], ["An der Heide 5 Kassel", "An der Heide 5 Kassel"], ["In der Au 3", "In der Au 3"], ["Fahrenzhausen", "Fahrenzhausen"], ["Suchsdorf", "Suchsdorf"], ["Leiterstraße 2", "Leiterstraße 2"], ["Nachrodt-Wiblingwerde", "Nachrodt-Wiblingwerde"], ["Zielitz", "Zielitz"], ["Weg am Bach 3", "Weg am Bach 3"], ["", ""], [" . ", ""]]) assert.equal(gesprochen(satz), ort, satz);
+});

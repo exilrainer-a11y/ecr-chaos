@@ -1,7 +1,7 @@
 // Prüft die Android-App „Buzz lädt“ auf einem simulierten Handy mit zweitem Bildschirm, wie Android Auto ihn anlegt.
 // Läuft auf GitHub über .github/workflows/laden-app-test.yml. Karten- und Säulendaten kommen von den echten Diensten,
 // die Seite aus diesem Repo und Home Assistant ist nachgestellt. TEIL=uebergabe prüft statt der App selbst nur, wie sie die
-// Route an Google Maps auf dem Handy übergibt, auch wenn es gesperrt ist.
+// Route an Google Maps auf dem Handy übergibt, auch wenn es gesperrt ist. TEIL=eingabe prüft Tastatur und Spracheingabe im Auto.
 import { execFileSync, execFile, spawn } from "node:child_process";
 import http from "node:http"; import net from "node:net"; import fs from "node:fs"; import path from "node:path"; import assert from "node:assert/strict";
 import { WebSocket, WebSocketServer } from "ws";
@@ -49,6 +49,11 @@ async function tippe(sel, warten = 700, ms = 0) { // echter Fingertipp auf der A
   const m = sh(`dumpsys activity ${PAKET}`).match(/android\.webkit\.WebView\{[^}]*? (\d+),(\d+)-(\d+),(\d+)/); // Lage der Webansicht in der Anzeige
   const wo = `${r.x + +m[1]} ${r.y + +m[2]}`; sh(`input -d ${anzeige} ${ms ? `swipe ${wo} ${wo} ${ms}` : "tap " + wo}`); await pause(warten);
 }
+// Tastatur im Auto: Wort über die Tasten der Seite eintippen. Die vom Handy darf dabei nirgends aufgehen
+const systemtastatur = () => sh("dumpsys window windows").split(/\n(?= {2}Window #\d+)/).filter(t => /^\s*Window #\d+ Window\{\S+ \S+ InputMethod\}/.test(t) && /isVisible=true/.test(t)).map(t => "Anzeige " + (t.match(/mDisplayId=(\d+)/)?.[1] || "?"));
+const offen = () => js("!document.querySelector('#tasten').hidden"), zeile = () => js("document.querySelector('#tasten .text span').textContent");
+async function tasten(wort) { for (const z of wort) await tippe(`#tasten [data-t="${z}"]`, 0); }
+const vorschlaege = muster => warte("Vorschläge", () => js(`(l=>l.some(t=>${muster}.test(t))&&l.map(t=>t.replace(/\\n/g,', ')).join(' | '))([...document.querySelectorAll('#tasten .vorschlag:not([hidden]) button')].map(b=>b.innerText))`), 20000);
 const oben = d => { const t = sh("dumpsys activity activities"), a = t.split(/^Display #/m).find(x => x.startsWith(d + " ")) || ""; return a.match(/(?:topResumedActivity|mResumedActivity|ResumedActivity)[:=]\s*ActivityRecord\{\S+ \S+ (\S+)/)?.[1] || ""; };
 const starte = (d, art) => sh(`am start -W ${d ? "--display " + d : ""} -a android.intent.action.MAIN -c android.intent.category.${art} -n ${START}`);
 async function autoAnzeige(groesse) { // zweiter Bildschirm wie im Auto
@@ -169,6 +174,57 @@ async function uebergabe() {
   await pruefe("Android hat die App nie wegen eines Fehlers beendet", async () => { const g = ende(); assert.ok(!g.some(x => /CRASH|ANR/.test(x)), g.join(", ")); return g.join(", ") || "nie beendet"; });
 }
 
+/* ---------- Tastatur und Spracheingabe im Auto ---------- */
+const NACH = "#nach", hoertZu = () => js("document.querySelector('#tasten').classList.contains('hoert')"), hinweisHier = () => js("(e=>e.offsetParent?e.textContent:'')(document.querySelector('#tasten [role=status]'))");
+const ohr = was => sh(`settings put global testohr '${was}'`), ohrBuch = () => sh("logcat -d -v time -s Testohr:I").split("\n").filter(z => /Testohr/.test(z));
+async function autoNeu() { // Ansicht im Auto frisch öffnen, Reiter „Route“, kein altes Ziel
+  sh("am force-stop " + PAKET); await pause(800); starte(anzeige, "CAR_LAUNCHER"); await warte("Auto-Ansicht", () => js("!!window.BORD&&!!document.querySelector('#leiste button[aria-current]')&&!!document.querySelector('#tasten')"));
+  await js("(()=>{const m=JSON.parse(localStorage.laden||'{}');m.strecken=[];m.fahrt=null;m.plan={reserve:10,ziel:15,maxSoc:80,aufschlag:10,modus:10,minKw:100};localStorage.laden=JSON.stringify(m);location.reload()})()"); await pause(2000); await tippe("[data-seite=route]");
+}
+async function erlaubnis(knopf) { // Frage nach dem Mikrofon, die auf dem Handy steht
+  await warte("Frage auf dem Handy", () => /GrantPermissions/.test(oben(0)), 15000); assert.ok(!/GrantPermissions/.test(oben(anzeige)), "nicht im Auto"); await pause(1000);
+  const frage = knoepfe().map(k => k.text).filter(t => /audio|record|mikro/i.test(t))[0] || "?"; bild("e-frage-" + n); await antworte(knopf); return frage;
+}
+async function eingabe() {
+  await pruefe("Zum Vergleich: Auf dem Handy geht die normale Tastatur auf", async () => {
+    for (const r of ["FINE", "COARSE"]) sh(`pm grant ${PAKET} android.permission.ACCESS_${r}_LOCATION`); ohr("still"); sh("settings put global testohnefokus 0"); const echt = sh("settings get secure voice_recognition_service"); sh(`settings put secure voice_recognition_service ${PAKET}/.Testohr`);
+    starte(0, "LAUNCHER"); await warte("Seite", () => js("!!document.querySelector('#leiste button[aria-current]')")); await tippe("[data-seite=route]"); await tippe(NACH, 2500); const t = systemtastatur(); assert.equal(t.length, 1); assert.equal(await js("document.querySelectorAll('#tasten,.mikro').length"), 0); sh("input -d 0 keyevent 4"); await pause(800); sh("input -d 0 keyevent 3"); return `${t[0]}, Spracherkennung des Handys: ${echt}`;
+  });
+  await pruefe("Ziel im Auto eintippen: eigene Tastatur, die vom Handy bleibt zu, der Vorschlag startet den Plan", async () => {
+    await bordAnzeige("1036x482/160"); await autoNeu(); await tippe(NACH, 1500); assert.ok(await offen(), "Tastatur ist da"); assert.deepEqual(systemtastatur(), []); await seitenbild("e1-tastatur"); const t = Date.now(); await tasten("WÜRZ"); const je = Math.round((Date.now() - t) / 4);
+    assert.equal(await zeile(), "Würz"); assert.equal(await js("document.querySelector('#nach').value"), "Würz"); const v = await vorschlaege("/Würzburg/"); assert.deepEqual(systemtastatur(), []); await seitenbild("e2-vorschlaege"); bild("e2-handy");
+    await tippe("#tasten .vorschlag button", 500); assert.ok(!await offen(), "Tastatur ist zu"); await warte("Plan", () => js("!!document.querySelector('.plan')||!!document.querySelector('.fehler')"), 90000); await pause(1500); await seitenbild("e3-plan"); return `${v} (${je} ms je Taste), danach: ${(await js("(document.querySelector('.summe')||document.querySelector('.fehler')).innerText")).replace(/\n/g, " ")}`;
+  });
+  await pruefe("Länger gedrückt: Feld öffnet, Löschtaste löscht weiter, Schließen und Zurück schließen nur die Tastatur", async () => {
+    await autoNeu(); await tippe(NACH, 900, 900); assert.ok(await offen(), "nach 900 ms Druck auf das Feld"); assert.deepEqual(systemtastatur(), []); await tasten("KASSELHAUPT"); await tippe('#tasten [data-t="⌫"]', 300, 1500); const rest = await zeile(); assert.ok(rest.length < 9, rest);
+    await tippe("#tasten .zu", 500, 700); assert.ok(!await offen()); assert.equal(await js("document.querySelector('#nach').value"), rest); await tippe(NACH, 900); assert.ok(await offen()); sh(`input -d ${anzeige} keyevent 4`); await pause(900); assert.ok(!await offen()); assert.ok(imAuto()); assert.equal(await js("document.querySelector('[aria-current]').dataset.seite"), "route"); return `übrig: ${rest}`;
+  });
+  await pruefe("Bekommt das Fenster im Auto keinen Fokus, geht die Tastatur trotzdem", async () => {
+    sh("settings put global testohnefokus 1"); await autoNeu(); await js("(()=>{window.mit=[];for(const a of ['focus','blur','click'])addEventListener(a,e=>mit.push((e.isTrusted?'':'eigen ')+a+' '+(e.target.id||e.target.tagName||'Fenster')),true)})()"); const f = await js("document.hasFocus()");
+    await tippe(NACH, 1200); assert.ok(await offen(), "Tastatur ist da"); await tasten("FULDA"); assert.equal(await js("document.querySelector('#nach').value"), "Fulda"); const v = await vorschlaege("/Fulda/"); await tippe("#tasten .vorschlag button", 500); assert.ok(!await offen()); assert.equal(f, false); const m = await js("mit.slice(0,4).join(', ')"); sh("settings put global testohnefokus 0"); return `Fokus: ${f}, ${m}, ${v.slice(0, 60)}`;
+  });
+  await pruefe("Mikrofon noch nicht erlaubt und abgelehnt: Das Handy fragt, im Auto steht, wie es weitergeht", async () => {
+    await autoNeu(); ohr("navigiere nach Würzburg Hauptbahnhof"); await tippe(NACH + " ~ .mikro", 1500); assert.ok(await hoertZu()); const h = await warte("Hinweis im Auto", async () => /Dein Handy fragt/.test(await hinweisHier()) && hinweisHier(), 8000); await seitenbild("e4-auto-fragt"); const f = await erlaubnis("permission_deny(?:_and_dont_ask_again)?_button");
+    const d = await warte("Absage im Auto", async () => /nicht erlaubt/.test(await hinweisHier()) && hinweisHier(), 8000); assert.ok(imAuto()); await seitenbild("e5-auto-abgelehnt"); return `„${f}“ – ${h} – ${d}`;
+  });
+  await pruefe("Mikrofon erlaubt: Danach hört es von selbst zu, das Gesprochene landet im Feld", async () => {
+    sh("logcat -c"); await tippe("#tasten .mikro", 1200); const f = await erlaubnis("permission_allow_foreground_only_button"); await warte("hört zu", async () => /hört zu/.test(await hinweisHier()), 10000); const teil = await warte("Zwischenstand", async () => /navigiere/.test(await zeile()) && zeile(), 6000); await seitenbild("e6-auto-hoert");
+    await warte("Ergebnis", async () => await zeile() === "Würzburg Hauptbahnhof", 8000); assert.ok(!await hoertZu()); const v = await vorschlaege("/Würzburg/"); await seitenbild("e7-auto-verstanden"); await tippe("#tasten .vorschlag button", 500); assert.ok(!await offen()); return `„${f}“, Zwischenstand „${teil}“, ${v.slice(0, 70)}, ${ohrBuch().map(z => z.replace(/.*?: /, "")).join("; ")}`;
+  });
+  await pruefe("Handy dunkel und mit PIN gesperrt: Spracheingabe geht trotzdem, das Handy bleibt gesperrt", async () => {
+    await autoNeu(); await sperre(true); ohr("Kassel Wilhelmshöhe"); await tippe(NACH + " ~ .mikro", 300); await warte("hört zu", async () => /hört zu/.test(await hinweisHier()), 8000).catch(async e => { throw new Error(`${e.message} ${await hinweisHier()}`); }); await warte("Ergebnis", async () => await zeile() === "Kassel Wilhelmshöhe", 8000); assert.ok(gesperrt()); assert.deepEqual(systemtastatur(), []); return vorschlaege("/Kassel/");
+  });
+  await pruefe("Gesperrt und noch nicht erlaubt: Das Handy wacht auf, fragt nach der PIN und dann nach dem Mikrofon", async () => {
+    sh("input -d 0 keyevent 224"); sh(`pm revoke ${PAKET} android.permission.RECORD_AUDIO`); await pause(2500); sh("input -d 0 keyevent 223"); await autoNeu(); await warte("gesperrt", gesperrt, 15000); gebeten = bitte(); ohr("Fulda"); await tippe(NACH + " ~ .mikro", 300);
+    const h = await warte("Hinweis im Auto", async () => /Entsperre dein Handy/.test(await hinweisHier()) && hinweisHier(), 8000), z = await frageNachPin(); await seitenbild("e8-auto-gesperrt"); await pinEingeben(); await erlaubnis("permission_allow_foreground_only_button"); await warte("Ergebnis", async () => await zeile() === "Fulda", 12000); sh(`locksettings clear --old ${PIN}`); return `${h} ${z}`;
+  });
+  await pruefe("Fehler, Stopp und Schließen: klare Hinweise, danach hört nichts mehr zu", async () => {
+    const t = []; ohr("7"); await tippe("#tasten .mikro", 2500); t.push(await hinweisHier()); assert.match(t[0], /nichts verstanden/); ohr("2"); await tippe("#tasten .mikro", 2500); t.push(await hinweisHier()); assert.match(t[1], /keine Verbindung/); await seitenbild("e9-auto-fehler");
+    ohr("still"); sh("logcat -c"); for (const [sel, wo] of [["#tasten .mikro", "Stopp"], ["#tasten .zu", "Schließen"]]) { await tippe("#tasten .mikro", 1200); assert.ok(await hoertZu()); await tippe(sel, 900); assert.ok(!await hoertZu(), wo); await warte(wo + " beendet das Zuhören", () => /abgebrochen/.test(ohrBuch().at(-1)), 5000); } return t.join(" ");
+  });
+  await pruefe("Android hat die App nie wegen eines Fehlers beendet", async () => { const g = ende(); assert.ok(!g.some(x => /CRASH|ANR/.test(x)), g.join(", ")); return g.join(", ") || "nie beendet"; });
+}
+
 /* ---------- Ablauf ---------- */
 setInterval(() => execFile("adb", ["emu", "geo", "fix", "9.4797", "51.3127"], () => {}), 1500).unref(); // laufend dieselbe Position, wie ein echtes GPS
 adb("reverse", "tcp:8000", "tcp:8000"); adb("reverse", "tcp:8123", "tcp:8123");
@@ -185,6 +241,7 @@ function systemabsturz() { // schreibt auf, warum
 }
 const fazit = () => { if (systemabsturz()) schlecht++; console.log(schlecht ? `${schlecht} von ${n} Prüfungen fehlgeschlagen` : `Alle ${n} Prüfungen bestanden`); process.exit(schlecht ? 1 : 0); };
 if (process.env.TEIL === "uebergabe") { await uebergabe(); fazit(); }
+if (process.env.TEIL === "eingabe") { await eingabe(); fazit(); }
 
 await pruefe("Funkloch beim ersten Start: Fehlerseite, danach geht es weiter", async () => {
   adb("reverse", "--remove", "tcp:8000"); starte(0, "LAUNCHER"); await warte("Fehlerseite", () => js("/Keine Verbindung/.test(document.body.innerText)")); await pause(1500); bild("01-funkloch");
@@ -262,22 +319,17 @@ await pruefe("WC, Essen und Hunderunde kommen von OpenStreetMap", async () => {
   }
 });
 await pruefe("Nachtansicht im Auto schaltet um, der Ladeplan bleibt stehen", async () => { await tagNacht("17-auto-nacht"); assert.ok(await js("!!document.querySelector('.plan')")); });
-await pruefe("Tastatur auf dem Bildschirm im Auto: Feld bleibt sichtbar, Größe unverändert", async () => {
-  await tippe("[data-seite=karte]"); const f = await js("visualViewport.scale"); await tippe("#ort", 2500); bild("19-auto-tastatur"); const w = sh("dumpsys input_method | grep -m3 -E 'mInputShown|mCurTokenDisplayId|mImeDisplayId|displayId='").replace(/\s+/g, " ").slice(0, 60);
-  assert.equal(await js("visualViewport.scale"), f); assert.ok(await js("document.activeElement.id==='ort'&&document.activeElement.getBoundingClientRect().bottom<=innerHeight")); sh(`input -d ${anzeige} text Kassel`); await pause(1500); assert.equal(await js("document.querySelector('#ort').value"), "Kassel"); bild("20-auto-suche"); sh(`input -d ${anzeige} keyevent 111`); return w;
+await pruefe("Tastatur auf dem Bildschirm im Auto: deckt alles ab, Größe unverändert, eine angesteckte Tastatur geht auch", async () => {
+  await tippe("[data-seite=karte]"); const f = await js("visualViewport.scale"); await tippe("#ort", 2000); assert.ok(await offen()); assert.deepEqual(systemtastatur(), []); assert.equal(await js("visualViewport.scale"), f); bild("19-auto-tastatur");
+  sh(`input -d ${anzeige} text Kass`); await pause(1200); assert.equal(await zeile(), "Kass"); await tasten("EL"); assert.equal(await js("document.querySelector('#ort').value"), "Kassel"); const v = await vorschlaege("/Kassel/"); await seitenbild("20-auto-suche"); await tippe("#tasten .los", 1500); assert.ok(!await offen()); return v.slice(0, 120);
 });
-await pruefe("Route im Auto eintippen und mit Enter suchen: Tastatur geht zu, die Strecke füllt die ganze Karte", async () => {
-  const hoch = () => js("document.querySelector('#karte').clientHeight"), zoom = () => js("JSON.parse(localStorage.laden).blick[2]"), t = [];
-  await tippe("[data-seite=route]", 2000); const h = await hoch(), z = await zoom(); await tippe("#nach", 3500);
-  if (await hoch() < h * .8) { // Android 15 und 16 zeigen auf dem nachgestellten zweiten Bildschirm keine Tastatur
-    t.push(`Zoom ${z}, mit Tastatur ${await zoom()}`); await js("document.activeElement.blur()"); await warte("Karte wieder groß", async () => await hoch() === h, 8000); await pause(1500); assert.equal(await zoom(), z, "Zoom nach dem Schließen der Tastatur");
-  } else t.push("ohne Bildschirmtastatur");
+await pruefe("Route im Auto eintippen und suchen: Die Strecke füllt die ganze Karte", async () => {
+  const hoch = () => js("document.querySelector('#karte').clientHeight"), zoom = () => js("JSON.parse(localStorage.laden).blick[2]"); await tippe("[data-seite=route]", 2000); const h = await hoch(), z = await zoom();
   for (let v = 1; ; v++) {
-    await js("document.querySelector('#nach').value=''"); await tippe("#nach", 2500); sh(`input -d ${anzeige} text Wuerzbu`); await warte("Vorschläge", () => js("/rzburg/.test(document.querySelector('#nach').closest('.feld').querySelector('.vorschlag:not([hidden])')?.innerText)"), 20000);
-    sh(`input -d ${anzeige} keyevent 66`); await warte("Tastatur zu", async () => await hoch() === h, 8000); t.push("Tastatur zu " + (await js("!!document.querySelector('.plan')") ? "erst mit dem Plan" : "noch vor dem Plan"));
+    await js("document.querySelector('#nach').value=''"); await tippe("#nach", 1200); await tasten("WÜRZBU"); await vorschlaege("/rzburg/"); await tippe("#tasten .los", 500); assert.ok(!await offen()); assert.equal(await hoch(), h, "Die Karte behält ihre Größe");
     await warte("Plan", () => js("!!document.querySelector('.plan')||!!document.querySelector('.fehler')"), 90000); await pause(2500); const f = await js("document.querySelector('.fehler')?.innerText"); if (!f) break; assert.ok(v < 3, f); await pause(4000);
   }
-  await seitenbild("18-auto-route"); const nachher = await zoom(); await tippe("[data-seite=karte]", 1500); await tippe("[data-seite=route]", 2000); assert.equal(nachher, await zoom(), "Zoom nach der Suche"); t.push(`nach der Suche ${nachher}`); return t.join(", ");
+  await seitenbild("18-auto-route"); const nachher = await zoom(); await tippe("[data-seite=karte]", 1500); await tippe("[data-seite=route]", 2000); assert.equal(nachher, await zoom(), "Zoom nach der Suche"); return `Zoom ${z}, nach der Suche ${nachher}`;
 });
 await pruefe("Bildschirm im Auto weg (Zündung aus): kein Absturz, auf dem Handy geht es in der richtigen Ansicht weiter", async () => {
   const pid = sh(`pidof ${PAKET}`), t = [];

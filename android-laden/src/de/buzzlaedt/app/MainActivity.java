@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.ActivityOptions;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -12,6 +13,10 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
 import android.view.Display;
 import android.view.View;
 import android.view.WindowInsets;
@@ -29,6 +34,8 @@ import android.widget.LinearLayout;
 import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
+import java.util.List;
+import org.json.JSONObject;
 
 /**
  * Hülle um die Webseite „Buzz lädt“ (web/laden). Sie zeigt sie auf dem Handy und, solange das Auto steht,
@@ -40,6 +47,7 @@ import android.window.OnBackInvokedDispatcher;
 public class MainActivity extends Activity {
     static final String SEITE = "https://exilrainer-a11y.github.io/ecr-chaos/laden/";
     private static final int ORTUNG = 1;
+    private static final int MIKROFON = 2;
 
     private LinearLayout rahmen;
     private View statusstreifen;
@@ -53,6 +61,10 @@ public class MainActivity extends Activity {
     private final Runnable ersatz = new Runnable() {
         @Override
         public void run() { // Das Handy meldet sich nicht. Webseiten leitet Android Auto auch von sich aus dorthin um
+            if (Uebergabe.MIKROFON.equals(uebergeben)) { // dann über Android Auto selbst, es verweist auf das Handy
+                requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, MIKROFON);
+                return;
+            }
             String stand = "ersatz";
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, uebergeben).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -68,6 +80,7 @@ public class MainActivity extends Activity {
             schliesse();
         }
     };
+    private SpeechRecognizer ohr;
     private String ortFuer;
     private GeolocationPermissions.Callback ortAntwort;
 
@@ -114,6 +127,7 @@ public class MainActivity extends Activity {
 
     /** Baut die Webansicht neu auf und öffnet darin die Adresse. */
     private void zeige(String adresse) {
+        still();
         if (web != null) {
             rahmen.removeView(web);
             web.destroy();
@@ -125,7 +139,7 @@ public class MainActivity extends Activity {
         s.setUseWideViewPort(true); // die Seite legt ihre Breite selbst fest, siehe bord.js
         s.setLoadWithOverviewMode(true);
         s.setTextZoom(100);
-        s.setUserAgentString(s.getUserAgentString() + " BuzzLaedtApp/2" + (bord ? " BuzzLaedtBord" : ""));
+        s.setUserAgentString(s.getUserAgentString() + " BuzzLaedtApp/3" + (bord ? " BuzzLaedtBord" : ""));
         web.setWebViewClient(new Seiten());
         web.setWebChromeClient(new Ortung());
         rahmen.addView(web, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
@@ -191,6 +205,7 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         vorn = false;
+        still();
         // Nicht bei der Frage nach dem Standort: Eine pausierte Seite bekommt die Antwort nicht mit und fragt sofort wieder
         if (ortAntwort == null) web.onPause();
     }
@@ -219,6 +234,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         uhr.removeCallbacksAndMessages(null);
         if (uebergibt == this) uebergibt = null;
+        still();
         rahmen.removeView(web);
         web.destroy();
         super.onDestroy();
@@ -231,6 +247,7 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int nr, String[] rechte, int[] antworten) {
         super.onRequestPermissionsResult(nr, rechte, antworten);
+        if (nr == MIKROFON) hoere();
         if (nr != ORTUNG || ortAntwort == null) return;
         ortAntwort.invoke(ortFuer, darfOrten(), false);
         ortAntwort = null;
@@ -254,15 +271,116 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Vom Handy: „gesperrt“, „offen“, „fehlt“ oder „abgebrochen“ */
+    /** Vom Handy: „gesperrt“, „offen“, „fehlt“ oder „abgebrochen“, beim Mikrofon auch „frage“ und „nein“ */
     static void melde(String stand) {
         if (uebergibt != null) uebergibt.stand(stand);
     }
 
     private void stand(String stand) {
         uhr.removeCallbacks(ersatz);
+        if (Uebergabe.MIKROFON.equals(uebergeben)) {
+            if ("offen".equals(stand)) hoere();
+            else sprache(stand, "");
+            return;
+        }
         web.evaluateJavascript("window.uebergabe && window.uebergabe('" + stand + "')", null);
         if ("offen".equals(stand) && Uebergabe.navigation(uebergeben)) uhr.postDelayed(schluss, 4000);
+    }
+
+    /** Spracheingabe im Auto, siehe tasten.js. Zuhören und Verstehen übernimmt die Spracherkennung des Handys. */
+    private void hoere() {
+        still();
+        // Mikrofon und Erlaubnis gehören zum Handy. Für den Bildschirm im Auto kann Android eigene führen
+        Context handy = createDeviceContext(Context.DEVICE_ID_DEFAULT);
+        if (handy.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            sprache("nein", "");
+            return;
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(handy)) {
+            sprache("fehler", "0");
+            return;
+        }
+        ohr = SpeechRecognizer.createSpeechRecognizer(handy);
+        ohr.setRecognitionListener(new Zuhoerer(ohr));
+        ohr.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "de-DE")
+                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true));
+    }
+
+    private void still() {
+        if (ohr == null) return;
+        ohr.destroy();
+        ohr = null;
+    }
+
+    /** Meldet der Seite, wie weit die Spracheingabe ist. */
+    private void sprache(String was, String wert) {
+        web.evaluateJavascript("window.sprache && window.sprache(" + JSONObject.quote(was) + "," + JSONObject.quote(wert) + ")", null);
+    }
+
+    private class Zuhoerer implements RecognitionListener {
+        private final SpeechRecognizer meins;
+        private long gemeldet;
+
+        Zuhoerer(SpeechRecognizer meins) {
+            this.meins = meins;
+        }
+
+        private void sag(String was, String wert) { // ein schon beendetes Ohr schweigt
+            if (ohr == meins) sprache(was, wert);
+        }
+
+        private String bestes(Bundle b) {
+            List<String> l = b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+            return l == null || l.isEmpty() || l.get(0) == null ? "" : l.get(0);
+        }
+
+        @Override
+        public void onReadyForSpeech(Bundle b) {
+            sag("bereit", "");
+        }
+
+        @Override
+        public void onRmsChanged(float laut) { // zeigt, ob das Mikrofon etwas aufnimmt
+            long jetzt = SystemClock.uptimeMillis();
+            if (jetzt - gemeldet < 120) return;
+            gemeldet = jetzt;
+            sag("pegel", String.valueOf(laut));
+        }
+
+        @Override
+        public void onPartialResults(Bundle b) {
+            sag("teil", bestes(b));
+        }
+
+        @Override
+        public void onResults(Bundle b) {
+            sag("text", bestes(b));
+            if (ohr == meins) still();
+        }
+
+        @Override
+        public void onError(int nr) {
+            sag("fehler", String.valueOf(nr));
+            if (ohr == meins) still();
+        }
+
+        @Override
+        public void onBeginningOfSpeech() {
+        }
+
+        @Override
+        public void onBufferReceived(byte[] b) {
+        }
+
+        @Override
+        public void onEndOfSpeech() {
+        }
+
+        @Override
+        public void onEvent(int art, Bundle b) {
+        }
     }
 
     private class Seiten extends WebViewClient {
@@ -270,8 +388,18 @@ public class MainActivity extends Activity {
         public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest anfrage) {
             Uri ziel = anfrage.getUrl();
             if (!anfrage.isForMainFrame() || ziel.toString().startsWith(SEITE) || anmeldung(ziel)) return false;
-            aufDemHandy(ziel);
+            if ("buzzlaedt".equals(ziel.getScheme())) auftrag(v.getUrl(), ziel.getSchemeSpecificPart());
+            else aufDemHandy(ziel);
             return true;
+        }
+
+        /** Aufträge der eigenen Seite an die App: „hoeren“ und „still“. Fremde Seiten haben hier nichts zu sagen. */
+        private void auftrag(String von, String was) {
+            if (!bord || von == null || !von.startsWith(SEITE)) return;
+            still();
+            if (!"hoeren".equals(was)) return;
+            if (createDeviceContext(Context.DEVICE_ID_DEFAULT).checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) hoere();
+            else aufDemHandy(Uebergabe.MIKROFON); // im Auto lässt sich nichts freigeben, deshalb fragt das Handy
         }
 
         /** Anmeldeseite von Home Assistant, von unserer Seite aus aufgerufen (ha.js). Sie führt danach hierher zurück. */

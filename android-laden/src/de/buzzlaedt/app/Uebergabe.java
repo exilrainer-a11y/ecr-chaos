@@ -1,5 +1,6 @@
 package de.buzzlaedt.app;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.KeyguardManager;
 import android.content.ActivityNotFoundException;
@@ -7,6 +8,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -23,8 +25,10 @@ import android.widget.TextView;
 /**
  * Brücke vom Bildschirm im Auto zum Handy. Auf einem gesperrten Handy öffnet sich Google Maps zwar, die Navigation
  * startet aber nicht. Deshalb kommt auf dem Handy zuerst die Entsperr-Abfrage, und erst danach öffnet sich das Ziel.
+ * Auch die Frage nach dem Mikrofon für die Spracheingabe geht hier auf, denn im Auto kann man sie nicht beantworten.
  */
 public class Uebergabe extends Activity {
+    static final Uri MIKROFON = Uri.parse("buzzlaedt:mikrofon"); // statt einer Adresse: nach dem Mikrofon fragen
     private static final String MAPS = "com.google.android.apps.maps";
     private static final long GILT_MS = 15 * 60_000; // danach soll beim Entsperren keine alte Route mehr aufgehen
     private static final long HELL_MS = 60_000; // so lange geht der Bildschirm nicht von selbst aus
@@ -37,6 +41,7 @@ public class Uebergabe extends Activity {
     private int versuche; // so oft hat die App seit dem Einschalten von selbst nach dem Entsperren gefragt
     private long verdeckt; // seit wann die Abfrage darüber liegt
     private boolean fertig;
+    private boolean fragt; // die Antwort zum Mikrofon steht noch aus
     private boolean lauscht;
     private final Runnable weiter = new Runnable() {
         @Override
@@ -107,7 +112,7 @@ public class Uebergabe extends Activity {
         if (lauscht) unregisterReceiver(entsperrt);
         if (letzte == this) {
             letzte = null;
-            if (!fertig) MainActivity.melde("abgebrochen");
+            if (!fertig || fragt) MainActivity.melde("abgebrochen");
         }
         super.onDestroy();
     }
@@ -125,7 +130,21 @@ public class Uebergabe extends Activity {
     private void oeffne() {
         if (fertig || isFinishing()) return;
         fertig = true;
+        if (MIKROFON.equals(getIntent().getData())) {
+            fragt = true;
+            MainActivity.melde("frage");
+            requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, 1);
+            return;
+        }
         MainActivity.melde(oeffne(this, getIntent().getData()) ? "offen" : "fehlt");
+        finishAndRemoveTask();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int nr, String[] rechte, int[] antworten) {
+        super.onRequestPermissionsResult(nr, rechte, antworten);
+        fragt = false;
+        MainActivity.melde(checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED ? "offen" : "nein");
         finishAndRemoveTask();
     }
 
@@ -160,7 +179,9 @@ public class Uebergabe extends Activity {
         l.setPadding(p, p, p, p);
         l.setBackgroundColor(getColor(R.color.marke));
         l.addView(text("Entsperre dein Handy", 28));
-        l.addView(text(navigation(getIntent().getData()) ? "Danach startet Google Maps mit deiner Route." : "Danach öffnet sich die Seite.", 18));
+        Uri ziel = getIntent().getData();
+        l.addView(text(MIKROFON.equals(ziel) ? "Danach fragt es nach dem Mikrofon für die Spracheingabe im Auto."
+                : navigation(ziel) ? "Danach startet Google Maps mit deiner Route." : "Danach öffnet sich die Seite.", 18));
         l.addView(knopf("Entsperren", new View.OnClickListener() {
             @Override
             public void onClick(View v) {

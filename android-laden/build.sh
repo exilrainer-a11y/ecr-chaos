@@ -6,7 +6,8 @@
 #
 # Für jedes Update denselben Schlüssel nehmen und versionCode im Manifest erhöhen, sonst lehnt Android es ab.
 # Der Schlüssel gehört nie in dieses öffentliche Repo.
-# TESTSEITE=http://localhost:8000/laden/ baut eine Testfassung, die statt der veröffentlichten Seite diese Adresse zeigt.
+# TESTSEITE=http://localhost:8000/laden/ baut eine Testfassung, die statt der veröffentlichten Seite diese Adresse zeigt
+# und die Dateien aus dem Ordner test enthält (nachgestellte Spracherkennung).
 set -euo pipefail
 cd "$(dirname "$0")"
 : "${SCHLUESSEL:?Pfad zum Signaturschlüssel fehlt}" "${PASSWORT:?Passwort des Schlüssels fehlt}"
@@ -27,7 +28,11 @@ cp -r src/. build/quelle/ && cp AndroidManifest.xml build/
 OPTIONEN=()
 if [ -n "${TESTSEITE:-}" ]; then
   sed -i "s#String SEITE = \"[^\"]*\"#String SEITE = \"$TESTSEITE\"#" build/quelle/de/buzzlaedt/app/MainActivity.java
-  sed -i 's#<application #<application android:usesCleartextTraffic="true" #' build/AndroidManifest.xml
+  cp test/*.java build/quelle/de/buzzlaedt/app/
+  sed -i 's#^        bord = imAuto();#&\n        Testohr.vorbereiten(this);#' build/quelle/de/buzzlaedt/app/MainActivity.java
+  grep -q Testohr build/quelle/de/buzzlaedt/app/MainActivity.java
+  sed -i -e 's#<application #<application android:usesCleartextTraffic="true" #' \
+    -e 's#  </application>#    <service android:name=".Testohr" android:process=":testohr" android:exported="true"><intent-filter><action android:name="android.speech.RecognitionService"/></intent-filter></service>\n&#' build/AndroidManifest.xml
   OPTIONEN+=(--debug-mode)
 fi
 aapt2 compile --dir res -o build/res.zip

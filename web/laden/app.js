@@ -136,26 +136,26 @@ const standort = (genau = false, geduld = 15000) => new Promise((ok, nein) => {
 /* ---------- Ortssuche mit Vorschlägen ---------- */
 // schnell() liefert Orte, die schon beim Antippen des Feldes angeboten werden
 function suchfeld(input, gewaehlt, schnell = () => []) {
-  const liste = input.parentElement.querySelector(".vorschlag"); let t, ab;
+  const liste = input.parentElement.querySelector(".vorschlag"); let t, ab, gleich = false; // gleich: Eingabetaste gedrückt, bevor Vorschläge da waren
   const leer = () => { liste.hidden = true; liste.innerHTML = ""; };
   const zeig = (o, nichts = "") => {
     liste.innerHTML = o.map(x => `<button type="button">${h(x.name)}<small>${h(x.zusatz)}</small></button>`).join("") || (nichts && `<button type="button" disabled>${h(nichts)}</button>`); liste.hidden = !liste.innerHTML;
     liste.querySelectorAll("button:not([disabled])").forEach((b, i) => b.onclick = () => { leer(); if (o[i].tun) return o[i].tun(); input.value = o[i].name; gewaehlt(o[i]); });
   };
-  const angebot = () => { liste.dataset.schnell = 1; zeig(schnell()); };
-  input.addEventListener("focus", angebot);
+  const angebot = () => { liste.dataset.schnell = 1; zeig(schnell()); }, nimmErsten = () => { gleich = false; liste.querySelector("button:not([disabled])")?.click(); };
+  input.addEventListener("focus", () => { if (liste.hidden) angebot(); });
   input.addEventListener("input", () => {
-    clearTimeout(t); ab?.abort(); const q = input.value.trim(); if (!q) return angebot(); if (q.length < 3) return leer();
+    clearTimeout(t); ab?.abort(); gleich = false; const q = input.value.trim(); if (!q) return angebot(); if (q.length < 3) return leer();
     const passend = schnell().filter(x => x.name.toLowerCase().startsWith(q.toLowerCase())); delete liste.dataset.schnell; zeig(passend);
     t = setTimeout(async () => {
       const meins = ab = new AbortController();
-      try { const o = await orte(q, meins.signal); if (!meins.signal.aborted && document.activeElement === input) zeig([...passend, ...o], "Nichts gefunden"); }
+      try { const o = await orte(q, meins.signal); if (!meins.signal.aborted && document.activeElement === input) { zeig([...passend, ...o], "Nichts gefunden"); if (gleich) nimmErsten(); } }
       catch (e) { if (!meins.signal.aborted) zeig(passend, e.message); }
     }, 300);
   });
   liste.addEventListener("mousedown", e => e.preventDefault()); // Feld behält beim Antippen den Fokus
-  input.addEventListener("keydown", e => { if (e.key === "Escape") leer(); if (e.key === "Enter" && !liste.hidden && !liste.dataset.schnell) liste.querySelector("button:not([disabled])")?.click(); });
-  input.addEventListener("blur", () => setTimeout(() => { clearTimeout(t); ab?.abort(); leer(); }, 250));
+  input.addEventListener("keydown", e => { if (e.key === "Escape") leer(); if (e.key === "Enter" && !liste.dataset.schnell) { if (liste.hidden) gleich = input.value.trim().length > 2; else nimmErsten(); } });
+  input.addEventListener("blur", () => { gleich = false; setTimeout(() => { if (document.activeElement === input) return; clearTimeout(t); ab?.abort(); leer(); }, 250); }); // Ist nur das Fenster gerade nicht vorn, bleibt die Liste stehen
 }
 
 /* ---------- Landkarte ---------- */
@@ -290,7 +290,7 @@ function merkeStrecke(von, nach) {
 }
 const schnellwahl = feld => () => {
   const orte = [...new Map(M.strecken.flatMap(s => [s.nach, s.von]).filter(o => !o.ich && !o.heim).map(o => [kennung(o), o])).values()].slice(0, 4);
-  return [...(feld === "von" ? [ICH] : []), heim() || { name: "Zu Hause festlegen", zusatz: "Einmal die Adresse eintragen", tun: () => { heimFuer = feld; $("#heim").open = true; $("#heimOrt").focus(); $("#heim").scrollIntoView({ block: "center" }); } }, ...orte];
+  return [...(feld === "von" ? [ICH] : []), heim() || { name: "Zu Hause festlegen", zusatz: "Einmal die Adresse eintragen", tun: () => { heimFuer = feld; $("#heim").open = true; $("#heimOrt").focus(); $("#heim").scrollIntoView({ block: "center" }); if (BORD) $("#heimOrt").click(); } }, ...orte];
 };
 const MODI = [[2, "Günstig"], [10, "Ausgewogen"], [35, "Schnell"]];
 const wahl = (id, werte, akt) => `<div class="wahl" id="${id}" role="group">${werte.map(([w, t]) => `<button type="button" data-w="${w}" aria-pressed="${w === akt}">${t}</button>`).join("")}</div>`;
@@ -335,7 +335,8 @@ function zeigeRoute(meldung) {
     <details><summary>Abfahrt und Reserven</summary><label>Abfahrt<input id="ab" type="datetime-local" value="${R.ab ? lokalZeit(R.ab) : ""}"></label><small class="leise">Leer lassen für jetzt</small><div class="paar">
       ${[["soc", "Akku beim Start (%)", akkuJetzt()], ["reserve", "Unterwegs mindestens (%)", M.plan.reserve], ["maxSoc", "Laden höchstens bis (%)", M.plan.maxSoc], ["aufschlag", "Autobahn-Aufschlag (%)", M.plan.aufschlag]].map(([k, t, v]) => `<label>${t}<input type="number" inputmode="numeric" id="p-${k}" value="${v}" min="0" max="100"></label>`).join("")}</div></details>
     <button class="knopf" id="los">Ladestopps suchen</button></form><div id="erg" aria-live="polite"></div>`;
-  suchfeld($("#von"), o => { R.start = o; }, schnellwahl("von")); suchfeld($("#nach"), o => { R.ziel = o; }, schnellwahl("nach"));
+  const gleichLos = () => { if (BORD && $("#nach").value) $("#rf").requestSubmit(); }; // im Auto ohne Umweg über den Knopf ganz unten im Formular
+  suchfeld($("#von"), o => { R.start = o; gleichLos(); }, schnellwahl("von")); suchfeld($("#nach"), o => { R.ziel = o; gleichLos(); }, schnellwahl("nach"));
   suchfeld($("#heimOrt"), o => {
     M.zuhause = { lat: o.lat, lon: o.lon, zusatz: [o.name, o.zusatz].filter(Boolean).join(", "), hand: true }; merke();
     if (heimFuer === "von") R.start = heim(); else if (heimFuer === "nach") R.ziel = heim(); heimFuer = null; const nach = $("#nach").value, von = $("#von").value; zeigeRoute();
@@ -712,7 +713,7 @@ function uebergabeText() { // wie die letzte Übergabe vom Auto an das Handy lie
   return ` Letzte Übergabe an das Handy am ${new Date(l[0][0]).toLocaleDateString("de-DE", { day: "numeric", month: "numeric" })}: ${l.map(([zeit, stand]) => new Date(zeit).toLocaleTimeString("de-DE") + " " + ({ gesperrt: "Handy gesperrt", offen: "geöffnet", ersatz: "keine Antwort vom Handy", fehlt: "keine App dafür" }[stand] || h(stand))).join(", ")}.`;
 }
 // Zurück-Taste der Android-App: erst Offenes schließen, dann zur Karte. false heißt, die App darf in den Hintergrund
-window.zurueck = () => { if ($("#dialog").open) $("#dialog").close(); else if (offen) $("#zu").click(); else if (seite !== "karte") wechsle("karte"); else return false; return true; };
+window.zurueck = () => { if (BORD?.zu?.()) return true; if ($("#dialog").open) $("#dialog").close(); else if (offen) $("#zu").click(); else if (seite !== "karte") wechsle("karte"); else return false; return true; };
 if (BORD) { // fremde Seiten öffnen sich auf dem Handy, im Auto steht dann, wie weit es ist
   let t, maps = false, notiz = []; document.body.insertAdjacentHTML("beforeend", `<p id="aufHandy" role="status" hidden></p>`);
   const sage = (text, sek) => { const e = $("#aufHandy"); e.textContent = text; e.hidden = false; clearTimeout(t); t = setTimeout(() => { e.hidden = true; }, sek * 1000); };
@@ -726,6 +727,7 @@ if (BORD) { // fremde Seiten öffnen sich auf dem Handy, im Auto steht dann, wie
     ersatz: ["Schau bitte auf dein Handy. Ist dort nichts zu sehen, entsperre es und tippe hier noch einmal.", 12],
     fehlt: ["Das Handy konnte das nicht öffnen.", 9] }[stand]);
 }
+if (BORD) import("./tasten.js").then(t => t.starte({ sprache: FASSUNG > 2 })).catch(() => {}); // Tastatur und Spracheingabe
 leisteAuto();
 try { const neu = await HA.rueckkehr(); if (neu) { M.ha = neu; merke(); wechsle("auto"); } else { wechsle(haVorschlag && !M.ha ? "auto" : BORD && fahrtziel() ? "route" : "karte"); liesAuto(); if (BORD) orten(); else if (!M.blick && !haVorschlag) orten(true); else ortStill(); } }
 catch (e) { haFehler = e instanceof TypeError ? "Home Assistant ist nicht erreichbar." : e.message; wechsle("auto"); }

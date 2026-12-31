@@ -16,10 +16,10 @@ window.BORD = /BuzzLaedtBord/.test(navigator.userAgent) && (() => {
   // Im Auto drückt man leicht etwas länger. Ab etwa 0,4 Sekunden ist das für die Webansicht kein Tipp mehr, und es passiert nichts. Hier zählt es trotzdem
   let druck = null, uhr = 0, rollte = -1e3; const bei = (was, f) => addEventListener(was, f, true);
   bei("scroll", () => { rollte = performance.now(); });
-  bei("pointerdown", e => { clearTimeout(uhr); druck = e.isPrimary && performance.now() - rollte > 200 ? { um: performance.now(), x: e.clientX, y: e.clientY, ziel: e.target.closest("button, a, summary, label, .leaflet-marker-icon") } : null; });
+  bei("pointerdown", e => { clearTimeout(uhr); druck = e.isPrimary && performance.now() - rollte > 200 ? { um: performance.now(), x: e.clientX, y: e.clientY, ziel: e.target.closest("button, a, summary, label, input, .leaflet-marker-icon") } : null; });
   bei("pointercancel", () => { druck = null; }); // gewischt
   bei("pointerup", e => { const d = druck; if (d?.ziel && performance.now() - d.um > 350 && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 15) uhr = setTimeout(() => { d.fertig = performance.now(); d.ziel.click(); }, 120); });
   bei("click", e => { if (!e.isTrusted) return; clearTimeout(uhr); if (druck?.fertig && performance.now() - druck.fertig < 700) { e.preventDefault(); e.stopImmediatePropagation(); } }); // meldet die Webansicht doch noch einen Tipp, zählt er nur einmal
-  bei("contextmenu", e => { if (!e.target.closest("input")) e.preventDefault(); });
+  bei("contextmenu", e => e.preventDefault());
   return { groesse(d) { stufe = Math.max(-3, Math.min(3, stufe + d)); localStorage.setItem("laden-bord", stufe); anpassen(); } };
 })();
