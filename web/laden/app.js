@@ -3,10 +3,10 @@ import * as K from "./kern.js";
 import * as HA from "./ha.js";
 import { AUTOS } from "./autos.js";
 import * as U from "./umfeld.js";
-import { VERSION, VOM } from "./version.js";
+import { VERSION, VOM, APP_FASSUNG } from "./version.js";
 
 // Die Android-App gibt sich über die Browserkennung zu erkennen. BORD: Sie zeigt die Seite gerade auf dem Bildschirm im Auto (siehe bord.js)
-const FASSUNG = +(navigator.userAgent.match(/BuzzLaedtApp\/(\d+)/)?.[1] || 0), APP = FASSUNG > 0, BORD = window.BORD;
+const FASSUNG = +(navigator.userAgent.match(/BuzzLaedtApp\/(\d+)/)?.[1] || 0), APP = FASSUNG > 0, BORD = window.BORD, ALT = APP && FASSUNG < APP_FASSUNG;
 const $ = s => document.querySelector(s), inhalt = $("#inhalt"), blatt = $("#blatt");
 const h = t => String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const euro = n => n.toLocaleString("de-DE", { style: "currency", currency: "EUR" });
@@ -584,7 +584,7 @@ if (FASSUNG > 3) document.addEventListener("click", e => { // erst beim Antippen
 const heizKosten = H => `rund ${euro(Math.ceil(H.euro * 10) / 10)} Strom`, heizSpart = H => `etwa ${Math.round(H.spart)} Min.`;
 const heizEintrag = (H, wo) => !H?.plan ? "" : `<li class="heizen"><b>${uhr(H.um)} Batterie vorheizen</b>
   <p>${H.ab ? `Rund ${kmText(H.km)} vor ${wo}` : "Gleich beim Losfahren"}${H.mit < 22 ? ". Ganz warm wird der Akku bis dahin nicht, es hilft trotzdem" : `, dauert etwa ${dauer(Math.ceil(H.min / 5) * 5)}`}<br>Im ${kurz()}: <b>${auto().heizt.join(" → ")}</b></p>
-  <p class="leise"><small>${H.spart >= 1 ? `Spart an der Säule ${heizSpart(H)}, kostet ${heizKosten(H)}.` : `Spart hier kaum Zeit, kostet ${heizKosten(H)}.`} Ohne Heizen hätte der Akku dort bei ${grad(plan.luft)} draußen etwa ${grad(H.ohne)}.${FASSUNG > 3 ? M.ortFrei ? " Startest du die Route bei der Abfahrt aus dieser App, sagt dir dein Handy unterwegs Bescheid." : " Damit dir dein Handy unterwegs Bescheid sagen kann, erlaube der App den Standort." : ""}</small></p></li>`;
+  <p class="leise"><small>${H.spart >= 1 ? `Spart an der Säule ${heizSpart(H)}, kostet ${heizKosten(H)}.` : `Spart hier kaum Zeit, kostet ${heizKosten(H)}.`} Ohne Heizen hätte der Akku dort bei ${grad(plan.luft)} draußen etwa ${grad(H.ohne)}.${FASSUNG > 3 ? M.ortFrei ? " Startest du die Route bei der Abfahrt aus dieser App, sagt dir dein Handy unterwegs Bescheid." : " Damit dir dein Handy unterwegs Bescheid sagen kann, erlaube der App den Standort." : ALT ? " Mit der neuen App-Fassung sagt dir dein Handy unterwegs Bescheid." : ""}</small></p></li>`;
 function heizHinweis(H) { // warum es an dieser Säule nicht eingeplant ist, aber nur, wenn es kalt genug für die Frage ist
   if (!H || H.plan || plan.luft >= 15) return "";
   const t = !M.plan.heizen ? H.spart >= 2 ? `Mit Vorheizen ginge es hier ${heizSpart(H)} schneller, es würde ${heizKosten(H)} kosten` : ""
@@ -675,7 +675,7 @@ const BUZZ = soc => `<svg class="buzz" viewBox="0 0 420 200" role="img" aria-lab
 function zeigeAuto() {
   const werte = [["soc", "Akkustand (%)", 1, 100], ["verbrauch", "Verbrauch (kWh/100 km)", 10, 60], ...(istBuzz() ? [] : [["akku", "Akku nutzbar (kWh)", 15, 150], ["zehn80", "Laden 10 auf 80 % (Min.)", 10, 120]])];
   const a = { ...M.auto, soc: akkuJetzt() }, ha = haAktiv();
-  inhalt.innerHTML = `<h1>Mein ${kurz()}</h1><label>Auto<select id="wagen">${AUTOS.map(x => `<option value="${x.id}" ${x.id === auto().id ? "selected" : ""}>${h(x.name)}</option>`).join("")}</select></label>${istBuzz() ? BUZZ(a.soc) : `<div class="akku gross"><i style="left:0;width:${a.soc}%"></i></div>`}<div class="summe"><div><b>${a.soc} %</b><span>${ha && !handGilt() && a.zeit ? "Stand " + alter(a.zeit) : "von Hand"}</span></div><div><b>${a.reichweite && ha && !handGilt() ? a.reichweite : Math.round(a.soc / 100 * a.akku / a.verbrauch * 100)} km</b><span>Reichweite</span></div><div><b>${String(a.verbrauch).replace(".", ",")}</b><span>kWh je 100 km</span></div></div>
+  inhalt.innerHTML = `<h1>Mein ${kurz()}</h1>${ALT ? `<div class="meldung fehler" id="appAlt"><b>Installiere die neue App-Fassung</b><p>Auf deinem Handy läuft „Buzz lädt Auto“ in Fassung ${FASSUNG}, aktuell ist Fassung ${APP_FASSUNG}. Öffne dort die Datei „Buzz-laedt-Auto-Fassung-${APP_FASSUNG}.apk“ und wähle „Aktualisieren“. Deine Einstellungen bleiben erhalten.</p>${FASSUNG < 2 ? "<p>Bis dahin klappt es nicht zuverlässig, die Route vom Auto an Google Maps zu übergeben.</p>" : ""}</div>` : ""}<label>Auto<select id="wagen">${AUTOS.map(x => `<option value="${x.id}" ${x.id === auto().id ? "selected" : ""}>${h(x.name)}</option>`).join("")}</select></label>${istBuzz() ? BUZZ(a.soc) : `<div class="akku gross"><i style="left:0;width:${a.soc}%"></i></div>`}<div class="summe"><div><b>${a.soc} %</b><span>${ha && !handGilt() && a.zeit ? "Stand " + alter(a.zeit) : "von Hand"}</span></div><div><b>${a.reichweite && ha && !handGilt() ? a.reichweite : Math.round(a.soc / 100 * a.akku / a.verbrauch * 100)} km</b><span>Reichweite</span></div><div><b>${String(a.verbrauch).replace(".", ",")}</b><span>kWh je 100 km</span></div></div>
     ${ha && (a.batterie ?? a.luft) != null ? `<p class="leise">${[a.batterie != null && "Akku " + grad(a.batterie), a.luft != null && "draußen " + grad(a.luft)].filter(Boolean).join(", ")}</p>` : ""}
     ${haFehler ? `<p class="meldung fehler">${h(haFehler)}</p>` : ""}
     ${M.ha ? `<p>Verbunden mit Home Assistant.</p><button class="knopf" id="frisch" ${haLaeuft ? "disabled" : ""}>${haLaeuft ? "Wird gelesen …" : "Jetzt aktualisieren"}</button>
@@ -789,8 +789,8 @@ if (BORD) { // fremde Seiten öffnen sich auf dem Handy, im Auto steht dann, wie
   let t, maps = false, notiz = []; document.body.insertAdjacentHTML("beforeend", `<p id="aufHandy" role="status" hidden></p>`);
   const sage = (text, sek) => { const e = $("#aufHandy"); e.textContent = text; e.hidden = false; clearTimeout(t); t = setTimeout(() => { e.hidden = true; }, sek * 1000); };
   const merkeStand = stand => { notiz.push([Date.now(), stand]); try { localStorage.setItem("laden-uebergabe", JSON.stringify(notiz.slice(-6))); } catch {} }; // steht unter „Mein Buzz“, falls etwas nicht klappt
-  // Fassung 1 der App öffnet Google Maps auch auf einem gesperrten Handy. Dort geht der Auftrag verloren, auch nach dem Entsperren
-  document.addEventListener("click", e => { const a = e.target.closest("a[target=_blank]"); if (!a) return; maps = a.href.includes("dir_action=navigate"); notiz = []; merkeStand("getippt"); sage(FASSUNG > 1 ? "Einen Moment, dein Handy übernimmt …" : "Das geht auf dem Handy auf. War es gesperrt? Dann entsperre es und tippe hier noch einmal.", 9); });
+  // Fassung 1 der App nennt Google Maps nicht das Handy als Ziel und kommt mit einem gesperrten Handy nicht zurecht. Dann geht der Auftrag verloren
+  document.addEventListener("click", e => { const a = e.target.closest("a[target=_blank]"); if (!a) return; maps = a.href.includes("dir_action=navigate"); notiz = []; merkeStand("getippt"); FASSUNG > 1 ? sage("Einen Moment, dein Handy übernimmt …", 9) : sage(`Dafür ist die App auf deinem Handy zu alt (Fassung ${FASSUNG || 1}). Installiere dort die neue Fassung, dann klappt es.`, 20); });
   window.uebergabe = stand => (merkeStand(stand), sage)(...{ // meldet die App ab Fassung 2
     gesperrt: ["Entsperre jetzt dein Handy. Danach " + (maps ? "startet die Navigation." : "öffnet sich die Seite."), 120],
     offen: [maps ? "Google Maps startet auf dem Handy. Buzz lädt schließt sich hier gleich und macht Platz für die Navigation." : "Das ist jetzt auf dem Handy offen.", 8],

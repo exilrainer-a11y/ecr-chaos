@@ -109,6 +109,8 @@ test("Andere Autos: Ladezeit 10–80 % trifft den Richtwert, langsame Säule bre
 test("Versionsnummer passt zum Zwischenspeicher", async () => {
   const { VERSION } = await import("../web/laden/version.js"), { readFileSync } = await import("node:fs");
   assert.ok(readFileSync(new URL("../web/laden/sw.js", import.meta.url), "utf8").includes(`"laden-v${VERSION}"`));
+  const { APP_FASSUNG } = await import("../web/laden/version.js"), app = f => readFileSync(new URL("../android-laden/" + f, import.meta.url), "utf8"); // die Android-App nennt überall dieselbe Fassung
+  assert.ok(app("AndroidManifest.xml").includes(`android:versionCode="${APP_FASSUNG}" android:versionName="${APP_FASSUNG}"`)); assert.ok(app("src/de/buzzlaedt/app/MainActivity.java").includes(`BuzzLaedtApp/${APP_FASSUNG}"`));
 });
 
 test("Umgebung: WC, Essen, Hunderunde werden eingeordnet, der nächste Ort zuerst", async () => {

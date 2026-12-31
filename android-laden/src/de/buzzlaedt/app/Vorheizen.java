@@ -49,7 +49,6 @@ public class Vorheizen extends Service implements LocationListener, Ansage.Zuhoe
     private long seit;
     private Location ort;
     private Ansage ansage;
-    private boolean zweiter; // die Sprachausgabe hatte schon einmal versagt
     private final Runnable takt = new Runnable() {
         @Override
         public void run() {
@@ -122,7 +121,6 @@ public class Vorheizen extends Service implements LocationListener, Ansage.Zuhoe
         }
         if (ansage != null) ansage.still();
         ansage = null;
-        zweiter = false;
         seit = SystemClock.elapsedRealtime();
         getSystemService(NotificationManager.class).cancel(JETZT);
         pruefe();
@@ -207,11 +205,6 @@ public class Vorheizen extends Service implements LocationListener, Ansage.Zuhoe
     public void stand(Ansage wer, String stand) {
         if (wer != ansage || "laeuft".equals(stand)) return;
         ansage = null;
-        if ("stumm".equals(stand) && !zweiter) {
-            zweiter = true;
-            ansage = new Ansage(this, text, GEDULD_MS, this);
-            return;
-        }
         pruefe();
     }
 
