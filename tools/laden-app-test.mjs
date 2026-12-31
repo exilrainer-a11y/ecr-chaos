@@ -279,7 +279,7 @@ async function hoeren() {
   // Das Handy bleibt dabei dunkel wie im Auto. Ist sein Bildschirm an, stockt das Mikrofon des simulierten Handys: Dann kam nur etwa jeder fünfte Satz an, mit und ohne Sperre,
   // einmal erst der vom Versuch davor. Dunkel waren es 54 von 56. Android schaltet das Mikrofon in keinem Fall stumm, das liegt also an der Simulation
   for (const [i, f] of saetze.entries()) await pruefe(`In das Mikrofon gesprochen: „${f.slice(2, -4)}“, Handy dunkel, ${i ? "mit PIN gesperrt" : "ganz ohne Sperre"}`, async () => {
-    sh("input -d 0 keyevent 224"); sh("wm dismiss-keyguard || true"); sh("locksettings set-disabled " + !i); await autoNeu(); await mitschrift(); if (i) await sperre(true); else { sh("input -d 0 keyevent 223"); await pause(4000); assert.ok(!gesperrt()); assert.ok(imAuto()); }
+    sh("input -d 0 keyevent 224"); sh("wm dismiss-keyguard || true"); if (!i) { sh(`locksettings set-pin ${PIN}`); sh(`locksettings clear --old ${PIN}`); } /* Android 17 geht erst ohne Sperre, wenn es schon einmal eine PIN hatte */ sh("locksettings set-disabled " + !i); await autoNeu(); await mitschrift(); if (i) await sperre(true); else { sh("input -d 0 keyevent 223"); await pause(4000); assert.ok(!gesperrt()); assert.ok(imAuto()); }
     let versuch = 0, letztes = ""; do { // Das simulierte Mikrofon verschluckt manchmal etwas. Dann wie ein Mensch: noch einmal antippen und sprechen
       await tippe(versuch++ ? "#tasten .mikro" : NACH + " ~ .mikro", 300); await warte("hört zu", async () => /hört zu/.test(await hinweisHier()), 12000);
       sprich("saetze/" + f).then(x => console.log("  gesprochen: " + x), e => console.log("  Mikrofon: " + e.message)); await warte("Ergebnis", async () => !await hoertZu(), 28000); letztes = await zeile();
