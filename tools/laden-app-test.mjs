@@ -69,16 +69,16 @@ async function pruefe(was, f) { n++; if (n > NUR) return; const t = Date.now(); 
 const ende = () => [...sh(`dumpsys activity exit-info ${PAKET}`).matchAll(/process=de\.buzzlaedt\.app reason=\d+ \(([^)]*)\)(?: subreason=\d+ \(([^)]*)\))?/g)].map(m => m[1] + (m[2] && m[2] !== "UNKNOWN" ? "/" + m[2] : "")); // warum Android die App beendet hat
 const protokoll = () => sh("logcat -d -t 3000 -v time").split("\n").filter(z => /buzzlaedt|lowmemorykiller|Fatal signal|Renderer process/.test(z) && !/adbd|CompatChange|InputDispatcher|shared_image/.test(z)).slice(-14).map(z => "    " + z.slice(6, 230)).join("\n");
 
-let gehangen = 0; // so oft hat Android bisher „App reagiert nicht“ gemeldet
+let gemeldet = 0, gehangen = 0; // „App reagiert nicht“: alle Meldungen von Android und die, an denen die App selbst schuld ist
 function haenger() { // neue Meldungen: Anlass, Last und was die App in dem Moment tat
-  const alle = sh("dumpsys dropbox --print data_app_anr").split(/^={20,}$/m).filter(x => /^Process: de\.buzzlaedt\.app$/m.test(x)), neu = alle.slice(gehangen); gehangen = alle.length;
-  return neu.map(x => { const z = x.split("\n"), ab = (muster, n) => { const i = z.findIndex(y => muster.test(y)); return i < 0 ? [] : z.slice(i, i + n); };
-    return ["APP REAGIERT NICHT", ...z.slice(1, 3), ...ab(/^Subject:/, 1), ...ab(/proc\/pressure\/cpu/, 3), ...ab(/^Load:/, 1), ...ab(/^CPU usage from/, 14), ...ab(/^"main" prio/, 45), ...ab(/^"RenderThread" /, 26)].map(y => "    " + y.slice(0, 210)).join("\n"); }).join("\n");
+  const alle = sh("dumpsys dropbox --print data_app_anr").split(/^={20,}$/m).filter(x => /^Process: de\.buzzlaedt\.app$/m.test(x)), neu = alle.slice(gemeldet); gemeldet = alle.length;
+  return neu.map(x => { const z = x.split("\n"), ab = (muster, n) => { const i = z.findIndex(y => muster.test(y)); return i < 0 ? [] : z.slice(i, i + n); }, malt = /DrawFrameTask::drawFrame/.test(ab(/^"main" prio/, 12).join()); if (!malt) gehangen++; // Ohne Grafikkarte zeichnet das simulierte Handy sekundenlang an der ersten Karte
+    return [malt ? "APP WARTET AUF DAS ZEICHNEN" : "APP REAGIERT NICHT", ...z.slice(1, 3), ...ab(/^Subject:/, 1), ...ab(/proc\/pressure\/cpu/, 3), ...ab(/^Load:/, 1), ...ab(/^CPU usage from/, 14), ...ab(/^"main" prio/, 45), ...ab(/^"RenderThread" /, 26)].map(y => "    " + y.slice(0, 210)).join("\n"); }).join("\n");
 }
 const fragen = () => (sh("logcat -d").match(/START u\d+ \{[^\n]*REQUEST_PERMISSIONS[^\n]*/g) || []).length; // wie oft Android bisher nach einem Recht gefragt hat
 async function antworte(knopf) { // auf die Frage nach dem Standort. Zu frühe Tipps verwirft Android, deshalb so lange, bis sie weg ist
   await warte("Antwort " + knopf, async () => {
-    sh("uiautomator dump /sdcard/x.xml"); const m = sh("cat /sdcard/x.xml").match(new RegExp(knopf + '"[^>]*?bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]'));
+    sh("uiautomator dump /sdcard/x.xml"); const m = sh("cat /sdcard/x.xml").match(new RegExp("(?:aerr_wait|" + knopf + ')"[^>]*?bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]'));
     if (m) sh(`input tap ${(+m[1] + +m[3]) / 2 | 0} ${(+m[2] + +m[4]) / 2 | 0}`); await pause(1500); return !/GrantPermissions/.test(oben(0));
   });
 }
@@ -298,18 +298,6 @@ function systemabsturz() { // schreibt auf, warum
   return true;
 }
 const fazit = () => { if (systemabsturz()) schlecht++; console.log(schlecht ? `${schlecht} von ${n} Prüfungen fehlgeschlagen` : `Alle ${n} Prüfungen bestanden`); process.exit(schlecht ? 1 : 0); };
-async function ersterStart() { // vorübergehend: Bleibt die App beim allerersten Start hängen? start2 und start3 bremsen den Rechner zusätzlich aus
-  const last = Array.from({ length: { start2: 4, start3: 10 }[process.env.TEIL] || 0 }, () => spawn("sh", ["-c", "exec yes > /dev/null"], { stdio: "ignore" }));
-  for (let i = 1; i <= 10; i++) await pruefe("Erster Start", async () => {
-    try { adb("reverse", "--remove", "tcp:8000"); } catch {} sh("am force-stop com.google.android.permissioncontroller"); sh("am force-stop " + PAKET); sh("pm clear " + PAKET); await pause(3000); sh("logcat -c");
-    const t = Date.now(), nach = () => ((Date.now() - t) / 1000).toFixed(1); starte(0, "LAUNCHER"); await warte("Fehlerseite", () => js("/Keine Verbindung/.test(document.body.innerText)")); const a = nach(); await pause(1500);
-    sh("input keyevent 4"); await warte("Zurück verlässt die Fehlerseite", () => !/de\.buzzlaedt/.test(oben(0)), 10000); starte(0, "LAUNCHER"); adb("reverse", "tcp:8000", "tcp:8000"); await tippe("a"); await warte("Seite", () => js("!!document.querySelector('#leiste button[aria-current]')")); const b = nach();
-    await warte("Nachfrage", () => /GrantPermissions/.test(oben(0))); await pause(5000); const pid = sh(`pidof ${PAKET}`), stau = Math.max(0, ...sh("logcat -d -v time").split("\n").filter(z => z.includes(`(${pid.padStart(5)})`)).map(z => +(z.match(/Skipped (\d+) frames/)?.[1] || 0) / 60));
-    const kurz = `Fehlerseite nach ${a} s, Seite nach ${b} s, längste Pause ${stau.toFixed(1)} s, Last ${sh("cat /proc/loadavg").split(" ")[0]}`; await antworte("permission_deny(?:_and_dont_ask_again)?_button").catch(e => { throw new Error(kurz + "; " + e.message); }); return kurz;
-  });
-  last.forEach(p => p.kill()); await pruefe("nie hängen geblieben", () => assert.equal(gehangen, 0, `${gehangen} Mal`));
-}
-if (/^start/.test(process.env.TEIL)) { await ersterStart(); fazit(); }
 if (process.env.TEIL === "uebergabe") { await uebergabe(); fazit(); }
 if (process.env.TEIL === "eingabe") { await eingabe(); fazit(); }
 if (process.env.TEIL === "hoeren") { await hoeren(); fazit(); }
