@@ -57,11 +57,13 @@ public class MainActivity extends Activity {
     private boolean vorn;
     private static MainActivity uebergibt; // die Ansicht im Auto, die gerade etwas an das Handy übergibt
     private Uri uebergeben;
+    private boolean meldetSich; // das Handy hat auf diese Übergabe schon geantwortet
     private final Handler uhr = new Handler(Looper.getMainLooper());
     private final Runnable ersatz = new Runnable() {
         @Override
         public void run() { // Das Handy meldet sich nicht. Webseiten leitet Android Auto auch von sich aus dorthin um
             if (Uebergabe.MIKROFON.equals(uebergeben)) { // dann über Android Auto selbst, es verweist auf das Handy
+                sprache("frage", "");
                 requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, MIKROFON);
                 return;
             }
@@ -261,6 +263,7 @@ public class MainActivity extends Activity {
         }
         uebergibt = this;
         uebergeben = ziel;
+        meldetSich = false;
         uhr.removeCallbacksAndMessages(null);
         try {
             startActivity(new Intent(this, Uebergabe.class).setData(ziel).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK),
@@ -277,6 +280,8 @@ public class MainActivity extends Activity {
     }
 
     private void stand(String stand) {
+        if (!meldetSich && "abgebrochen".equals(stand)) return; // gilt noch der Übergabe davor
+        meldetSich = true;
         uhr.removeCallbacks(ersatz);
         if (Uebergabe.MIKROFON.equals(uebergeben)) {
             if ("offen".equals(stand)) hoere();
