@@ -260,21 +260,6 @@ async function mund() { // spricht über den Emulator in das Mikrofon des simuli
     strom.end();
   }); };
 }
-async function mikroReihe() { // vorübergehend: Stört der eingeschaltete Bildschirm (nur in der Simulation) oder dass das Handy entsperrt ist (dann auch in echt)?
-  for (const r of ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "RECORD_AUDIO"]) sh(`pm grant ${PAKET} android.permission.${r}`); await bordAnzeige("1036x482/160"); const sprich = await mund(), saetze = fs.readdirSync("saetze").filter(f => f.endsWith(".wav")).sort(), zahl = {}; sh("svc power stayon true");
-  const auf = () => { sh(`locksettings clear --old ${PIN} || true`); sh("locksettings set-disabled false"); sh("input -d 0 keyevent 224"); sh("wm dismiss-keyguard || true"); sh("input -d 0 keyevent 3"); }, wach = () => sh("dumpsys power").match(/mWakefulness=(\w+)/)?.[1];
-  const reihe = [["Bildschirm aus, entsperrt", 1], ["Bildschirm an, gesperrt", 1], ["Bildschirm an, entsperrt", 1], ["Bildschirm aus, gesperrt", 1]];
-  for (let runde = 1; runde <= 6; runde++) for (const [zustand, satz] of reihe) await pruefe(`Runde ${runde}, ${zustand}, „${saetze[satz].slice(2, -4)}“`, async () => {
-    const f = saetze[satz], an = /an,/.test(zustand), zu = / gesperrt/.test(zustand); auf(); await pause(1500); await autoNeu(); if (zu) sh(`locksettings set-pin ${PIN}`); else if (!an) sh("locksettings set-disabled true");
-    if (zu || !an) { sh("input -d 0 keyevent 223"); await pause(4000); if (zu && an) { sh("input -d 0 keyevent 224"); await pause(2500); } } assert.equal(gesperrt(), zu, "Sperre"); assert.equal(wach(), an ? "Awake" : "Asleep"); assert.ok(imAuto(), "App läuft im Auto");
-    await js("(()=>{const s=window.sprache;window.buch=[];window.sprache=(a,b)=>{window.buch.push([Math.round(performance.now()),a,b]);return s(a,b)}})()"); const last = sh("cat /proc/loadavg");
-    await tippe(NACH + " ~ .mikro", 200); await warte("hört zu", async () => /hört zu/.test(await hinweisHier()), 12000); const los = await js("performance.now()"); let fertig = ""; sprich("saetze/" + f).then(x => { fertig = x; }, e => { fertig = e.message; }); await warte("Ergebnis", async () => !await hoertZu(), 28000);
-    const danach = `${wach()} ${gesperrt() ? "gesperrt" : "offen"}`, buch = await js("window.buch"), z = await zeile(), rec = sh("dumpsys audio | grep -E ' rec (start|update)' | tail -1 || true").trim().slice(0, 170), gut = f.slice(2, -4).split(" ").slice(-2).every(w => z.includes(w)), k = `${zustand}, ${f.slice(2, 12)}`;
-    (zahl[k] ??= [0, 0])[gut ? 0 : 1]++; const pegel = buch.filter(x => x[1] === "pegel").map(x => `${((x[0] - los) / 1000).toFixed(1)}:${Math.round(+x[2])}`); if (runde === 1) bild("mikro-" + zustand.replace(/\W+/g, "-"));
-    return `${gut ? "GUT" : "SCHLECHT"} „${z}“ | ${buch.filter(x => x[1] !== "pegel").map(x => `${((x[0] - los) / 1000).toFixed(1)} ${x[1]} ${x[2] || ""}`).join(", ")} | Ton ${fertig || "läuft noch"} | Pegel ${pegel.join(" ")} | Last ${last}| ${rec} | ${danach}`;
-  });
-  for (const [k, [g, s]] of Object.entries(zahl)) console.log(`Summe ${k}: ${g} gut, ${s} schlecht`);
-}
 async function hoeren() {
   for (const r of ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "RECORD_AUDIO"]) sh(`pm grant ${PAKET} android.permission.${r}`); const wer = sh("settings get secure voice_recognition_service");
   console.log(`Spracherkennung: ${wer} ${sh(`dumpsys package ${wer.split("/")[0]}`).match(/versionName=\S+/)?.[0]}`); await bordAnzeige("1036x482/160"); const dateien = o => fs.readdirSync(o).filter(f => f.endsWith(".wav")).sort();
@@ -291,8 +276,10 @@ async function hoeren() {
     sh("settings delete global testmodell"); await seitenbild("h-adressen"); const was = `von ${n} verstanden ${verstanden}, richtiger Ort ${gefunden}`; assert.ok(verstanden >= n * .8 && gefunden >= n * .8, was); return was;
   });
   const saetze = dateien("saetze"), sprich = await mund();
-  for (const [i, f] of saetze.entries()) await pruefe(`In das Mikrofon gesprochen: „${f.slice(2, -4)}“${i === saetze.length - 1 ? ", Handy gesperrt" : ""}`, async () => {
-    await autoNeu(); await mitschrift(); if (i === saetze.length - 1) await sperre(true);
+  // Das Handy bleibt dabei dunkel wie im Auto. Ist sein Bildschirm an, stockt das Mikrofon des simulierten Handys: Dann kam nur etwa jeder fünfte Satz an, mit und ohne Sperre,
+  // einmal erst der vom Versuch davor. Dunkel waren es 54 von 56. Android schaltet das Mikrofon in keinem Fall stumm, das liegt also an der Simulation
+  for (const [i, f] of saetze.entries()) await pruefe(`In das Mikrofon gesprochen: „${f.slice(2, -4)}“, Handy dunkel, ${i ? "mit PIN gesperrt" : "ganz ohne Sperre"}`, async () => {
+    sh("input -d 0 keyevent 224"); sh("wm dismiss-keyguard || true"); sh("locksettings set-disabled " + !i); await autoNeu(); await mitschrift(); if (i) await sperre(true); else { sh("input -d 0 keyevent 223"); await pause(4000); assert.ok(!gesperrt()); assert.ok(imAuto()); }
     let versuch = 0, letztes = ""; do { // Das simulierte Mikrofon verschluckt manchmal etwas. Dann wie ein Mensch: noch einmal antippen und sprechen
       await tippe(versuch++ ? "#tasten .mikro" : NACH + " ~ .mikro", 300); await warte("hört zu", async () => /hört zu/.test(await hinweisHier()), 12000);
       sprich("saetze/" + f).then(x => console.log("  gesprochen: " + x), e => console.log("  Mikrofon: " + e.message)); await warte("Ergebnis", async () => !await hoertZu(), 28000); letztes = await zeile();
@@ -435,7 +422,6 @@ const fazit = () => { if (systemabsturz()) schlecht++; console.log(schlecht ? `$
 if (process.env.TEIL === "uebergabe") { await uebergabe(); fazit(); }
 if (process.env.TEIL === "eingabe") { await eingabe(); fazit(); }
 if (process.env.TEIL === "hoeren") { await hoeren(); fazit(); }
-if (process.env.TEIL === "hoeren-reihe") { await mikroReihe(); fazit(); }
 if (process.env.TEIL === "vorheizen") { await vorheizen(); fazit(); }
 
 await pruefe("Funkloch beim ersten Start: Fehlerseite, danach geht es weiter", async () => {
