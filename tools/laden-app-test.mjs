@@ -1,8 +1,9 @@
 // Prüft die Android-App „Buzz lädt“ auf einem simulierten Handy mit zweitem Bildschirm, wie Android Auto ihn anlegt.
 // Läuft auf GitHub über .github/workflows/laden-app-test.yml. Karten- und Säulendaten kommen von den echten Diensten,
 // die Seite aus diesem Repo und Home Assistant ist nachgestellt. TEIL=uebergabe prüft statt der App selbst nur, wie sie die
-// Route an Google Maps auf dem Handy übergibt, auch wenn es gesperrt ist. TEIL=eingabe prüft Tastatur und Spracheingabe im Auto,
-// TEIL=hoeren die Spracheingabe mit der echten Erkennung von Google (nur von Hand gestartet, siehe Ablaufdatei),
+// Route an Google Maps auf dem Handy übergibt, auch wenn es gesperrt ist. TEIL=eingabe prüft die Tastatur im Auto und die Spracheingabe
+// dort und auf dem Handy, TEIL=hoeren die Spracheingabe mit der echten Erkennung von Google (nur von Hand gestartet, siehe Ablaufdatei),
+// TEIL=browser die Spracheingabe der Browser-Version in Chrome (auch nur von Hand),
 // TEIL=vorheizen die Erinnerung ans Vorheizen unterwegs. Was dabei zu hören ist, landet als Aufnahme im Ordner ton.
 import { execFileSync, execFile, spawn } from "node:child_process";
 import http from "node:http"; import net from "node:net"; import fs from "node:fs"; import path from "node:path"; import assert from "node:assert/strict";
@@ -28,9 +29,10 @@ new WebSocketServer({ server: ha, path: "/api/websocket" }).on("connection", w =
   result: [wert("id_buzz_ladestand_letzter_wert", "71", "%", { device_class: "battery" }), wert("x_buzz_elektrische_reichweite", "196", "km"), wert("x_buzz_batterieenergie", "48.0", "kWh"), wert("x_buzz_batteriekapazitat", "76.5", "kWh"), wert("x_buzz_batterie_min_temperatur", "6.0", "°C"), wert("x_buzz_aussentemperatur", "-3.0", "°C")] })); }); w.send(JSON.stringify({ type: "auth_required" })); });
 
 /* ---------- Fernsteuerung ---------- */
+let inChrome = false; // Die Prüfung der Browser-Version steuert Chrome statt der App
 async function befehl(methode, params) { // Entwicklerschnittstelle der Webansicht, jedes Mal frisch verbunden
-  const pid = sh(`pidof ${PAKET}`).split(" ")[0]; if (!pid) throw new Error("App läuft nicht");
-  adb("forward", "tcp:9222", `localabstract:webview_devtools_remote_${pid}`);
+  const pid = sh(`pidof ${PAKET}`).split(" ")[0]; if (!pid && !inChrome) throw new Error("App läuft nicht");
+  adb("forward", "tcp:9222", "localabstract:" + (inChrome ? "chrome_devtools_remote" : "webview_devtools_remote_" + pid));
   const seiten = await (await fetch("http://localhost:9222/json", { signal: AbortSignal.timeout(5000) })).json(), s = seiten.filter(x => x.type === "page" && !/"attached":false/.test(x.description || "")).at(-1); if (!s) throw new Error("keine Webansicht");
   return new Promise((ok, nein) => {
     const w = new WebSocket(s.webSocketDebuggerUrl, { perMessageDeflate: false }), uhr = setTimeout(() => { w.terminate(); nein(new Error("Webansicht antwortet nicht")); }, 15000);
@@ -205,7 +207,7 @@ async function erlaubnis(knopf) { // Frage nach dem Mikrofon, die auf dem Handy 
 async function eingabe() {
   await pruefe("Zum Vergleich: Auf dem Handy geht die normale Tastatur auf", async () => {
     for (const r of ["FINE", "COARSE"]) sh(`pm grant ${PAKET} android.permission.ACCESS_${r}_LOCATION`); ohr("still"); sh("settings put global testohnefokus 0"); const echt = sh("settings get secure voice_recognition_service");
-    starte(0, "LAUNCHER"); await warte("Seite", () => js("!!document.querySelector('#leiste button[aria-current]')")); await tippe("[data-seite=route]"); await tippe(NACH, 2500); const t = systemtastatur(); assert.equal(t.length, 1); assert.equal(await js("document.querySelectorAll('#tasten,.mikro').length"), 0); sh("input -d 0 keyevent 4"); await pause(800); sh("input -d 0 keyevent 3"); return `${t[0]}, Spracherkennung des Handys: ${echt}`;
+    starte(0, "LAUNCHER"); await warte("Seite", () => js("!!document.querySelector('#leiste button[aria-current]')")); await tippe("[data-seite=route]"); await tippe(NACH, 2500); const t = systemtastatur(); assert.equal(t.length, 1); assert.equal(await js("document.querySelectorAll('#tasten').length"), 0); sh("input -d 0 keyevent 4"); await pause(800); sh("input -d 0 keyevent 3"); return `${t[0]}, Spracherkennung des Handys: ${echt}`;
   });
   await pruefe("Ziel im Auto eintippen: eigene Tastatur, die vom Handy bleibt zu, der Vorschlag startet den Plan", async () => {
     await bordAnzeige("1036x482/160"); await autoNeu(); await tippe(NACH, 1500); assert.ok(await offen(), "Tastatur ist da"); assert.deepEqual(systemtastatur(), []); await seitenbild("e1-tastatur"); const t = Date.now(); await tasten("WÜRZ"); const je = Math.round((Date.now() - t) / 4);
@@ -242,8 +244,36 @@ async function eingabe() {
       schluss.push(await warte(wo + " beendet das Zuhören", () => { const b = ohrBuch(); return b.at(-1)?.match(/abgebrochen|beendet/)?.[0] || Promise.reject(new Error(b.slice(-6).join(" | ") || "kein Eintrag")); }, 8000));
     } return t.join(" ") + " " + schluss.join(", ");
   });
+  // Auf dem Handy steht das Mikrofon in den Ortsfeldern der Seite (sprache.js)
+  const nein = "permission_deny(?:_and_dont_ask_again)?_button", frage = async knopf => { await warte("Frage nach dem Mikrofon", () => /GrantPermissions/.test(oben(0)), 15000); await pause(1000); bild("p-frage-" + n); await antworte(knopf); };
+  await pruefe("Auf dem Handy: Das Mikrofon neben „Ziel“ fragt beim ersten Mal, nach einem Nein steht da, wie es doch geht", async () => {
+    sh(`pm revoke ${PAKET} android.permission.RECORD_AUDIO`); sh(`pm clear-permission-flags ${PAKET} android.permission.RECORD_AUDIO user-set user-fixed`); ohr("plane die Route nach Würzburg Hauptbahnhof"); let m = "";
+    await amHandy(async () => { await testohr(); await tippe("[data-seite=route]"); bild("p1-route"); await tippe(NACH + " ~ .mikro", 500); await frage(nein); m = await warte("Absage", async () => /nicht erlaubt/.test(await meldung()) && meldung(), 8000); assert.ok(!await lauscht()); bild("p2-abgelehnt"); }); return m;
+  });
+  await pruefe("Auf dem Handy erlaubt: hört ohne Tastatur zu, der Satz wird zum Ort. Ein Tipp in das Feld öffnet die Tastatur wieder", async () => {
+    let was = ""; await amHandy(async () => {
+      await testohr(); await tippe(NACH + " ~ .mikro", 300); await frage("permission_allow_foreground_only_button"); const teil = await warte("Zwischenstand", async () => /plane/.test(await ziel()) && ziel(), 10000); assert.match(await meldung(), /höre zu/); assert.deepEqual(systemtastatur(), []); bild("p3-hoert");
+      await warte("Ergebnis", async () => await ziel() === "Würzburg Hauptbahnhof" && !await lauscht(), 8000); const v = await amFeld(NACH, "/Würzburg/"); await pause(800); assert.ok(await js(`!!document.querySelector('${NACH} ~ .vorschlag:not([hidden])')`), "Vorschläge bleiben stehen"); assert.deepEqual(systemtastatur(), []); bild("p4-verstanden");
+      await tippe(NACH + " ~ .vorschlag button", 500); assert.match(await ziel(), /Würzburg/); await tippe(NACH, 2500); assert.equal(systemtastatur().length, 1, "Tastatur"); bild("p5-tastatur"); sh("input -d 0 keyevent 4"); await pause(1000); was = `Zwischenstand „${teil}“, ${v.slice(0, 80)}`;
+    }); return was;
+  });
+  await pruefe("Auf dem Handy: noch einmal antippen, Zurück oder eine andere App beenden das Zuhören", async () => {
+    ohr("still"); const t = []; await amHandy(async () => {
+      await testohr(); for (const [wie, tu] of [["noch einmal antippen", () => tippe(NACH + " ~ .mikro", 900)], ["Zurück", () => sh("input -d 0 keyevent 4")], ["andere App", () => sh("input -d 0 keyevent 3")]]) {
+        sh("logcat -c"); await tippe(NACH + " ~ .mikro", 1200); assert.ok(await lauscht(), wie); await tu(); t.push(wie + ": " + await warte(wie + " beendet das Zuhören", () => ohrBuch().at(-1)?.match(/abgebrochen|beendet/)?.[0], 8000)); if (/andere/.test(wie)) { await pause(1500); starte(0, "LAUNCHER"); await pause(1500); }
+        assert.ok(!await lauscht(), wie); assert.match(oben(0), /de\.buzzlaedt/); assert.equal(await js("document.querySelector('[aria-current]').dataset.seite"), "route");
+      }
+    }); return t.join(", ");
+  });
+  await pruefe("Auf dem Handy: Ort auf der Karte suchen, gesprochen", async () => {
+    ohr("Zeig mir Fulda"); let v = ""; await amHandy(async () => { await testohr(); await tippe("[data-seite=karte]"); await tippe("#ort ~ .mikro", 300); await warte("Ergebnis", () => js("document.querySelector('#ort').value==='Fulda'&&!document.querySelector('.feld.hoert')"), 10000); v = await amFeld("#ort", "/Fulda/"); bild("p6-karte"); await tippe("#ort ~ .vorschlag button", 500); await warte("Karte bei Fulda", () => js("Math.abs(JSON.parse(localStorage.laden).blick[0]-50.55)<.1"), 10000); }); return v.slice(0, 80);
+  });
   await pruefe("Android hat die App nie wegen eines Fehlers beendet", async () => { const g = ende(); assert.ok(!g.some(x => /CRASH|ANR/.test(x)), g.join(", ")); assert.equal(gehangen, 0, `${gehangen} Mal „reagiert nicht“`); return g.join(", ") || "nie beendet"; });
 }
+
+/* ---------- Spracheingabe auf dem Handy: das Mikrofon neben den Ortsfeldern ---------- */
+const lauscht = () => js("!!document.querySelector('.feld.hoert')"), meldung = () => js("document.querySelector('.mikroinfo')?.textContent||''"), ziel = () => js("document.querySelector('#nach').value");
+const amFeld = (feld, muster) => warte("Vorschläge", () => js(`(l=>l.some(t=>${muster}.test(t))&&l.map(t=>t.replace(/\\n/g,', ')).join(' | '))([...document.querySelectorAll('${feld} ~ .vorschlag:not([hidden]) button')].map(b=>b.innerText))`), 20000);
 
 /* ---------- Echte Spracherkennung: Die Sätze spricht eine Computerstimme (Ablaufdatei) ---------- */
 function ton(datei) { // 16 kHz, davor eine halbe Sekunde Stille, danach zwei
@@ -275,6 +305,15 @@ async function hoeren() {
     }
     sh("settings delete global testmodell"); await seitenbild("h-adressen"); const was = `von ${n} verstanden ${verstanden}, richtiger Ort ${gefunden}`; assert.ok(verstanden >= n * .8 && gefunden >= n * .8, was); return was;
   });
+  await pruefe("Auf dem Handy mit klarem Ton: Der Satz wird zum Ziel, der erste Vorschlag liegt im richtigen Ort", async () => {
+    const l = dateien("adressen").filter(f => /Kassel|Fulda|Erfurt|Flughafen/.test(f) && /Thorsten/.test(f)); let gut = 0; sh("settings put global testmodell web_search");
+    await amHandy(async () => {
+      await tippe("[data-seite=route]"); for (const f of l) {
+        satz = ton("adressen/" + f); await tippe(NACH + " ~ .mikro", 300); await warte("Ergebnis", async () => !await lauscht(), 30000); const v = await amFeld(NACH, "/./").catch(() => "kein Vorschlag"), trifft = v.split(" | ")[0].includes(f.match(/Kassel|Fulda|Frankfurt|Erfurt/)[0]); if (trifft) gut++;
+        console.log(`  ${f.slice(2, -4)} → Feld „${await ziel()}“ ${await meldung()} → ${trifft ? "" : "WOANDERS: "}${v.slice(0, 90)}`);
+      } bild("h-handy");
+    }); sh("settings delete global testmodell"); const was = `${gut} von ${l.length} am richtigen Ort`; assert.ok(gut >= l.length * .7, was); return was;
+  });
   const saetze = dateien("saetze"), sprich = await mund();
   // Das Handy bleibt dabei dunkel wie im Auto. Ist sein Bildschirm an, stockt das Mikrofon des simulierten Handys: Dann kam nur etwa jeder fünfte Satz an, mit und ohne Sperre,
   // einmal erst der vom Versuch davor. Dunkel waren es 54 von 56. Android schaltet das Mikrofon in keinem Fall stumm, das liegt also an der Simulation
@@ -288,6 +327,27 @@ async function hoeren() {
     } while (versuch < 4 && !worte(f.slice(2, -4)).every(x => worte(letztes).includes(x)));
     const z = await zeile(), h = await hinweisHier(), gehoert = (await roh()).join(" → "); await pause(2500); await seitenbild(`h${i}-auto`);
     const v = await js("[...document.querySelectorAll('#tasten .vorschlag:not([hidden]) button')].map(b=>b.innerText.replace(/\\n/g,', ')).slice(0,3).join(' | ')"), was = `${versuch}. Versuch, gehört: ${gehoert || "nichts"}, Feld „${z}“ ${h} ${v}`; assert.ok(z, was); return was;
+  });
+}
+
+/* ---------- Browser-Version in Chrome ---------- */
+async function browser() {
+  const CHROME = "com.android.chrome", SEITE = "http://localhost:8000/laden/"; for (const r of ["RECORD_AUDIO", "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "POST_NOTIFICATIONS"]) sh(`pm grant ${CHROME} android.permission.${r} || true`);
+  sh("echo '_ --disable-fre --no-default-browser-check --no-first-run' > /data/local/tmp/chrome-command-line; chmod 644 /data/local/tmp/chrome-command-line"); sh(`am set-debug-app --persistent ${CHROME}`); sh(`am force-stop ${CHROME}`); inChrome = true;
+  const punkt = async (sel, warten = 700) => { const r = await warte(sel, () => js(`(e=>{if(!e)return null;const r=e.getBoundingClientRect();return r.width?{x:r.x+r.width/2,y:r.y+r.height/2}:null})(document.querySelector(${JSON.stringify(sel)}))`)); await befehl("Input.synthesizeTapGesture", { x: r.x, y: r.y }); await pause(warten); };
+  const dienste = sh("cmd package query-services -a android.speech.RecognitionService | grep -E 'packageName|name=' | sort -u || true").replace(/\s+/g, " "), google = sh("dumpsys package com.google.android.googlequicksearchbox | grep -m1 versionName || true").trim();
+  await pruefe("Chrome zeigt das Mikrofon in den Ortsfeldern", async () => {
+    sh(`am start -W -a android.intent.action.VIEW -d ${SEITE} ${CHROME}`); await warte("Seite", () => js("!!document.querySelector('#leiste button[aria-current]')"), 60000); await pause(3000); bild("b1-chrome"); for (let v = 0; v < 3; v++) await drueckeAufHandy(/^(allow while visiting the site|allow this time|allow|got it|no thanks|not now|dismiss)$/i).then(z => z && pause(1200));
+    await punkt("[data-seite=route]"); assert.equal(await js("document.querySelectorAll('#nach ~ .mikro').length"), 1); bild("b2-route"); return `${sh(`dumpsys package ${CHROME} | grep -m1 versionName`).trim()}, Google-App ${google || "fehlt"}, Dienste: ${dienste.slice(0, 600)}`;
+  });
+  await pruefe("Chrome fragt nach dem Mikrofon, hört zu und der Satz wird zum Ort", async () => {
+    ohr("plane die Route nach Würzburg Hauptbahnhof"); starte(0, "LAUNCHER"); await pause(2500); await testohr(); sh(`am start -W -a android.intent.action.VIEW -d ${SEITE} ${CHROME}`); await pause(2500); await punkt("[data-seite=route]"); sh("logcat -c");
+    await js("(()=>{window.mit=[];const O=window.SpeechRecognition||window.webkitSpeechRecognition,s=O.prototype.start;O.prototype.start=function(){for(const a of ['start','audiostart','soundstart','speechstart','speechend','audioend','result','nomatch','error','end'])this.addEventListener(a,e=>mit.push(a+(e.error?' '+e.error:'')+(e.results?' '+[...e.results].map(r=>r[0].transcript+(r.isFinal?'.':'…')).join('+'):'')));return s.call(this)}})()");
+    const t = []; for (let v = 0; v < 4; v++) {
+      await punkt("#nach ~ .mikro", 1500); t.push(await meldung()); bild("b3-frage-" + v); const z = await drueckeAufHandy(/^(allow while visiting the site|allow this time|allow|while using the app)$/i); if (z) { t.push("getippt: " + z); await pause(1500); }
+      await warte("Ende", async () => !await lauscht(), 40000); bild("b4-danach-" + v); t.push(await js("mit.splice(0).join(', ')") + " → „" + await ziel() + "“ " + await meldung()); if (await ziel() === "Würzburg Hauptbahnhof") break;
+    } console.log("  " + t.join("\n  ") + "\n  " + ohrBuch().map(z => z.replace(/.*?: /, "")).join("; ") + "\n  " + sh("logcat -d | grep -iE 'speech|recogni' | tail -25 || true").split("\n").map(z => z.slice(0, 220)).join("\n  "));
+    assert.equal(await ziel(), "Würzburg Hauptbahnhof"); return amFeld(NACH, "/Würzburg/");
   });
 }
 
@@ -424,6 +484,7 @@ const fazit = () => { if (systemabsturz()) schlecht++; console.log(schlecht ? `$
 if (process.env.TEIL === "uebergabe") { await uebergabe(); fazit(); }
 if (process.env.TEIL === "eingabe") { await eingabe(); fazit(); }
 if (process.env.TEIL === "hoeren") { await hoeren(); fazit(); }
+if (process.env.TEIL === "browser") { await browser(); fazit(); }
 if (process.env.TEIL === "vorheizen") { await vorheizen(); fazit(); }
 
 await pruefe("Funkloch beim ersten Start: Fehlerseite, danach geht es weiter", async () => {

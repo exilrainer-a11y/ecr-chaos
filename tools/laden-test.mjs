@@ -141,7 +141,7 @@ test("Tastatur im Auto: Wörter beginnen groß, Zahlen und Umlaute bleiben", asy
   for (const w of ["Bad Hersfeld", "Baden-Baden", "Musterstraße 12, Köln", "Überlingen", "St. Wendel"]) assert.equal(tippe(w.replace(/[a-zäöü]/g, z => z.toUpperCase())), w);
 });
 test("Spracheingabe: Aus dem Satz bleibt der Ort", async () => {
-  const { gesprochen } = await import("../web/laden/tasten.js");
+  const { gesprochen } = await import("../web/laden/sprache.js");
   for (const [satz, ort] of [["Würzburg", "Würzburg"], ["würzburg hauptbahnhof", "Würzburg hauptbahnhof"], ["Navigiere bitte nach Würzburg.", "Würzburg"], ["navigiere mich zum Hauptbahnhof Kassel", "Hauptbahnhof Kassel"], ["fahr nach Bad Hersfeld", "Bad Hersfeld"], ["bitte fahre mich nach Fulda", "Fulda"],
     ["ich möchte nach Frankfurt am Main fahren", "Frankfurt am Main"], ["Route nach Göttingen bitte", "Göttingen"], ["suche Musterstraße 12 in Köln", "Musterstraße 12, Köln"], ["Königsplatz 5 a in Kassel", "Königsplatz 5 a, Kassel"], ["Neustadt in Holstein", "Neustadt in Holstein"], ["Straße des 17. Juni in Berlin", "Straße des 17. Juni in Berlin"], ["nach München", "München"], ["Ziel Berlin", "Berlin"], ["bring mich zur Messe Hannover", "Messe Hannover"],
     ["nach Hause", "Zu Hause"], ["fahr mich nach Hause", "Zu Hause"], ["zuhause", "Zu Hause"], ["Navigiere nach Hause bitte", "Zu Hause"],
@@ -153,6 +153,11 @@ test("Spracheingabe: Aus dem Satz bleibt der Ort", async () => {
     // Ortsnamen, die wie ein Befehl anfangen, bleiben ganz
     ["Meine", "Meine"], ["Müssen", "Müssen"], ["navigiere nach Müssen", "Müssen"], ["Suche Meine", "Meine"], ["Weg zum Wasserwerk", "Weg zum Wasserwerk"], ["Neue Fahrt 2", "Neue Fahrt 2"], ["Auf Burghöh", "Auf Burghöh"], ["Los Angeles Platz", "Los Angeles Platz"], ["Die Freiheit", "Die Freiheit"], ["suche An Gut Nazareth", "An Gut Nazareth"], ["Straße nach Fichtenwalde", "Straße nach Fichtenwalde"], ["Von der Heydt", "Von der Heydt"],
     ["Zum Wiesengrund 4", "Zum Wiesengrund 4"], ["An der Heide 5 Kassel", "An der Heide 5 Kassel"], ["In der Au 3", "In der Au 3"], ["Fahrenzhausen", "Fahrenzhausen"], ["Suchsdorf", "Suchsdorf"], ["Leiterstraße 2", "Leiterstraße 2"], ["Nachrodt-Wiblingwerde", "Nachrodt-Wiblingwerde"], ["Zielitz", "Zielitz"], ["Weg am Bach 3", "Weg am Bach 3"], ["", ""], [" . ", ""], ["Navigiere bitte nach", ""], ["Fahr zum", ""], ["Nach", ""], ["navigiere", ""], ["Navigiere bitte", ""], ["Bring mich", ""], ["Führe uns bitte", ""], ["Fahr mich zur", ""], ["Bitte", ""], ["Such bitte", ""], ["Uns Dorf 3", "Uns Dorf 3"], ["Nachterstedt", "Nachterstedt"], ["Anif", "Anif"], ["Route", ""], ["Suhl", "Suhl"], ["Fahr", "Fahr"], ["Zug", "Zug"], ["Inning", "Inning"], ["Navigiere nach Fahr", "Fahr"], ["Bringhausen", "Bringhausen"]]) assert.equal(gesprochen(satz), ort, satz);
+});
+test("Diktat über die Tastatur: Ein ganzer Satz mit „nach“ wird zum Ort, Getipptes bleibt sonst, wie es ist", async () => {
+  const { getippt } = await import("../web/laden/sprache.js");
+  for (const [text, ort] of [["Plane die Route nach Erfurt", "Erfurt"], ["Route nach Bad Hersfeld", "Bad Hersfeld"], ["Bitte navigiere mich nach Königsplatz 5 in Kassel", "Königsplatz 5, Kassel"], ["Okay, fahr nach Ulm", "Ulm"], ["nach Fulda", "Fulda"], ["ich möchte nach Hause", "Zu Hause"], ["Plane die Route nach", "Plane die Route nach"],
+    ["Erfurt", "Erfurt"], ["Zum Bahnhof 3", "Zum Bahnhof 3"], ["Zur Alten Post", "Zur Alten Post"], ["In der Au", "In der Au"], ["Weg nach Süden 3", "Weg nach Süden 3"], ["Straße nach Fichtenwalde", "Straße nach Fichtenwalde"], ["Planegg", "Planegg"], ["Nachterstedt", "Nachterstedt"], ["Wiesbaden Hbf", "Wiesbaden Hbf"], ["", ""]]) assert.equal(getippt(text), ort, text);
 });
 test("Ortssuche: Derselbe Bahnhof steht nur einmal da, gleichnamige Orte woanders bleiben", () => {
   const o = (name, zusatz, lon, lat) => ({ name, zusatz, lon, lat }), hbf = "Würzburg Hauptbahnhof";

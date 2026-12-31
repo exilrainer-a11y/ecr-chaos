@@ -67,6 +67,10 @@ body[data-blatt=mitte] #karte{bottom:calc(var(--leiste) + var(--unten) + 50% - 1
 .strecke{display:flex;border-bottom:1px solid var(--linie)}.strecke button{border:0;background:none;min-height:48px;padding:8px 0}.strecke button:first-child{flex:1;text-align:left;min-width:0}.strecke small{display:block;color:var(--leise)}.strecke .weg{width:48px;font-size:22px;color:var(--leise)}
 #neuAb{flex-direction:column;gap:0;margin:10px 0 8px}#neuFrage input{margin-top:8px}#neuAb small{font-weight:400}#neuAb:disabled{opacity:.6}
 .akku.gross{height:26px;border-radius:8px;margin:14px 0}
+/* Mikrofon in den Ortsfeldern (sprache.js, im Auto tasten.js). Der Hinweis dazu steht da, wo sonst die Vorschläge sind */
+.feld>.mikro{position:absolute;right:0;bottom:0;width:48px;height:48px;border:0;border-radius:10px;background:none;display:grid;place-items:center;color:var(--marke)}.feld>input:has(~.mikro),#oben .feld>input:has(~.mikro){padding-right:48px}
+.feld.spricht>.vorschlag{display:none}.feld.hoert>.mikro{background:var(--teuer);color:#fff;animation:lauscht 1.4s infinite}@keyframes lauscht{50%{opacity:.65}}@media(prefers-reduced-motion:reduce){.feld.hoert>.mikro{animation:none}}
+.mikroinfo{position:absolute;z-index:20;left:0;right:0;top:100%;margin:4px 0 0;padding:12px 14px;border-radius:12px;background:var(--bg);color:var(--ink);font-size:16px;box-shadow:0 6px 24px #0005}
 /* Bildschirm im Auto (nur in der Android-App, siehe bord.js): links die Liste, rechts die Karte, größere Tippflächen */
 .bord{--seite:clamp(340px,42vw,440px);--leiste:68px}.bord body{-webkit-user-select:none;user-select:none}.bord a{-webkit-user-drag:none} /* langes Drücken soll weder Text markieren noch Links ziehen, siehe bord.js */
 .bord #blatt,.bord #blatt.voll{top:0;right:auto;width:var(--seite);height:auto;border-radius:0;padding-top:0}.bord #griff,.bord #kartegross,.bord #teilen,.bord #teilText{display:none}
@@ -88,4 +92,4 @@ body[data-blatt=mitte] #karte{bottom:calc(var(--leiste) + var(--unten) + 50% - 1
 .bord #tasten .pegel{height:min(2.4vh,12px);border-radius:6px;background:var(--feld);overflow:hidden}.bord #tasten .pegel i{display:block;height:100%;width:4%;border-radius:6px;background:var(--gut);transition:width .12s}
 .bord #tasten .reihen{display:grid;grid-template-columns:repeat(11,minmax(0,1fr));gap:min(1.3vh,8px)}.bord #tasten .reihen button{height:min(10.4vh,76px);padding:0;font-size:min(5vh,28px)}.bord #tasten .reihen .los{height:auto;background:var(--marke);color:var(--aufmarke)}.bord #tasten .reihen [data-t=leer],.bord #tasten .reihen [data-t=" "],.bord #tasten .reihen .los{font-size:min(4vh,22px)}
 .bord #tasten [data-art=zahl]{grid-template-columns:repeat(4,minmax(0,1fr));width:min(100%,900px);margin:0 auto}.bord #tasten [data-art=zahl] button{height:min(17vh,96px);font-size:min(6.4vh,36px)}
-.bord .feld>.mikro{position:absolute;right:0;bottom:0;width:52px;height:48px;border:0;background:none;display:grid;place-items:center;color:var(--marke)}.bord #oben .feld>.mikro{height:52px}.bord .feld>input:has(~.mikro){padding-right:52px}
+.bord .feld>.mikro{width:52px}.bord #oben .feld>.mikro{height:52px}.bord .feld>input:has(~.mikro),.bord #oben .feld>input:has(~.mikro){padding-right:52px}

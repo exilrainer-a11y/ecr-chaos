@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Android Auto zeigt im Stand nur Apps, die sich als Spiel eintragen (appCategory) und CAR_LAUNCHER nennen. Beides braucht Android 15. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="de.buzzlaedt.app" android:versionCode="5" android:versionName="5">
+    package="de.buzzlaedt.app" android:versionCode="6" android:versionName="6">
   <uses-sdk android:minSdkVersion="35" android:targetSdkVersion="36"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
   <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
   <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
-  <!-- Für die Spracheingabe im Auto. Gefragt wird erst, wenn dort jemand auf das Mikrofon tippt -->
+  <!-- Für die Spracheingabe. Gefragt wird erst, wenn jemand auf das Mikrofon tippt -->
   <uses-permission android:name="android.permission.RECORD_AUDIO"/>
   <!-- Für die Erinnerung ans Vorheizen, während Google Maps leitet -->
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
