@@ -59,10 +59,14 @@ jobs:
         if: ${{ matrix.teil == 'hoeren' }}
         run: |
           pip install --quiet --break-system-packages piper-tts && python3 -m piper.download_voices de_DE-thorsten-medium
-          mkdir saetze; i=0
-          for satz in "Navigiere bitte nach Bad Hersfeld" "Königsplatz 5 in Kassel" "Kassel, Königsplatz 5" "Bahnhofstraße 12 in Fulda" "Würzburg Hauptbahnhof"; do
+          mkdir saetze adressen; python3 -m piper.download_voices de_DE-kerstin-low; i=0
+          for satz in "Navigiere bitte nach Bad Hersfeld" "Würzburg Hauptbahnhof"; do
             python3 -m piper -m de_DE-thorsten-medium --length-scale 1.25 -f "saetze/$i $satz.wav" -- "$satz"; i=$((i + 1))
-          done; ls -l saetze
+          done; i=0
+          for satz in "Königsplatz 5 in Kassel" "Bahnhofstraße 12 in Fulda" "Leipziger Straße 120, Kassel" "Melsungen, Am Markt 1" "Autohof Lohfelden" "Frankfurt Flughafen" "Bad Hersfeld"; do
+            python3 -m piper -m de_DE-thorsten-medium --length-scale 1.15 -f "adressen/$i $satz (Thorsten).wav" -- "$satz"
+            python3 -m piper -m de_DE-kerstin-low --length-scale 1.15 -f "adressen/$i $satz (Kerstin).wav" -- "$satz"; i=$((i + 1))
+          done; ls -l saetze adressen
       - name: Prüfen
         run: |
           timeout 120 adb wait-for-device || { tail -30 emulator.log; exit 1; }

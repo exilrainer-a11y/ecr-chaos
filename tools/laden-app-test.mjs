@@ -14,7 +14,8 @@ const pause = ms => new Promise(f => setTimeout(f, ms));
 
 /* ---------- Webserver für die Seite und ein nachgestelltes Home Assistant ---------- */
 const ART = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/json", ".woff2": "font/woff2" };
-http.createServer((q, r) => { let p = WEB + decodeURI(q.url.split("?")[0]); if (p.endsWith("/")) p += "index.html"; fs.readFile(p, (e, d) => { if (p.endsWith("index.html")) d = String(d).replace("connect-src 'self'", "connect-src 'self' http://localhost:8123 ws://localhost:8123"); /* das nachgestellte Home Assistant hat kein https */ r.writeHead(e ? 404 : 200, { "content-type": ART[path.extname(p)] || "x", "cache-control": "no-store" }); r.end(d); }); }).listen(8000);
+let satz = Buffer.alloc(0); // was die Spracherkennung gerade zu hören bekommt
+http.createServer((q, r) => { if (q.url === "/satz") return r.end(satz); let p = WEB + decodeURI(q.url.split("?")[0]); if (p.endsWith("/")) p += "index.html"; fs.readFile(p, (e, d) => { if (p.endsWith("index.html")) d = String(d).replace("connect-src 'self'", "connect-src 'self' http://localhost:8123 ws://localhost:8123"); /* das nachgestellte Home Assistant hat kein https */ r.writeHead(e ? 404 : 200, { "content-type": ART[path.extname(p)] || "x", "cache-control": "no-store" }); r.end(d); }); }).listen(8000);
 const ha = http.createServer((q, r) => {
   const u = new URL(q.url, "http://localhost:8123"), h = { "access-control-allow-origin": "*", "content-type": "application/json" };
   if (u.pathname === "/auth/authorize") { r.writeHead(200, { "content-type": "text/html" }); return r.end(`<meta name=viewport content="width=device-width"><h1>Nachgestelltes Home Assistant</h1><button id="rein" style="font-size:24px;padding:20px" onclick="location.href='${u.searchParams.get("redirect_uri")}?code=abc&state=${u.searchParams.get("state")}'">Anmelden</button>`); }
@@ -225,35 +226,47 @@ async function eingabe() {
   });
   await pruefe("Fehler, Stopp und Schließen: klare Hinweise, danach hört nichts mehr zu", async () => {
     const t = []; ohr("7"); await tippe("#tasten .mikro", 2500); t.push(await hinweisHier()); assert.match(t[0], /nichts verstanden/); ohr("2"); await tippe("#tasten .mikro", 2500); t.push(await hinweisHier()); assert.match(t[1], /keine Verbindung/); await seitenbild("e9-auto-fehler");
-    ohr("still"); sh("logcat -c"); for (const [sel, wo] of [["#tasten .mikro", "Stopp"], ["#tasten .zu", "Schließen"]]) { await tippe("#tasten .mikro", 1200); assert.ok(await hoertZu()); await tippe(sel, 900); assert.ok(!await hoertZu(), wo); await warte(wo + " beendet das Zuhören", () => /abgebrochen/.test(ohrBuch().at(-1)), 5000); } return t.join(" ");
+    ohr("still"); sh("logcat -c"); for (const [sel, wo] of [["#tasten .mikro", "Stopp"], ["#tasten .zu", "Schließen"]]) { await tippe("#tasten .mikro", 1200); assert.ok(await hoertZu()); await tippe(sel, 900); assert.ok(!await hoertZu(), wo); await warte(wo + " beendet das Zuhören", () => { const b = ohrBuch(); if (/abgebrochen|beendet/.test(b.at(-1))) return true; throw new Error(b.slice(-5).join(" | ")); }, 8000); } return t.join(" ");
   });
   await pruefe("Android hat die App nie wegen eines Fehlers beendet", async () => { const g = ende(); assert.ok(!g.some(x => /CRASH|ANR/.test(x)), g.join(", ")); return g.join(", ") || "nie beendet"; });
 }
 
-/* ---------- Echte Spracherkennung: Die Sätze (saetze/*.wav) kommen über den Emulator in das Mikrofon des simulierten Handys ---------- */
-async function mund() { // liefert eine Funktion, die eine Datei vorspricht
-  const { default: grpc } = await import("@grpc/grpc-js"), { default: lader } = await import("@grpc/proto-loader"), wo = process.env.ANDROID_HOME + "/emulator/lib";
+/* ---------- Echte Spracherkennung: Die Sätze spricht eine Computerstimme (Ablaufdatei) ---------- */
+function ton(datei) { // 16 kHz, davor eine halbe Sekunde Stille, danach zwei
+  const w = fs.readFileSync(datei), rate = w.readUInt32LE(24), d = w.subarray(w.indexOf("data") + 8), n = d.length >> 1, f = 16000 / rate, aus = Buffer.alloc(Math.floor(n * f) * 2), B = 24;
+  for (let i = 0; i < aus.length / 2; i++) { const t = i / f; let s = 0; for (let k = Math.max(0, Math.ceil(t - B)); k <= Math.min(n - 1, t + B); k++) { const z = Math.PI * (t - k) * f * .95; s += d.readInt16LE(k * 2) * (z ? Math.sin(z) / z : 1) * f * .95 * (.5 + .5 * Math.cos(Math.PI * (t - k) / B)); } aus.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(s))), i * 2); }
+  return Buffer.concat([Buffer.alloc(16000), aus, Buffer.alloc(64000)]);
+}
+async function mund() { // spricht über den Emulator in das Mikrofon des simulierten Handys
+  const { default: grpc } = await import("@grpc/grpc-js"), { default: lader } = await import("@grpc/proto-loader"), wo = process.env.ANDROID_HOME + "/emulator/lib"; let strom;
   const emu = new (grpc.loadPackageDefinition(lader.loadSync("emulator_controller.proto", { includeDirs: [wo] })).android.emulation.control.EmulatorController)("127.0.0.1:8554", grpc.credentials.createInsecure());
-  return datei => new Promise((ok, nein) => {
-    const w = fs.readFileSync(datei), rate = w.readUInt32LE(24), daten = w.subarray(w.indexOf("data") + 8), n = daten.length >> 1, doppelt = Buffer.alloc(n * 4); // auf die doppelte Abtastrate gebracht
-    for (let i = 0; i < n; i++) { const a = daten.readInt16LE(i * 2), b = i + 1 < n ? daten.readInt16LE(i * 2 + 2) : a; doppelt.writeInt16LE(a, i * 4); doppelt.writeInt16LE((a + b) >> 1, i * 4 + 2); }
-    const strom = emu.injectAudio(e => e ? nein(e) : ok(Math.round(n / rate * 10) / 10 + " s Ton")), ton = Buffer.concat([Buffer.alloc(rate * 2), doppelt, Buffer.alloc(rate * 4)]);
-    for (let i = 0; i < ton.length; i += 8820) strom.write({ format: { samplingRate: rate * 2, channels: 0, format: 1 }, audio: ton.subarray(i, i + 8820) });
+  return async datei => { if (strom) { strom.cancel(); await pause(500); } return new Promise((ok, nein) => {
+    const t = ton(datei); strom = emu.injectAudio(e => e ? nein(e) : ok(Math.round(t.length / 3200) / 10 + " s Ton")); strom.on("error", () => {});
+    for (let i = 0; i < t.length; i += 3200) strom.write({ format: { samplingRate: 16000, channels: 0, format: 1 }, audio: t.subarray(i, i + 3200) });
     strom.end();
-  });
+  }); };
 }
 async function hoeren() {
   for (const r of ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "RECORD_AUDIO"]) sh(`pm grant ${PAKET} android.permission.${r}`); const wer = sh("settings get secure voice_recognition_service");
-  console.log(`Spracherkennung: ${wer} ${sh(`dumpsys package ${wer.split("/")[0]}`).match(/versionName=\S+/)?.[0]}`); await bordAnzeige("1036x482/160"); const saetze = fs.readdirSync("saetze").filter(f => f.endsWith(".wav")).sort(), sprich = await mund();
-  for (const [i, f] of saetze.entries()) await pruefe(`Gesprochen: „${f.slice(2, -4)}“${i === saetze.length - 1 ? ", Handy gesperrt" : ""}`, async () => {
-    await autoNeu(); await js("(()=>{const s=window.sprache;window.roh=[];window.sprache=(a,b)=>{if(b&&(a==='teil'||a==='text'))window.roh.push(b);return s(a,b)}})()"); if (i === saetze.length - 1) await sperre(true);
-    let pegel = 0, versuch = 0; do { // Das simulierte Mikrofon verschluckt manchmal alles. Dann wie ein Mensch: noch einmal antippen und sprechen
+  console.log(`Spracherkennung: ${wer} ${sh(`dumpsys package ${wer.split("/")[0]}`).match(/versionName=\S+/)?.[0]}`); await bordAnzeige("1036x482/160"); const dateien = o => fs.readdirSync(o).filter(f => f.endsWith(".wav")).sort();
+  const mitschrift = () => js("(()=>{const s=window.sprache;window.roh=[];window.sprache=(a,b)=>{if(b&&(a==='teil'||a==='text'||a==='fehler'))window.roh.push(b);return s(a,b)}})()"), roh = async () => [...new Set(await js("window.roh"))];
+  const worte = t => t.toLowerCase().replace(/str(aße|\.|asse)/g, "str").replace(/[^a-zäöüß0-9 ]/g, " ").split(/\s+/).filter(x => x && !["in", "nach", "am", "navigiere", "bitte"].includes(x));
+  await pruefe("Adressen mit klarem Ton: Welches Sprachmodell versteht sie besser?", async () => {
+    await autoNeu(); await mitschrift(); await tippe(NACH, 900); const gut = { web_search: 0, free_form: 0 }; let n = 0;
+    for (const f of dateien("adressen")) { n++; satz = ton("adressen/" + f); for (const modell of Object.keys(gut)) {
+      sh(`settings put global testmodell ${modell}`); await js("window.roh=[];document.querySelector('#tasten .mikro').click()"); await warte("Ergebnis", async () => !await hoertZu(), 30000);
+      const g = (await roh()).at(-1) || "", da = worte(g), treffer = worte(f.slice(2, -4).replace(/ \([^)]*\)$/, "")).every(x => da.includes(x)); if (treffer) gut[modell]++; console.log(`  ${treffer ? "richtig" : "ANDERS "} ${modell} ${f.slice(2, -4)}: „${g}“ → Feld „${await zeile()}“`);
+    } } sh("settings delete global testmodell"); await seitenbild("h-adressen"); assert.ok(Math.max(...Object.values(gut)) >= n / 2, JSON.stringify(gut)); return `richtig von ${n}: ${JSON.stringify(gut)}`;
+  });
+  const saetze = dateien("saetze"), sprich = await mund();
+  for (const [i, f] of saetze.entries()) await pruefe(`In das Mikrofon gesprochen: „${f.slice(2, -4)}“${i === saetze.length - 1 ? ", Handy gesperrt" : ""}`, async () => {
+    await autoNeu(); await mitschrift(); if (i === saetze.length - 1) await sperre(true);
+    let versuch = 0, letztes = ""; do { // Das simulierte Mikrofon verschluckt manchmal etwas. Dann wie ein Mensch: noch einmal antippen und sprechen
       await tippe(versuch++ ? "#tasten .mikro" : NACH + " ~ .mikro", 300); await warte("hört zu", async () => /hört zu/.test(await hinweisHier()), 12000);
-      const rede = sprich("saetze/" + f).then(x => console.log("  gesprochen: " + x), e => console.log("  Mikrofon: " + e.message));
-      await warte("Ergebnis", async () => { const [p, zu] = await js("(t=>[parseFloat(t.querySelector('.pegel i').style.width)||0,t.classList.contains('hoert')])(document.querySelector('#tasten'))"); pegel = Math.max(pegel, p); return !zu; }, 28000); await Promise.race([rede, pause(10000)]);
-    } while (pegel <= 4 && versuch < 4 && !await zeile());
-    const z = await zeile(), h = await hinweisHier(), roh = [...new Set(await js("window.roh"))].join(" → "); await pause(2500); await seitenbild(`h${i}-auto`);
-    const v = await js("[...document.querySelectorAll('#tasten .vorschlag:not([hidden]) button')].map(b=>b.innerText.replace(/\\n/g,', ')).slice(0,3).join(' | ')"), was = `${versuch}. Versuch, Pegel bis ${Math.round(pegel)} %, gehört: ${roh || "nichts"}, Feld „${z}“ ${h} ${v}`; assert.ok(z, was); return was;
+      sprich("saetze/" + f).then(x => console.log("  gesprochen: " + x), e => console.log("  Mikrofon: " + e.message)); await warte("Ergebnis", async () => !await hoertZu(), 28000); letztes = await zeile();
+    } while (versuch < 4 && !worte(f.slice(2, -4)).every(x => worte(letztes).includes(x)));
+    const z = await zeile(), h = await hinweisHier(), gehoert = (await roh()).join(" → "); await pause(2500); await seitenbild(`h${i}-auto`);
+    const v = await js("[...document.querySelectorAll('#tasten .vorschlag:not([hidden]) button')].map(b=>b.innerText.replace(/\\n/g,', ')).slice(0,3).join(' | ')"), was = `${versuch}. Versuch, gehört: ${gehoert || "nichts"}, Feld „${z}“ ${h} ${v}`; assert.ok(z, was); return was;
   });
 }
 

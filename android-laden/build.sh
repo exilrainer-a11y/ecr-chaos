@@ -30,7 +30,8 @@ if [ -n "${TESTSEITE:-}" ]; then
   sed -i "s#String SEITE = \"[^\"]*\"#String SEITE = \"$TESTSEITE\"#" build/quelle/de/buzzlaedt/app/MainActivity.java
   cp test/*.java build/quelle/de/buzzlaedt/app/
   sed -i 's#^        bord = imAuto();#&\n        Testohr.vorbereiten(this);#' build/quelle/de/buzzlaedt/app/MainActivity.java
-  grep -q Testohr build/quelle/de/buzzlaedt/app/MainActivity.java
+  sed -i 's#new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)#new Testohr.Frage(this)#' build/quelle/de/buzzlaedt/app/MainActivity.java
+  [ "$(grep -c Testohr build/quelle/de/buzzlaedt/app/MainActivity.java)" = 2 ]
   sed -i -e 's#<application #<application android:usesCleartextTraffic="true" #' \
     -e 's#  </application>#    <service android:name=".Testohr" android:process=":testohr" android:exported="true"><intent-filter><action android:name="android.speech.RecognitionService"/></intent-filter></service>\n&#' build/AndroidManifest.xml
   OPTIONEN+=(--debug-mode)
