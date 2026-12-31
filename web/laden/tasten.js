@@ -7,7 +7,7 @@
 export const dazu = (text, z) => text + (/(^|[\s-])$/.test(text) ? z : z.toLowerCase());
 // So sagt jemand ein Ziel an. Die Wörter fallen erst weg, wenn danach „nach“ oder „zu“ kommt, hinter „suche“ oder „Ziel“ auch gleich der Ort. Sonst gehören sie zum Namen: „Weg zum Wasserwerk“ und „Neue Fahrt“ sind Straßen
 const HOEFLICH = /^(?:bitte|mal|doch|jetzt|ok|okay|also|hey|hallo)$/i, SUCHT = /^(?:navigiere?n?|suche?n?|finde?n?|zeige?n?|ziel|zielort|reiseziel|adresse|zieladresse)$/i, DANACH = /^(?:mich|mir|uns|ist|lautet|heißt)$/i;
-const ANSAGE = /^(?:google|buzz|nun|dann|heute|gerne?|wo|ich|wir|du|es|bin|sind|will|wollen|möchten?|würden?|würdest|muss|müssen|soll|sollen|kann|können|kannst|könntest|lasst?|fahre?n?|bringe?n?|führe?n?|leite?n?|plane?n?|berechnen?|starten?|start|gehe?n?|geht|geht'?s|route|routenplanung|navigation|strecke|fahrt|reise|ladeplan|ladestopps?|ladesäulen?|ladestationen?|schnelllader)$/i;
+const ANSAGE = /^(?:google|buzz|nun|dann|heute|gerne?|wo|wie|weit|komme?n?|ich|wir|du|es|bin|sind|will|wollen|möchten?|würden?|würdest|muss|müssen|soll|sollen|kann|können|kannst|könntest|lasst?|fahre?n?|bringe?n?|führe?n?|leite?n?|plane?n?|berechnen?|starten?|start|gehe?n?|geht|geht'?s|route|routenplanung|navigation|strecke|fahrt|reise|ladeplan|ladestopps?|ladesäulen?|ladestationen?|schnelllader)$/i;
 const DAZWISCHEN = /^(?:den|die|das|eine?n?|meine?|unsere?|neue[sn]?|nächste[sn]?|weg|auf|los)$/i, HIN = /^(?:nach|zu[mr]?|ins?|ans?|auf|bei)$/i;
 /** Macht aus dem Gesprochenen den Ort: „Plane bitte die Route nach Würzburg.“ wird zu „Würzburg“ */
 export function gesprochen(t) {
