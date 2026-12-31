@@ -66,7 +66,7 @@ export function starte({ sprache }) { // sprache: Die Android-App kann zuhören 
     return true;
   }
   function fertig() { // wie die Eingabetaste: nimmt den ersten Vorschlag, sonst schickt es das Formular ab
-    const f = feld; if (f.type !== "search") return zu(); if (!text.trim()) return; stopp(); if (frisch && !f.form) { frisch = false; schreibe(); }
+    const f = feld; if (f.type !== "search") return zu(); if (!text.trim()) return; if (hoert) { stopp(); if (frisch || !text) return; } if (frisch && !f.form) { frisch = false; schreibe(); }
     const weiter = f.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); // Kommen die Vorschläge erst noch, bleibt die Tastatur so lange offen
     if (feld === f && f.form && weiter) { zu(); f.form.requestSubmit(); }
   }
