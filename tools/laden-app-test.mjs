@@ -246,10 +246,14 @@ async function hoeren() {
   for (const r of ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "RECORD_AUDIO"]) sh(`pm grant ${PAKET} android.permission.${r}`); const wer = sh("settings get secure voice_recognition_service");
   console.log(`Spracherkennung: ${wer} ${sh(`dumpsys package ${wer.split("/")[0]}`).match(/versionName=\S+/)?.[0]}`); await bordAnzeige("1036x482/160"); const saetze = fs.readdirSync("saetze").filter(f => f.endsWith(".wav")).sort(), sprich = await mund();
   for (const [i, f] of saetze.entries()) await pruefe(`Gesprochen: „${f.slice(2, -4)}“${i === saetze.length - 1 ? ", Handy gesperrt" : ""}`, async () => {
-    await autoNeu(); if (i === saetze.length - 1) await sperre(true); await tippe(NACH + " ~ .mikro", 300); await warte("hört zu", async () => /hört zu/.test(await hinweisHier()), 12000);
-    const folge = [], t = Date.now(); let pegel = 0; sprich("saetze/" + f).then(x => console.log("  gesprochen: " + x), e => console.log("  Mikrofon: " + e.message));
-    await warte("Ergebnis", async () => { const [z, h, p, zu] = await js("(t=>[t.querySelector('.text span').textContent,t.querySelector('[role=status]').textContent,parseFloat(t.querySelector('.pegel i').style.width)||0,t.classList.contains('hoert')])(document.querySelector('#tasten'))"); pegel = Math.max(pegel, p); if (folge.at(-1)?.[1] !== z) folge.push([((Date.now() - t) / 1000).toFixed(1) + " s", z]); return !zu && (z || h); }, 28000);
-    const z = await zeile(), h = await hinweisHier(); await pause(2500); await seitenbild(`h${i}-auto`); const v = await js("[...document.querySelectorAll('#tasten .vorschlag:not([hidden]) button')].map(b=>b.innerText.replace(/\\n/g,', ')).slice(0,3).join(' | ')"); const was = `Pegel bis ${Math.round(pegel)} %, ${folge.map(x => x.join(" ")).join(" → ")}, Feld „${z}“ ${h} ${v}`; assert.ok(z, was); return was;
+    await autoNeu(); await js("(()=>{const s=window.sprache;window.roh=[];window.sprache=(a,b)=>{if(b&&(a==='teil'||a==='text'))window.roh.push(b);return s(a,b)}})()"); if (i === saetze.length - 1) await sperre(true);
+    let pegel = 0, versuch = 0; do { // Das simulierte Mikrofon verschluckt manchmal alles. Dann wie ein Mensch: noch einmal antippen und sprechen
+      await tippe(versuch++ ? "#tasten .mikro" : NACH + " ~ .mikro", 300); await warte("hört zu", async () => /hört zu/.test(await hinweisHier()), 12000);
+      const rede = sprich("saetze/" + f).then(x => console.log("  gesprochen: " + x), e => console.log("  Mikrofon: " + e.message));
+      await warte("Ergebnis", async () => { const [p, zu] = await js("(t=>[parseFloat(t.querySelector('.pegel i').style.width)||0,t.classList.contains('hoert')])(document.querySelector('#tasten'))"); pegel = Math.max(pegel, p); return !zu; }, 28000); await Promise.race([rede, pause(10000)]);
+    } while (pegel <= 4 && versuch < 4 && !await zeile());
+    const z = await zeile(), h = await hinweisHier(), roh = [...new Set(await js("window.roh"))].join(" → "); await pause(2500); await seitenbild(`h${i}-auto`);
+    const v = await js("[...document.querySelectorAll('#tasten .vorschlag:not([hidden]) button')].map(b=>b.innerText.replace(/\\n/g,', ')).slice(0,3).join(' | ')"), was = `${versuch}. Versuch, Pegel bis ${Math.round(pegel)} %, gehört: ${roh || "nichts"}, Feld „${z}“ ${h} ${v}`; assert.ok(z, was); return was;
   });
 }
 

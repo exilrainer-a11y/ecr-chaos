@@ -60,8 +60,8 @@ jobs:
         run: |
           pip install --quiet --break-system-packages piper-tts && python3 -m piper.download_voices de_DE-thorsten-medium
           mkdir saetze; i=0
-          for satz in "Würzburg Hauptbahnhof" "Navigiere bitte nach Bad Hersfeld" "Königsplatz 5 in Kassel" "Fulda"; do
-            python3 -m piper -m de_DE-thorsten-medium -f "saetze/$i $satz.wav" -- "$satz"; i=$((i + 1))
+          for satz in "Navigiere bitte nach Bad Hersfeld" "Königsplatz 5 in Kassel" "Kassel, Königsplatz 5" "Bahnhofstraße 12 in Fulda" "Würzburg Hauptbahnhof"; do
+            python3 -m piper -m de_DE-thorsten-medium --length-scale 1.25 -f "saetze/$i $satz.wav" -- "$satz"; i=$((i + 1))
           done; ls -l saetze
       - name: Prüfen
         run: |
