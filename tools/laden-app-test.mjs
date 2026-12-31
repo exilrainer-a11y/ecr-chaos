@@ -255,12 +255,15 @@ async function hoeren() {
   console.log(`Spracherkennung: ${wer} ${sh(`dumpsys package ${wer.split("/")[0]}`).match(/versionName=\S+/)?.[0]}`); await bordAnzeige("1036x482/160"); const dateien = o => fs.readdirSync(o).filter(f => f.endsWith(".wav")).sort();
   const mitschrift = () => js("(()=>{const s=window.sprache;window.roh=[];window.sprache=(a,b)=>{if(b&&(a==='teil'||a==='text'||a==='fehler'))window.roh.push(b);return s(a,b)}})()"), roh = async () => [...new Set(await js("window.roh"))];
   const worte = t => t.toLowerCase().replace(/str(aße|\.|asse)/g, "str").replace(/[^a-zäöüß0-9 ]/g, " ").split(/\s+/).filter(x => x && !["in", "nach", "am", "navigiere", "bitte"].includes(x));
-  await pruefe("Adressen mit klarem Ton: Welches Sprachmodell versteht sie besser?", async () => {
-    await autoNeu(); await mitschrift(); await tippe(NACH, 900); const gut = { web_search: 0, free_form: 0 }; let n = 0;
-    for (const f of dateien("adressen")) { n++; satz = ton("adressen/" + f); for (const modell of Object.keys(gut)) {
-      sh(`settings put global testmodell ${modell}`); await js("window.roh=[];document.querySelector('#tasten .mikro').click()"); await warte("Ergebnis", async () => !await hoertZu(), 30000);
-      const g = (await roh()).at(-1) || "", da = worte(g), treffer = worte(f.slice(2, -4).replace(/ \([^)]*\)$/, "")).every(x => da.includes(x)); if (treffer) gut[modell]++; console.log(`  ${treffer ? "richtig" : "ANDERS "} ${modell} ${f.slice(2, -4)}: „${g}“ → Feld „${await zeile()}“`);
-    } } sh("settings delete global testmodell"); await seitenbild("h-adressen"); assert.ok(Math.max(...Object.values(gut)) >= n / 2, JSON.stringify(gut)); return `richtig von ${n}: ${JSON.stringify(gut)}`;
+  await pruefe("Adressen mit klarem Ton: verstanden, und der erste Vorschlag liegt im richtigen Ort", async () => {
+    await autoNeu(); await mitschrift(); await tippe(NACH, 900); sh("settings put global testmodell web_search"); let n = 0, verstanden = 0, gefunden = 0; // free_form versteht Adressen genauso gut
+    for (const f of dateien("adressen")) {
+      n++; satz = ton("adressen/" + f); await js("window.roh=[];document.querySelector('#tasten .mikro').click()"); await warte("Ergebnis", async () => !await hoertZu(), 30000);
+      const g = (await roh()).filter(x => /\D/.test(x)).at(-1) || "", da = worte(g), gut = worte(f.slice(2, -4).replace(/ \([^)]*\)$/, "")).every(x => da.includes(x)); if (gut) verstanden++;
+      const v = await warte("Vorschlag", () => js("document.querySelector('#tasten:not(.meldet) .vorschlag:not([hidden]) button')?.innerText.replace(/\\n/g,', ')"), 8000).catch(() => "kein Vorschlag"), trifft = v.includes(f.match(/Kassel|Fulda|Melsungen|Lohfelden|Frankfurt|Hersfeld/)[0]); if (trifft) gefunden++;
+      console.log(`  ${gut ? "richtig" : "ANDERS "} ${f.slice(2, -4)}: „${g}“ → Feld „${await zeile()}“ → ${trifft ? "" : "WOANDERS: "}${v}`);
+    }
+    sh("settings delete global testmodell"); await seitenbild("h-adressen"); const was = `von ${n} verstanden ${verstanden}, richtiger Ort ${gefunden}`; assert.ok(verstanden >= n * .8 && gefunden >= n * .8, was); return was;
   });
   const saetze = dateien("saetze"), sprich = await mund();
   for (const [i, f] of saetze.entries()) await pruefe(`In das Mikrofon gesprochen: „${f.slice(2, -4)}“${i === saetze.length - 1 ? ", Handy gesperrt" : ""}`, async () => {
