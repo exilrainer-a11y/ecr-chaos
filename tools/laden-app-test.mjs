@@ -227,7 +227,10 @@ async function eingabe() {
   });
   await pruefe("Fehler, Stopp und Schließen: klare Hinweise, danach hört nichts mehr zu", async () => {
     const t = []; ohr("7"); await tippe("#tasten .mikro", 2500); t.push(await hinweisHier()); assert.match(t[0], /nichts verstanden/); ohr("2"); await tippe("#tasten .mikro", 2500); t.push(await hinweisHier()); assert.match(t[1], /keine Verbindung/); await seitenbild("e9-auto-fehler");
-    ohr("still"); sh("logcat -c"); for (const [sel, wo] of [["#tasten .mikro", "Stopp"], ["#tasten .zu", "Schließen"]]) { await tippe("#tasten .mikro", 1200); assert.ok(await hoertZu()); await tippe(sel, 900); assert.ok(!await hoertZu(), wo); await warte(wo + " beendet das Zuhören", () => { const b = ohrBuch(); if (/abgebrochen|beendet/.test(b.at(-1))) return true; throw new Error(b.slice(-5).join(" | ")); }, 8000); } return t.join(" ");
+    ohr("still"); const schluss = []; for (let runde = 0; runde < 4; runde++) for (const [sel, wo] of [["#tasten .mikro", "Stopp"], ["#tasten .zu", "Schließen"]]) {
+      if (await js("document.querySelector('#tasten').hidden")) await tippe(NACH, 700); sh("logcat -c"); await tippe("#tasten .mikro", 1200); assert.ok(await hoertZu()); await tippe(sel, 900); assert.ok(!await hoertZu(), wo);
+      schluss.push(await warte(wo + " beendet das Zuhören", () => { const b = ohrBuch(); return b.at(-1)?.match(/abgebrochen|beendet/)?.[0] || Promise.reject(new Error(b.slice(-6).join(" | ") || "kein Eintrag")); }, 8000));
+    } return t.join(" ") + " " + schluss.join(", ");
   });
   await pruefe("Android hat die App nie wegen eines Fehlers beendet", async () => { const g = ende(); assert.ok(!g.some(x => /CRASH|ANR/.test(x)), g.join(", ")); return g.join(", ") || "nie beendet"; });
 }
