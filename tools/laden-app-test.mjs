@@ -290,6 +290,8 @@ const SATZ = "Hinweis vom Ladeplan. Jetzt die Batterie vorheizen. Im Buzz auf La
 const dienst = () => { const d = sh(`dumpsys activity services ${PAKET}/.Vorheizen`); return /isForeground=true/.test(d) ? d.match(/isForeground=true[^\n]*types=(\w+)/)?.[1] || "läuft" : ""; };
 const mitteilungen = () => sh("dumpsys notification --noredact").split(/\n\s*NotificationRecord\(/).slice(1).filter(x => /pkg=de\.buzzlaedt\.app/.test(x.split("\n")[0])).map(x => ({ id: +x.match(/ id=(\d+)/)?.[1], wann: x.match(/mUpdateTimeMs=(\d+)/)?.[1], titel: x.match(/android\.title=String \((.*)\)/)?.[1], text: x.match(/android\.text=String \((.*)\)/)?.[1] })).filter(m => m.id < 100); // ohne die Klammer, mit der Android mehrere zusammenfasst
 const erinnert = () => mitteilungen().find(m => m.id === 2), vorrang = () => sh("dumpsys audio").split("\n").filter(z => /(?:request|abandon)AudioFocus\(\)/.test(z) && /buzzlaedt/.test(z)).map(z => z.trim().slice(0, 260));
+const seit = alt => { const l = vorrang(); return l.slice(l.lastIndexOf(alt.at(-1)) + 1); }; // was seitdem dazukam. Android hebt nur die letzten 50 Zeilen auf
+const tondienst = () => sh("pidof audioserver || true"), absturz = () => sh("logcat -d -b crash -v brief | grep -A24 'name: .*AudioOut' | tail -26 || true").split("\n").map(z => "      " + z.trim().slice(0, 170)).join("\n");
 const anruf = () => Math.max(0, ...[...sh("dumpsys telephony.registry").matchAll(/mCallState=(\d)/g)].map(m => +m[1])); // 1 klingelt, 2 abgehoben
 const auflegen = () => { try { adb("emu", "gsm", "cancel", "5551234"); } catch { /* gerade kein Anruf */ } };
 async function klingeln() { auflegen(); await pause(1500); adb("emu", "gsm", "call", "5551234"); await warte("es klingelt", () => anruf() === 1, 15000); }
@@ -322,8 +324,8 @@ const beiKaelte = async () => { // Außentemperatur von Hand auf −8 °C stelle
   await warte("neuer Plan", () => js("!document.querySelector('#los').disabled&&!!document.querySelector('.plan>li.heizen')"), 30000).catch(async e => { throw new Error(e.message + " " + await js("document.querySelector('#erg').innerText.slice(0,1500)")); });
 };
 async function angesagt(ms = 60000, vor = erinnert()?.wann) { // wartet auf die nächste Erinnerung und bis sie zu Ende gesprochen ist
-  const t = Date.now(), n = vorrang().length; await warte("Erinnerung", () => { const m = erinnert(); return m && m.wann !== vor; }, ms); const nach = Math.round((Date.now() - t) / 1000); assert.equal(erinnert().titel, "Hinweis vom Ladeplan"); assert.match(erinnert().text, /^Jetzt die Batterie vorheizen\. Im Buzz auf Laden/);
-  const f = await warte("zu Ende gesprochen", () => { const l = vorrang().slice(n); return l.some(z => /abandon/.test(z)) && l; }, 60000).catch(e => { throw new Error(e.message + " " + vorrang().slice(-5).join(" | ")); }); assert.ok(f.some(z => /request/.test(z) && /NAVIGATION_GUIDANCE/.test(z)), f.join(" | ")); await pause(700); return nach;
+  const t = Date.now(), n = vorrang(); await warte("Erinnerung", () => { const m = erinnert(); return m && m.wann !== vor; }, ms); const nach = Math.round((Date.now() - t) / 1000); assert.equal(erinnert().titel, "Hinweis vom Ladeplan"); assert.match(erinnert().text, /^Jetzt die Batterie vorheizen\. Im Buzz auf Laden/);
+  const f = await warte("zu Ende gesprochen", () => { const l = seit(n); return l.some(z => /abandon/.test(z)) && l; }, 60000).catch(e => { throw new Error(e.message + " " + vorrang().slice(-5).join(" | ")); }); assert.ok(f.some(z => /request/.test(z) && /NAVIGATION_GUIDANCE/.test(z)), f.join(" | ")); await pause(700); return nach;
 }
 const TONHARSCH = () => sh("dumpsys audio").split("\n").filter(z => /hardening/i.test(z) && /buzzlaedt|android\.tts/.test(z)).map(z => z.trim().slice(0, 250)); // Android 17 hat den Ton unterdrückt
 async function vorheizen() {
@@ -335,18 +337,17 @@ async function vorheizen() {
     const stand = () => js("document.querySelector('#ansageStand').textContent"); await warte("spricht", async () => /spricht jetzt/.test(await stand()), 60000).catch(async e => { throw new Error(`${e.message} ${await stand()}\n${stimme()}\n${sh("logcat -d -v time | grep -iE 'tts|TextToSpeech' | tail -30 || true").slice(0, 6000)}`); }); const t = Date.now(); await warte("fertig", async () => /Hast du es gehört/.test(await stand()), 30000).catch(async e => { throw new Error(`${e.message} ${await stand()} ${vorrang().slice(-4).join(" | ")} ${stimme()}`); });
     const s = ((Date.now() - t) / 1000).toFixed(1); await pause(700); await seitenbild("v1-handy"); return `„${frage}“, gesprochen ${s} s, ${zu()}\n    ${stimme()}`;
   });
-  if (/^anrufe/.test(process.env.TEIL)) { // vorübergehend: Geht die Verstärkung nach einem Telefonat verloren?
+  if (/^anrufe/.test(process.env.TEIL)) { // vorübergehend: Wann stürzt der Tondienst des simulierten Handys ab, und wie laut ist die Ansage danach?
+    const ohne = process.env.TEIL === "anrufe-ohne"; let weg = 0, leise = 0; // ohne: nur Google Maps und ein Anruf, die App ist gar nicht beteiligt
     for (let i = 1; i <= 8; i++) await pruefe("Anruf " + i, async () => {
-      hier = [9.4797, 51.3127]; await amHandy(mitStopps([{ ...A, m: 15000, ab: 0, bis: 60 }])); await warte("Dienst", dienst, 8000); await pause(20000);
-      await klingeln(); const vor = erinnert()?.wann, n = vorrang().length; hier = [A.lon, A.lat];
-      await warte("Mitteilung", () => { const m = erinnert(); return m && m.wann !== vor; }, 40000); await pause(2500); await abheben(); await pause(6500);
-      const zu = await horche("anruf-" + i); auflegen();
-      const wo = await warte("spricht", () => { // welche Tonspur und welcher Verstärker hängen an welchem Ausgang?
-        const z = sh("dumpsys media.audio_flinger").split("\n").filter(z => /^\s*(Output thread|- Output thread|I\/O handle|\d+ Effect Chains|\d+ effects for session|Effect ID|\d{5}\s)|^\s+(\S+\s+)?\d+\s+yes\s|TYPE fe3199be|gain|Standby/i.test(z)); return z.some(z => /\syes\s/.test(z)) && z.map(z => z.trimEnd().slice(0, 210)).join("\n      ");
-      }, 40000).catch(e => e.message);
-      await warte("danach gesprochen", () => vorrang().slice(n).some(z => /abandon/.test(z)), 60000); await pause(700); let wie; try { wie = zu(); } catch (e) { throw new Error(`${e.message}\n      ${wo}`); } return `${wie}\n      ${wo}`;
+      hier = [9.4797, 51.3127]; if (ohne) { sh("am force-stop " + PAKET); sh("am force-stop " + MAPS); await pause(1500); sh(`am start -a android.intent.action.VIEW -d '${NAVI}' -p ${MAPS}`); } else { await amHandy(mitStopps([{ ...A, m: 15000, ab: 0, bis: 60 }])); await warte("Dienst", dienst, 8000); } await pause(20000);
+      await klingeln(); const vor = erinnert()?.wann, n = vorrang(), pid = tondienst(); hier = [A.lon, A.lat]; if (ohne) await pause(9000); else await warte("Mitteilung", () => { const m = erinnert(); return m && m.wann !== vor; }, 40000);
+      await pause(2500); await abheben(); await pause(6500); const mitte = tondienst(), zu = await horche("anruf-" + i); auflegen();
+      if (ohne) await pause(16000); else { await warte("danach gesprochen", () => seit(n).some(z => /abandon/.test(z)), 90000); await pause(700); await warte("Dienst beendet", () => !dienst(), 15000); }
+      let wie; try { wie = zu(); } catch (e) { wie = e.message; } if (/zu leise/.test(wie)) leise++; const nach = tondienst(), was = nach === pid ? "Tondienst läuft durch" : `TONDIENST ABGESTÜRZT ${mitte === pid ? "beim Auflegen" : "davor"}`; if (nach !== pid) weg++;
+      return `${was}, ${wie}${nach !== pid ? "\n" + absturz() : ""}`;
     });
-    return;
+    console.log(`Summe ${process.env.TEIL}: ${weg} Abstürze, ${leise} leise`); return;
   }
   const ersterOrt = async () => { // wie lange der Dienst auf den ersten Standort wartet
     const zahl = () => Math.max(0, ...[...sh("dumpsys location").matchAll(/de\.buzzlaedt\.app[^\n]*locations = (\d+)/g)].map(m => +m[1])), n = zahl(); return async () => { const t = Date.now(); return warte("Standort", () => zahl() > n, 50000).then(() => `erster Standort nach ${((Date.now() - t) / 1000).toFixed(1)} s`, () => "kein Standort in 50 s"); };
@@ -389,10 +390,10 @@ async function vorheizen() {
   });
   await pruefe("Es klingelt, dann läuft ein Telefonat: Mitteilung sofort, gesprochen wird nach dem Auflegen", async () => {
     hier = [9.4797, 51.3127];
-    await amHandy(mitStopps([{ ...A, m: 15000, ab: 1, bis: 60 }])); await warte("Dienst", dienst, 8000); await pause(62000); await klingeln(); const vor = erinnert()?.wann, n = vorrang().length; hier = [A.lon, A.lat];
-    await warte("Mitteilung", () => { const m = erinnert(); return m && m.wann !== vor; }, 40000); await pause(4000); const klingelt = anruf() === 1, dabei = vorrang().length - n; if (klingelt) assert.equal(dabei, 0, "spricht nicht ins Klingeln");
-    await abheben(); await pause(7000); const versuche = vorrang().slice(n); assert.ok(!versuche.some(z => /abandon/.test(z)), "noch nicht gesprochen: " + versuche.join(" | ")); const zu = await horche("nach-telefonat"); assert.equal(anruf(), 2, "telefoniert noch"); auflegen();
-    await warte("danach gesprochen", () => vorrang().slice(n).some(z => /abandon/.test(z)), 60000); await pause(700); await warte("Dienst beendet", () => !dienst(), 15000); return `${klingelt ? "schweigt beim Klingeln" : "Klingeln verpasst"}, ${versuche.length} Versuche im Gespräch, ${zu()}`;
+    await amHandy(mitStopps([{ ...A, m: 15000, ab: 1, bis: 60 }])); await warte("Dienst", dienst, 8000); await pause(62000); await klingeln(); const vor = erinnert()?.wann, n = vorrang(); hier = [A.lon, A.lat];
+    await warte("Mitteilung", () => { const m = erinnert(); return m && m.wann !== vor; }, 40000); await pause(4000); const klingelt = anruf() === 1, dabei = seit(n).length; if (klingelt) assert.equal(dabei, 0, "spricht nicht ins Klingeln");
+    await abheben(); await pause(7000); const versuche = seit(n); assert.ok(!versuche.some(z => /abandon/.test(z)), "noch nicht gesprochen: " + versuche.join(" | ")); const zu = await horche("nach-telefonat"); assert.equal(anruf(), 2, "telefoniert noch"); auflegen();
+    await warte("danach gesprochen", () => seit(n).some(z => /abandon/.test(z)), 60000); await pause(700); await warte("Dienst beendet", () => !dienst(), 15000); return `${klingelt ? "schweigt beim Klingeln" : "Klingeln verpasst"}, ${versuche.length} Versuche im Gespräch, ${zu()}`;
   });
   await pruefe("Ohne Standort: Google Maps leitet trotzdem, keine Erinnerung und kein Absturz", async () => {
     hier = [9.4797, 51.3127]; sh(`am force-stop ${PAKET}`); for (const r of ["FINE", "COARSE"]) sh(`pm revoke ${PAKET} android.permission.ACCESS_${r}_LOCATION`); await pause(1000);
