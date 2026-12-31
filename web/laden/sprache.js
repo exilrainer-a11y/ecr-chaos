@@ -36,28 +36,28 @@ const FEHLER = { 1: NETZ, 2: NETZ, 4: NETZ, 11: NETZ, network: NETZ, 6: NOCHMAL,
 /** fassung: die der Android-App, im Browser 0. Zurück kommt, was die Zurück-Taste schließt. Es antwortet mit true, wenn etwas offen war */
 export function mikrofone(fassung) {
   // Die App hört ab Fassung 6 auch auf dem Handy zu (MainActivity.java). Davor und in Browsern ohne Spracherkennung bleibt das Mikrofon der Tastatur
-  const Ohr = window.SpeechRecognition || window.webkitSpeechRecognition, art = fassung > 5 ? "app" : !fassung && Ohr ? "browser" : "tastatur"; if (art === "tastatur" && !matchMedia("(pointer:coarse)").matches) return () => false;
+  const Ohr = window.SpeechRecognition || window.webkitSpeechRecognition, art = fassung > 5 ? "app" : !fassung && Ohr ? "browser" : "tastatur";
+  if (art === "tastatur" && !fassung && !matchMedia("(any-pointer:coarse)").matches) return () => false; // Am Rechner gibt es keine Tastatur mit Mikrofon. „any“, weil sich Handys mit Stift wie eine Maus melden
   const NEIN = fassung ? "Das Mikrofon ist nicht erlaubt. Das geht in den Einstellungen deines Handys: Apps, Buzz lädt Auto, Berechtigungen, Mikrofon." : "Das Mikrofon ist für diese Seite nicht erlaubt. Das geht in den Einstellungen deines Browsers.";
   const info = document.createElement("p"), app = was => { location.href = "buzzlaedt:" + was; }; info.className = "mikroinfo"; info.setAttribute("role", "status");
   let feld = null, hoert = false, bereit = false, ohr = null, vorher = "", bisher = "", uhr; // vorher: stand schon im Feld, bisher: Zwischenstand der Spracherkennung
 
-  const halte = f => { if (document.activeElement !== f) { f.inputMode = "none"; f.focus({ preventScroll: true }); } }; // Fokus ohne Tastatur. Ohne Fokus zeigt das Feld keine Vorschläge
   function zeige(f) { // Der Hinweis steht da, wo sonst die Vorschläge sind
-    feld = f; f.parentElement.append(info); f.parentElement.classList.add("spricht"); f.parentElement.classList.toggle("hoert", hoert); const war = document.activeElement;
-    if (!hoert) { f.blur(); f.inputMode = ""; f.focus({ preventScroll: true }); }
-    else if (war.matches("input,textarea") && war.inputMode !== "none") { war.blur(); setTimeout(() => { if (feld === f) halte(f); }, 150); } // Eine offene Tastatur geht nur zu, wenn eine Weile nichts den Fokus hat
-    else halte(f);
+    feld = f; f.parentElement.append(info); f.parentElement.classList.add("spricht"); f.parentElement.classList.toggle("hoert", hoert);
+    const war = document.activeElement; if (war.matches("input,textarea")) war.blur(); // Beim Zuhören hat kein Feld den Fokus. Sonst bleibt die Tastatur offen oder geht nach der Frage von Android von selbst auf
+    if (!hoert) { f.inputMode = ""; f.focus({ preventScroll: true }); }
     info.scrollIntoView({ block: "nearest" });
   }
   function weg() { feld?.parentElement.classList.remove("spricht", "hoert"); info.remove(); feld = null; }
   const laengstens = (sek, t) => { clearTimeout(uhr); uhr = setTimeout(() => { still(); ende("", t); }, sek * 1000); };
   function still() { if (art === "app") app("still"); const o = ohr; ohr = null; o?.abort(); }
-  function ende(satz, sonst) { // Am Ende kommt manchmal nichts oder ein Fehler, obwohl der Zwischenstand stimmt. Dann zählt der
+  function ende(satz, sonst, weiter = true) { // Am Ende kommt manchmal nichts oder ein Fehler, obwohl der Zwischenstand stimmt. Dann zählt der
     const f = feld, ort = gesprochen(satz || bisher); hoert = bereit = false; clearTimeout(uhr); f.parentElement.classList.remove("hoert"); f.value = ort || vorher;
     if (!ort && sonst) { info.textContent = sonst; return info.scrollIntoView({ block: "nearest" }); }
-    weg(); if (ort) { halte(f); f.dispatchEvent(new Event("input", { bubbles: true })); } // als hätte es jemand getippt, dann kommen die Vorschläge
+    weg(); if (!ort || !weiter) return;
+    f.inputMode = "none"; f.focus({ preventScroll: true }); f.dispatchEvent(new Event("input", { bubbles: true })); // als hätte es jemand getippt, dann kommen die Vorschläge. Nur die Tastatur bleibt zu
   }
-  function stopp() { if (!feld) return false; if (hoert) { still(); ende(); } else weg(); return true; } // Was schon verstanden ist, bleibt stehen
+  function stopp(weiter = false) { if (!feld) return false; if (hoert) { still(); ende("", "", weiter); } else weg(); return true; } // Was schon verstanden ist, bleibt stehen
   function melde(was, wert = "") {
     if (!hoert) { if (was === "bereit") still(); return; }
     if (was === "frage") { info.textContent = fassung ? "Dein Handy fragt nach dem Mikrofon. Tippe auf „Bei Nutzung der App“." : "Dein Browser fragt nach dem Mikrofon. Erlaube es."; laengstens(120, NEIN); }
@@ -80,8 +80,8 @@ export function mikrofone(fassung) {
   }
   new MutationObserver(neu).observe(document.querySelector("#inhalt"), { childList: true }); neu();
   addEventListener("pointerdown", e => { if (e.target.matches?.(".feld > input[type=search]")) e.target.inputMode = ""; }, true); // Ein Tipp in das Feld öffnet wieder die Tastatur
-  addEventListener("mousedown", e => { if (e.target.closest?.(".feld > .mikro")) e.preventDefault(); }); // Das Feld behält den Fokus, sonst gehen die Vorschläge gleich wieder zu
-  document.addEventListener("click", e => { const m = e.target.closest?.(".feld > .mikro"), f = m?.parentElement.querySelector("input"); if (m && !(hoert && f === feld)) hoere(f); else stopp(); });
+  addEventListener("mousedown", e => { if (e.target.closest?.(".feld > .mikro")) e.preventDefault(); }); // Der Knopf nimmt dem Feld nicht den Fokus. Darum kümmert sich zeige()
+  document.addEventListener("click", e => { const m = e.target.closest?.(".feld > .mikro"), f = m?.parentElement.querySelector("input"); if (m && !(hoert && f === feld)) hoere(f); else stopp(!!m); });
   document.addEventListener("input", e => { if (e.target !== feld || !e.isTrusted) return; if (hoert) { still(); hoert = bereit = false; clearTimeout(uhr); } weg(); }); // Wer tippt, will nicht mehr sprechen
   document.addEventListener("visibilitychange", () => { if (document.hidden && bereit) stopp(); }); // Die App hört dann auch nicht mehr zu
   if (art === "app") window.sprache = melde; return () => { const f = feld; if (stopp()) f.blur(); return !!f; };

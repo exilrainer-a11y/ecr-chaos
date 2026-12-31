@@ -261,8 +261,14 @@ async function handy() {
     sh(`pm revoke ${PAKET} android.permission.RECORD_AUDIO`); sh(`pm clear-permission-flags ${PAKET} android.permission.RECORD_AUDIO user-set user-fixed`); ohr("plane die Route nach Würzburg Hauptbahnhof"); let m = "";
     await amHandy(async () => { await testohr(); await tippe("[data-seite=route]"); bild("p1-route"); await tippe(NACH + " ~ .mikro", 500); await frage(nein); m = await warte("Absage", async () => /nicht erlaubt/.test(await meldung()) && meldung(), 8000); assert.ok(!await lauscht()); bild("p2-abgelehnt"); }); return m;
   });
+  await pruefe("Nach der Erlaubnis bleibt die Tastatur zu, auch beim dritten Mal", async () => {
+    ohr("still"); const t = []; for (let v = 1; v <= 3; v++) {
+      sh(`pm revoke ${PAKET} android.permission.RECORD_AUDIO`); sh(`pm clear-permission-flags ${PAKET} android.permission.RECORD_AUDIO user-set user-fixed`);
+      await amHandy(async () => { await testohr(); await tippe("[data-seite=route]"); await tippe(NACH + " ~ .mikro", 300); await frage("permission_allow_foreground_only_button"); await warte("Zuhören", async () => /höre zu/.test(await meldung()), 10000); await pause(2500); t.push(systemtastatur().length); await tippe(NACH + " ~ .mikro", 500); });
+    } sh(`pm revoke ${PAKET} android.permission.RECORD_AUDIO`); sh(`pm clear-permission-flags ${PAKET} android.permission.RECORD_AUDIO user-set user-fixed`); assert.deepEqual(t, [0, 0, 0]); return "dreimal gefragt, dreimal zu";
+  });
   await pruefe("Auf dem Handy erlaubt: hört ohne Tastatur zu, der Satz wird zum Ort. Ein Tipp in das Feld öffnet die Tastatur wieder", async () => {
-    let was = ""; await amHandy(async () => {
+    ohr("plane die Route nach Würzburg Hauptbahnhof"); let was = ""; await amHandy(async () => {
       await testohr(); await tippe("[data-seite=route]"); await tippe(NACH + " ~ .mikro", 300); await frage("permission_allow_foreground_only_button"); const teil = await warte("Zwischenstand", async () => /plane/.test(await ziel()) && ziel(), 10000); assert.match(await meldung(), /höre zu/); assert.deepEqual(systemtastatur(), []); bild("p3-hoert");
       await warte("Ergebnis", async () => await ziel() === "Würzburg Hauptbahnhof" && !await lauscht(), 8000); const v = await amFeld(NACH, "/Würzburg/"); await pause(800); assert.ok(await js(`!!document.querySelector('${NACH} ~ .vorschlag:not([hidden])')`), "Vorschläge bleiben stehen"); assert.deepEqual(systemtastatur(), []); bild("p4-verstanden");
       await tippe(NACH + " ~ .vorschlag button", 500); assert.match(await ziel(), /Würzburg/); await tippe(NACH, 2500); assert.equal(systemtastatur().length, 1, "Tastatur"); bild("p5-tastatur"); sh("input -d 0 keyevent 4"); await pause(1000); was = `Zwischenstand „${teil}“, ${v.slice(0, 80)}`;
