@@ -69,7 +69,7 @@ jobs:
           for satz in "Navigiere bitte nach Bad Hersfeld" "Würzburg Hauptbahnhof"; do
             python3 -m piper -m de_DE-thorsten-medium --length-scale 1.25 -f "saetze/$i $satz.wav" -- "$satz"; i=$((i + 1))
           done; i=0
-          for satz in "Königsplatz 5 in Kassel" "Bahnhofstraße 12 in Fulda" "Leipziger Straße 120, Kassel" "Melsungen, Am Markt 1" "Autohof Lohfelden" "Frankfurt Flughafen" "Bad Hersfeld"; do
+          for satz in "Königsplatz 5 in Kassel" "Bahnhofstraße 12 in Fulda" "Leipziger Straße 120, Kassel" "Melsungen, Am Markt 1" "Autohof Lohfelden" "Frankfurt Flughafen" "Bad Hersfeld" "Plane die Route nach Erfurt" "Wir fahren zum Bahnhof in Fulda" "Zum Flughafen Frankfurt"; do
             python3 -m piper -m de_DE-thorsten-medium --length-scale 1.15 -f "adressen/$i $satz (Thorsten).wav" -- "$satz"
             python3 -m piper -m de_DE-kerstin-low --length-scale 1.15 -f "adressen/$i $satz (Kerstin).wav" -- "$satz"; i=$((i + 1))
           done; ls -l saetze adressen

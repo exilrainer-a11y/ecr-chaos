@@ -270,7 +270,7 @@ async function hoeren() {
     for (const f of dateien("adressen")) {
       n++; satz = ton("adressen/" + f); await js("window.roh=[];document.querySelector('#tasten .mikro').click()"); await warte("Ergebnis", async () => !await hoertZu(), 30000);
       const g = (await roh()).filter(x => /\D/.test(x)).at(-1) || "", da = worte(g), gut = worte(f.slice(2, -4).replace(/ \([^)]*\)$/, "")).every(x => da.includes(x)); if (gut) verstanden++;
-      const v = await warte("Vorschlag", () => js("document.querySelector('#tasten:not(.meldet) .vorschlag:not([hidden]) button')?.innerText.replace(/\\n/g,', ')"), 8000).catch(() => "kein Vorschlag"), trifft = v.includes(f.match(/Kassel|Fulda|Melsungen|Lohfelden|Frankfurt|Hersfeld/)[0]); if (trifft) gefunden++;
+      const v = await warte("Vorschlag", () => js("document.querySelector('#tasten:not(.meldet) .vorschlag:not([hidden]) button')?.innerText.replace(/\\n/g,', ')"), 8000).catch(() => "kein Vorschlag"), trifft = v.includes(f.match(/Kassel|Fulda|Melsungen|Lohfelden|Frankfurt|Hersfeld|Erfurt/)[0]); if (trifft) gefunden++;
       console.log(`  ${gut ? "richtig" : "ANDERS "} ${f.slice(2, -4)}: „${g}“ → Feld „${await zeile()}“ → ${trifft ? "" : "WOANDERS: "}${v}`);
     }
     sh("settings delete global testmodell"); await seitenbild("h-adressen"); const was = `von ${n} verstanden ${verstanden}, richtiger Ort ${gefunden}`; assert.ok(verstanden >= n * .8 && gefunden >= n * .8, was); return was;
@@ -379,13 +379,17 @@ async function vorheizen() {
     const weg = await warte("Knopf Beenden", async () => { const z = await drueckeAufHandy(/^Beenden$/); if (z) return z; const k = knoepfe().find(q => /Erinnerung ans Vorheizen/.test(q.text)); if (k) sh(`input swipe ${k.x} ${k.y} ${k.x} ${k.y + 400} 500`); await pause(1200); }, 25000).catch(e => { bild("v7-mitteilung"); throw new Error(e.message + " " + knoepfe().map(q => q.text).join(" | ")); }); await warte("Dienst beendet", () => !dienst(), 8000); sh("cmd statusbar collapse"); return weg;
   });
   await pruefe("Es klingelt, dann läuft ein Telefonat: Mitteilung sofort, gesprochen wird nach dem Auflegen", async () => {
-    for (let v = 1; ; v++) { // Beim Auflegen stürzt im simulierten Handy manchmal der Tondienst von Android ab, auch ganz ohne die App. Dann fehlt danach die Verstärkung
-      hier = [9.4797, 51.3127]; const lebt = tondienst();
-      await amHandy(mitStopps([{ ...A, m: 15000, ab: 1, bis: 60 }])); await warte("Dienst", dienst, 8000); await pause(62000); await klingeln(); const vor = erinnert()?.wann, n = vorrang(); hier = [A.lon, A.lat];
-      await warte("Mitteilung", () => { const m = erinnert(); return m && m.wann !== vor; }, 40000); await pause(4000); const klingelt = anruf() === 1, dabei = seit(n).length; if (klingelt) assert.equal(dabei, 0, "spricht nicht ins Klingeln");
-      await abheben(); await pause(7000); const versuche = seit(n); assert.ok(!versuche.some(z => /abandon/.test(z)), "noch nicht gesprochen: " + versuche.join(" | ")); const zu = await horche("nach-telefonat"); assert.equal(anruf(), 2, "telefoniert noch"); auflegen();
-      await warte("danach gesprochen", () => seit(n).some(z => /abandon/.test(z)), 60000); await pause(700); await warte("Dienst beendet", () => !dienst(), 15000);
-      try { return `${klingelt ? "schweigt beim Klingeln" : "Klingeln verpasst"}, ${versuche.length} Versuche im Gespräch, ${zu()}`; } catch (e) { if (tondienst() === lebt || v === 3) throw e; console.log(`  Versuch ${v}, Tondienst abgestürzt: ${e.message}`); }
+    for (let v = 1; ; v++) { // Beim Auflegen stürzt im simulierten Handy manchmal der Tondienst von Android ab, und manchmal verliert es den Anruf beim Annehmen. Beides kommt auch ganz ohne die App vor
+      const lebt = tondienst(); try {
+        hier = [9.4797, 51.3127]; await amHandy(mitStopps([{ ...A, m: 15000, ab: 1, bis: 60 }])); await warte("Dienst", dienst, 8000); await pause(62000); await klingeln(); const vor = erinnert()?.wann, n = vorrang(); hier = [A.lon, A.lat];
+        await warte("Mitteilung", () => { const m = erinnert(); return m && m.wann !== vor; }, 40000); await pause(4000); const klingelt = anruf() === 1, dabei = seit(n).length; if (klingelt) assert.equal(dabei, 0, "spricht nicht ins Klingeln");
+        await abheben(); await pause(7000); const versuche = seit(n); assert.ok(!versuche.some(z => /abandon/.test(z)), "noch nicht gesprochen: " + versuche.join(" | ")); const zu = await horche("nach-telefonat"); assert.equal(anruf(), 2, "telefoniert noch"); auflegen();
+        await warte("danach gesprochen", () => seit(n).some(z => /abandon/.test(z)), 60000); await pause(700); await warte("Dienst beendet", () => !dienst(), 15000);
+        return `${klingelt ? "schweigt beim Klingeln" : "Klingeln verpasst"}, ${versuche.length} Versuche im Gespräch, ${zu()}`;
+      } catch (e) {
+        if (v === 3 || tondienst() === lebt && !/^nicht abgehoben.*MISSED/.test(e.message)) throw e;
+        console.log(`  Versuch ${v}, das simulierte Telefon war gestört: ${e.message.slice(0, 200)}`); auflegen(); await warte("Dienst beendet", () => !dienst(), 60000).catch(() => {}); await pause(2000);
+      }
     }
   });
 
