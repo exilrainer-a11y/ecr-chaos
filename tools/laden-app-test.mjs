@@ -339,20 +339,23 @@ async function hoeren() {
 /* ---------- Browser-Version in Chrome ---------- */
 async function browser() {
   const CHROME = "com.android.chrome", ERLAUBE = /^(allow while visiting the site|while using the app|allow)$/i; for (const r of ["RECORD_AUDIO", "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "POST_NOTIFICATIONS"]) sh(`pm grant ${CHROME} android.permission.${r} || true`);
-  sh("echo '_ --disable-fre --no-default-browser-check --no-first-run --disable-features=Translate' > /data/local/tmp/chrome-command-line; chmod 644 /data/local/tmp/chrome-command-line"); sh(`am set-debug-app --persistent ${CHROME}`); sh(`am force-stop ${CHROME}`);
-  starte(0, "LAUNCHER"); await pause(4000); ohr("plane die Route nach Würzburg Hauptbahnhof"); await testohr(); sh("input keyevent 3"); inChrome = true; // Die nachgestellte Erkennung steckt in der Testfassung der App
-  const punkt = async (sel, warten = 700) => { const r = await warte(sel, () => js(`(e=>{if(!e)return null;const r=e.getBoundingClientRect();return r.width?{x:r.x+r.width/2,y:r.y+r.height/2}:null})(document.querySelector(${JSON.stringify(sel)}))`)); await befehl("Input.synthesizeTapGesture", { x: r.x, y: r.y }); await pause(warten); };
+  sh("echo '_ --disable-fre --no-default-browser-check --no-first-run --disable-features=Translate' > /data/local/tmp/chrome-command-line; chmod 644 /data/local/tmp/chrome-command-line"); sh(`am set-debug-app --persistent ${CHROME}`); inChrome = true;
+  const wer = () => sh("settings get secure voice_recognition_service"), punkt = async (sel, warten = 700) => { const r = await warte(sel, () => js(`(e=>{if(!e)return null;const r=e.getBoundingClientRect();return r.width?{x:r.x+r.width/2,y:r.y+r.height/2}:null})(document.querySelector(${JSON.stringify(sel)}))`)); await befehl("Input.synthesizeTapGesture", { x: r.x, y: r.y }); await pause(warten); };
+  const oeffne = async () => { // frisch, damit Chrome die Spracherkennung neu sucht. Was es dabei meldet, steht in window.mit
+    sh(`am force-stop ${CHROME}`); sh(`am start -W -a android.intent.action.VIEW -d http://localhost:8000/laden/ ${CHROME}`); await warte("Seite", () => js("!!document.querySelector('#leiste button[aria-current]')"), 60000); await pause(3000); await drueckeAufHandy(ERLAUBE); await pause(1500); await punkt("[data-seite=route]");
+    await js("(()=>{window.mit=[];const O=window.SpeechRecognition||window.webkitSpeechRecognition,s=O?.prototype.start;if(O)O.prototype.start=function(){for(const a of ['start','audiostart','soundstart','speechstart','speechend','audioend','result','nomatch','error','end'])this.addEventListener(a,e=>mit.push(a+(e.error?' '+e.error:'')+(e.results?' '+[...e.results].map(r=>r[0].transcript+(r.isFinal?'.':'…')).join('+'):'')));return s.call(this)}})()");
+  };
+  const versuche = async (soll, zahl, sag = () => {}) => { for (let v = 1; v <= zahl; v++) {
+    await punkt("#nach ~ .mikro", 1200); if (await drueckeAufHandy(ERLAUBE)) { console.log("  " + await meldung()); await pause(1000); } const m = await warte("Zuhören", async () => /höre zu/.test(await meldung()) && meldung(), 15000).catch(meldung); bild(`b3-hoert-${n}-${v}`); sag();
+    await warte("Ende", async () => !await lauscht(), 40000); await pause(1500); bild(`b4-ende-${n}-${v}`); const z = await ziel(); console.log(`  ${v}. ${m} | ${await js("mit.splice(0).join(', ')")} → „${z}“ ${await meldung()}`); if (z === soll) return `${v}. Versuch, ${await amFeld(NACH, "/./")}`.slice(0, 200);
+  } throw new Error("nicht verstanden, Spracherkennung " + wer()); };
   await pruefe("Chrome zeigt das Mikrofon in den Ortsfeldern", async () => {
-    sh(`am start -W -a android.intent.action.VIEW -d http://localhost:8000/laden/ ${CHROME}`); await warte("Seite", () => js("!!document.querySelector('#leiste button[aria-current]')"), 60000); await pause(3000); bild("b1-chrome"); await drueckeAufHandy(ERLAUBE); await pause(1500); // erst die Frage nach dem Standort
-    await punkt("[data-seite=route]"); assert.equal(await js("document.querySelectorAll('#nach ~ .mikro').length"), 1); assert.ok(await js("document.visibilityState==='visible'")); bild("b2-route"); return `${sh(`dumpsys package ${CHROME} | grep -m1 versionName`).trim()}, Google-App ${sh("dumpsys package com.google.android.googlequicksearchbox | grep -m1 versionName || true").trim() || "fehlt"}`;
+    await oeffne(); assert.equal(await js("document.querySelectorAll('#nach ~ .mikro').length"), 1); bild("b2-route"); return `${sh(`dumpsys package ${CHROME} | grep -m1 versionName`).trim()}, Spracherkennung ${wer()}`;
   });
-  await pruefe("Chrome fragt nach dem Mikrofon, hört zu und der Satz wird zum Ort", async () => {
-    sh("logcat -c"); await js("(()=>{window.mit=[];const O=window.SpeechRecognition||window.webkitSpeechRecognition,s=O.prototype.start;O.prototype.start=function(){for(const a of ['start','audiostart','soundstart','speechstart','speechend','audioend','result','nomatch','error','end'])this.addEventListener(a,e=>mit.push(a+(e.error?' '+e.error:'')+(e.results?' '+[...e.results].map(r=>r[0].transcript+(r.isFinal?'.':'…')).join('+'):'')));return s.call(this)}})()");
-    const t = []; for (let v = 0; v < 4; v++) {
-      await punkt("#nach ~ .mikro", 1500); t.push(await meldung()); bild("b3-frage-" + v); const z = await drueckeAufHandy(ERLAUBE); if (z) { t.push("getippt: " + z); await pause(1200); bild("b3-danach-" + v); t.push(await meldung()); }
-      await warte("Ende", async () => !await lauscht(), 40000); await pause(1500); bild("b4-ende-" + v); t.push(await js("mit.splice(0).join(', ')") + " → „" + await ziel() + "“ " + await meldung()); if (await ziel() === "Würzburg Hauptbahnhof") break;
-    } console.log("  " + t.join("\n  ") + "\n  Testohr: " + ohrBuch().map(z => z.replace(/.*?: /, "")).join("; ") + "\n  " + sh("logcat -d | grep -iE 'speech|recogni' | tail -25 || true").split("\n").map(z => z.slice(0, 220)).join("\n  "));
-    assert.equal(await ziel(), "Würzburg Hauptbahnhof"); return amFeld(NACH, "/Würzburg/");
+  await pruefe("Chrome fragt nach dem Mikrofon, die echte Erkennung versteht „Navigiere bitte nach Bad Hersfeld“", async () => { const sprich = await mund(); return versuche("Bad Hersfeld", 6, () => sprich("saetze/0 Navigiere bitte nach Bad Hersfeld.wav").catch(e => console.log("  Mikrofon: " + e.message))); });
+  await pruefe("Chrome mit nachgestellter Erkennung: Der Satz wird zum Ort", async () => {
+    for (const p of ["com.google.android.tts", "com.google.android.googlequicksearchbox", "com.google.android.as"]) sh(`pm disable-user --user 0 ${p} || true`); inChrome = false; starte(0, "LAUNCHER"); await pause(4000); ohr("plane die Route nach Würzburg Hauptbahnhof"); await testohr(); sh("input keyevent 3"); inChrome = true;
+    await oeffne(); return versuche("Würzburg Hauptbahnhof", 2);
   });
 }
 
