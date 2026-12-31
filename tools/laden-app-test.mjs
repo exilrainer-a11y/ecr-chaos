@@ -337,16 +337,16 @@ async function vorheizen() {
     await setze("m.auto=Object.assign(m.auto||{},{soc:62});m.strecken=[{von:{name:'Mein Standort',ich:true},nach:{name:'Würzburg',zusatz:'Bayern',lat:49.7939,lon:9.9333}}];m.plan={reserve:10,ziel:25,maxSoc:80,aufschlag:10,modus:10,minKw:100,heizen:2}"); await pause(2500);
     await tippe("[data-seite=route]"); await planImAuto(".strecke button"); await beiKaelte(); const plan = await js("document.querySelector('.plan>li.heizen').innerText.replace(/\\s*\\n\\s*/g,' | ')"), stopps = await anhang(); assert.match(plan, /Gleich beim Losfahren/); await seitenbild("v2-handy-plan");
     const vor = erinnert()?.wann, orte = await ersterOrt(); await tippe(ROUTE, 300); await warte("Google Maps offen", () => oben(0).startsWith(MAPS), 20000); assert.ok(dienst(), "läuft mit"); const da = await orte(); await warte("Knopf Start", () => drueckeAufHandy(/^Start( driving)?( navigation)?$/i), 40000);
-    await warte("Google Maps leitet", fuehrt, 40000).catch(e => { throw new Error(e.message + " " + knoepfe().map(k => k.text).slice(0, 40).join(" | ")); }); await pause(25000); assert.equal(erinnert()?.wann, vor, "steht noch, keine Erinnerung");
+    await warte("Google Maps leitet", async () => { if (fuehrt()) return true; await drueckeAufHandy(EINMAL); await pause(1500); }, 60000).catch(e => { throw new Error(e.message + " " + knoepfe().map(k => k.text).slice(0, 40).join(" | ")); }); await pause(25000); assert.equal(erinnert()?.wann, vor, "steht noch, keine Erinnerung");
     const zu = await horche("losfahren"); hier = [9.4797, 51.3075]; const nach = await angesagt(40000, vor); bild("v2-losfahren"); if (stopps.length < 2) await warte("Dienst beendet", () => !dienst(), 15000);
-    hier = [9.4797, 51.3127]; sh("am force-stop " + PAKET); sh("am force-stop " + MAPS); return `${da}, ${nach} s nach der Abfahrt, ${zu()} | ${plan} | ${JSON.stringify(stopps)}`;
+    return `${da}, ${nach} s nach der Abfahrt, ${zu()} | ${plan} | ${JSON.stringify(stopps)}`;
   });
   await pruefe("Ladeplan im Auto bei Kälte: Vorheizen steht im Plan und hängt am Link, die Vorhersage kommt an", async () => {
-    sh("input keyevent 3"); starte(await bordAnzeige("1036x482/160"), "CAR_LAUNCHER"); await warte("Auto-Ansicht", () => js("window.BORD&&!!document.querySelector('#leiste button[aria-current]')"));
+    hier = [9.4797, 51.3127]; sh("am force-stop " + PAKET); sh("am force-stop " + MAPS); assert.ok(!dienst(), "die Erinnerung von vorhin ist aus"); sh("input keyevent 3"); starte(await bordAnzeige("1036x482/160"), "CAR_LAUNCHER"); await warte("Auto-Ansicht", () => js("window.BORD&&!!document.querySelector('#leiste button[aria-current]')"));
     await tippe("[data-seite=route]"); await planImAuto(".strecke button");
     const luft = await js("document.querySelector('#luftwert').textContent+', '+document.querySelector('#luftText').textContent"); assert.match(luft, /Vorhersage für unterwegs von Open-Meteo/);
     await beiKaelte();
-    const li = await js("document.querySelector('.plan>li.heizen').innerText.replace(/\\s*\\n\\s*/g,' | ')"), stopps = await anhang(); await tippe(".plan>li.heizen", 300); await seitenbild("v2-auto-plan"); return `${luft} | ${li} | ${JSON.stringify(stopps)}`;
+    const li = await js("document.querySelector('.plan>li.heizen').innerText.replace(/\\s*\\n\\s*/g,' | ')"), stopps = await anhang(); await tippe(".plan>li.heizen", 300); await pause(9500); await seitenbild("v2-auto-plan"); return `${luft} | ${li} | ${JSON.stringify(stopps)}`;
   });
   await pruefe("„Ansage testen“ im Auto: spricht ohne Frage", async () => {
     await tippe("[data-seite=auto]"); const zu = await horche("test-auto"); await tippe("#ansage", 300); await warte("fertig", () => js("/Hast du es gehört/.test(document.querySelector('#ansageStand').textContent)"), 45000); assert.ok(!/GrantPermissions/.test(oben(0))); assert.ok(imAuto()); await pause(700); await seitenbild("v3-auto-ansage"); return zu();
@@ -371,7 +371,7 @@ async function vorheizen() {
     const anruf = () => Math.max(0, ...[...sh("dumpsys telephony.registry").matchAll(/mCallState=(\d)/g)].map(m => +m[1])); // 1 klingelt, 2 abgehoben
     await amHandy(mitStopps([{ ...A, m: 15000, ab: 1, bis: 60 }])); await warte("Dienst", dienst, 8000); await pause(62000); adb("emu", "gsm", "call", "5551234"); await warte("es klingelt", () => anruf() === 1, 15000); const vor = erinnert()?.wann, n = vorrang().length; hier = [A.lon, A.lat];
     await warte("Mitteilung", () => { const m = erinnert(); return m && m.wann !== vor; }, 40000); await pause(4000); const klingelt = anruf() === 1, dabei = vorrang().length - n; if (klingelt) assert.equal(dabei, 0, "spricht nicht ins Klingeln");
-    for (const taste of [5, 79, 5]) if (anruf() === 1) { sh("input keyevent " + taste); await pause(2500); } assert.equal(anruf(), 2, "abgehoben"); await pause(7000); const versuche = vorrang().slice(n); assert.ok(!versuche.some(z => /abandon/.test(z)), "noch nicht gesprochen: " + versuche.join(" | ")); const zu = await horche("nach-telefonat"); assert.equal(anruf(), 2, "telefoniert noch"); adb("emu", "gsm", "cancel", "5551234");
+    sh("input keyevent 5"); await warte("abgehoben", () => anruf() === 2, 15000); await pause(7000); const versuche = vorrang().slice(n); assert.ok(!versuche.some(z => /abandon/.test(z)), "noch nicht gesprochen: " + versuche.join(" | ")); const zu = await horche("nach-telefonat"); assert.equal(anruf(), 2, "telefoniert noch"); adb("emu", "gsm", "cancel", "5551234");
     await warte("danach gesprochen", () => vorrang().slice(n).some(z => /abandon/.test(z)), 60000); await pause(700); await warte("Dienst beendet", () => !dienst(), 15000); return `${klingelt ? "schweigt beim Klingeln" : "Klingeln verpasst"}, ${versuche.length} Versuche im Gespräch, ${zu()}`;
   });
   await pruefe("Ohne Standort: Google Maps leitet trotzdem, keine Erinnerung und kein Absturz", async () => {

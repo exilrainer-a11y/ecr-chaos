@@ -326,7 +326,7 @@ function batterieBei(ab) { // bei der Abfahrt: Seit der letzten Meldung des Auto
 // Vorhersage beim Losfahren, nach einer und nach zwei Stunden (Open-Meteo). Die Orte gehen nur auf rund 10 km genau hinaus. Ohne Antwort geht es ohne sie weiter
 async function wetter(ab) {
   const min = R.r.duration / 60, wann = [0, 60, 120].map(x => Math.min(x, min)), orte = wann.map(x => K.punktBei(R.voll, R.cumVoll, x / min * R.laenge)), tage = Math.max(1, Math.ceil((ab - Date.now()) / 864e5) + 2); if (tage > 16) return {};
-  const d = await hole(`https://api.open-meteo.com/v1/forecast?latitude=${orte.map(o => o[1].toFixed(1))}&longitude=${orte.map(o => o[0].toFixed(1))}&hourly=temperature_2m&timeformat=unixtime&past_days=1&forecast_days=${tage}`, {}, 6000);
+  const d = await hole(`https://api.open-meteo.com/v1/forecast?latitude=${orte.map(o => o[1].toFixed(1))}&longitude=${orte.map(o => o[0].toFixed(1))}&hourly=temperature_2m&timeformat=unixtime&past_days=1&forecast_days=${tage}`, {}, 5000);
   const t = d.map((x, i) => K.tempMittel(x.hourly, +ab + wann[i] * 6e4)); return t.includes(null) ? {} : { luft: t.reduce((a, x) => a + x, 0) / t.length, start: d[0].hourly };
 }
 const grad = t => String(Math.round(t)).replace("-", "−") + "\u00a0°C";
@@ -455,7 +455,7 @@ async function rechne(springen = true, unterwegs = false, halten = false) { // h
       Object.assign(R, { key, r, voll, kaesten: kaesten.map(k => [k[0] - maxWeg / 60 - .01, k[1] - maxWeg / 111 - .005, k[2] + maxWeg / 60 + .01, k[3] + maxWeg / 111 + .005]), laenge, cumVoll: K.kumuliert(voll, laenge), sts: K.verorte(K.stationen(einmal), pts, cum).filter(s => s.dc >= M.plan.minKw && s.off <= maxWeg) });
     }
     sag("Freie Ladepunkte werden abgefragt …"); const start = R.ab || new Date(), wetterKey = [key, Math.floor(start / 36e5)].join();
-    const vorhersage = heizt() && (R.wetter?.key !== wetterKey || !R.wetter.start && Date.now() - R.wetter.um > 6e4) ? wetter(start).catch(() => ({})) : null; // nach einem Fehlschlag frühestens in einer Minute wieder
+    const vorhersage = heizt() && (R.wetter?.key !== wetterKey || !R.wetter.start && Date.now() - R.wetter.um > 6e4) ? wetter(start).catch(() => wetter(start)).catch(() => ({})) : null; // Scheitert auch der zweite Versuch, frühestens in einer Minute wieder
     if (R.liveKey !== key || Date.now() - R.liveUm > 6e4) { R.liveKey = key; R.liveUm = Date.now(); R.liveOk = null; const p = R.live = belegungLaden(R.sts, R.kaesten).then(ok => { if (R.live === p) { R.liveOk = ok; if (!ok) R.liveUm = 0; } return ok; }); }
     // Der Dienst braucht manchmal über 20 Sekunden: nach 6 Sekunden ohne ihn planen und nachbessern, sobald er da ist
     const frage = R.live, spaet = R.liveOk == null && !await Promise.race([frage.then(() => true), new Promise(f => setTimeout(f, 6000))]), liveOk = !!R.liveOk;
@@ -605,6 +605,7 @@ function zeigePlan() {
     ${p.naheAus ? `<p class="meldung">WC, Essen und Hunderunde sind gerade nicht abrufbar. Dieser Plan berücksichtigt den Filter nicht. Such später noch einmal.</p>` : p.ohneNahe ? `<p class="meldung">Nur mit Säulen, an denen ${naheText(M.plan.nahe)} eingetragen ist, geht diese Strecke nicht. Der Plan nutzt deshalb auch andere.</p>` : p.nahe && p.naheTeil ? `<p class="meldung">Entlang der Route gibt es sehr viele Säulen. Geprüft wurden die, die ihr am nächsten liegen.</p>` : ""}
     ${p.knapp ? `<p class="meldung">Mit ${M.plan.reserve} % Reserve ist keine Säule erreichbar. Dieser Plan geht unterwegs bis auf 5 % herunter. Fahr sparsam.</p>` : ""}
     ${p.gemieden.length ? `<p class="meldung">Übersprungen, weil gerade voll oder gestört: ${p.gemieden.map(h).join(", ")}.</p>` : ""}
+    ${heizt() && M.plan.heizen && p.luft == null && (p.stopps.length || p.nach.saeule?.dc) ? `<p class="meldung">Ob sich das Vorheizen der Batterie lohnt, ist offen: Es gibt gerade keine Wettervorhersage. Stell unter „Abfahrt und Reserven“ ein, wie kalt es draußen ist.</p>` : ""}
     <ol class="plan"><li><b>${uhr(p.start)} ${h(p.von.name)}</b><div class="akku"><i style="left:0;width:${p.startSoc}%"></i></div><small class="leise">Start mit ${p.startSoc} %</small></li>
     ${p.stopps.map((s, i) => `${heizEintrag(s.heizen, "der Säule")}<li><div class="kopf"><div><b>${uhr(s.ankunft)} ${h(s.st.name)}</b><br><small class="leise">${h(s.st.adresse)}, ${h(s.st.ort)} · ${s.st.dc} kW, ${s.st.punkte} Ladepunkte<br>${wegText(s.st)} · ${umwegText(s.st)}</small></div>${s.st.preis.geschaetzt ? `<span class="preis">?</span>` : chip(s.st.preis)}</div>
       <div data-live="${i}">${platzBild(s.st)}</div>${umFeld(s.st)}
