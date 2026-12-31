@@ -4,6 +4,8 @@ import android.content.Context;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
+import android.media.audiofx.LoudnessEnhancer;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -23,6 +25,7 @@ class Ansage extends UtteranceProgressListener implements TextToSpeech.OnInitLis
 
     private static final long NOCHMAL_MS = 5_000;
     private static final long HAENGT_MS = 60_000; // danach hat sich die Sprachausgabe aufgehängt
+    private static final int LAUTER_MB = 900; // 9 dB: Google Maps spricht deutlich lauter als die Sprachausgabe von Android
 
     private final Handler uhr = new Handler(Looper.getMainLooper());
     private final String text;
@@ -31,6 +34,8 @@ class Ansage extends UtteranceProgressListener implements TextToSpeech.OnInitLis
     private final AudioManager ton;
     private final AudioFocusRequest vorrang;
     private final TextToSpeech stimme;
+    private final Bundle spur = new Bundle(); // Tonspur, an der die Verstärkung hängt
+    private LoudnessEnhancer lauter;
     private int satz; // zählt die Versuche. Meldungen zu einem abgebrochenen Satz gelten nicht mehr
     private boolean vorbei;
     private final Runnable sprich = new Runnable() {
@@ -56,6 +61,15 @@ class Ansage extends UtteranceProgressListener implements TextToSpeech.OnInitLis
         // Musik hält an, statt nur leiser zu werden. Nur so kommt der Ton im Auto zuverlässig an
         vorrang = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(art)
                 .setWillPauseWhenDucked(true).setOnAudioFocusChangeListener(this, uhr).build();
+        int nr = ton.generateAudioSessionId();
+        try {
+            lauter = new LoudnessEnhancer(nr);
+            lauter.setTargetGain(LAUTER_MB);
+            lauter.setEnabled(true);
+            spur.putInt(TextToSpeech.Engine.KEY_PARAM_SESSION_ID, nr);
+        } catch (RuntimeException e) {
+            // Das Gerät kann nicht verstärken: dann eben leiser
+        }
         uhr.postDelayed(haengt, HAENGT_MS);
         stimme = new TextToSpeech(c, this);
         stimme.setAudioAttributes(art);
@@ -87,7 +101,7 @@ class Ansage extends UtteranceProgressListener implements TextToSpeech.OnInitLis
         }
         uhr.removeCallbacks(haengt);
         uhr.postDelayed(haengt, HAENGT_MS);
-        if (stimme.speak(text, TextToSpeech.QUEUE_FLUSH, null, String.valueOf(++satz)) != TextToSpeech.SUCCESS) schluss("stumm");
+        if (stimme.speak(text, TextToSpeech.QUEUE_FLUSH, spur, String.valueOf(++satz)) != TextToSpeech.SUCCESS) schluss("stumm");
     }
 
     private void spaeter() {
@@ -111,6 +125,7 @@ class Ansage extends UtteranceProgressListener implements TextToSpeech.OnInitLis
         uhr.removeCallbacksAndMessages(null);
         ton.abandonAudioFocusRequest(vorrang);
         stimme.shutdown();
+        if (lauter != null) lauter.release();
     }
 
     private void schluss(String stand) {
