@@ -64,11 +64,17 @@ async function autoAnzeige(groesse) { // zweiter Bildschirm wie im Auto
   return anzeige = +await warte("zweite Anzeige", () => [...sh("dumpsys display").matchAll(/mDisplayId=(\d+)/g)].map(m => +m[1]).filter(Boolean).sort((a, b) => b - a)[0]);
 }
 let n = 0, schlecht = 0; const NUR = +process.env.NUR || 99;
-async function pruefe(was, f) { n++; if (n > NUR) return; const t = Date.now(); try { const x = await f(); console.log(`ok ${n} ${was}${x ? ": " + x : ""} (${Math.round((Date.now() - t) / 1000)} s)`); } catch (e) { schlecht++; console.log(`FEHLER ${n} ${was}: ${e.message.slice(0, 6000)}`); try { bild("fehler-" + n); console.log("  App beendet: " + (ende().join(", ") || "nie") + "\n" + protokoll()); } catch {} } }
+async function pruefe(was, f) { n++; if (n > NUR) return; const t = Date.now(); try { const x = await f(); const h = haenger(); console.log(`ok ${n} ${was}${x ? ": " + x : ""} (${Math.round((Date.now() - t) / 1000)} s)`); if (h) { console.log(h); bild("haengt-" + n); } } catch (e) { schlecht++; console.log(`FEHLER ${n} ${was}: ${e.message.slice(0, 6000)}`); try { bild("fehler-" + n); console.log("  App beendet: " + (ende().join(", ") || "nie") + "\n" + protokoll()); console.log(haenger()); } catch {} } }
 
 const ende = () => [...sh(`dumpsys activity exit-info ${PAKET}`).matchAll(/process=de\.buzzlaedt\.app reason=\d+ \(([^)]*)\)(?: subreason=\d+ \(([^)]*)\))?/g)].map(m => m[1] + (m[2] && m[2] !== "UNKNOWN" ? "/" + m[2] : "")); // warum Android die App beendet hat
 const protokoll = () => sh("logcat -d -t 3000 -v time").split("\n").filter(z => /buzzlaedt|lowmemorykiller|Fatal signal|Renderer process/.test(z) && !/adbd|CompatChange|InputDispatcher|shared_image/.test(z)).slice(-14).map(z => "    " + z.slice(6, 230)).join("\n");
 
+let gehangen = 0; // so oft hat Android bisher „App reagiert nicht“ gemeldet
+function haenger() { // neue Meldungen: Anlass, Last und was die App in dem Moment tat
+  const alle = sh("dumpsys dropbox --print data_app_anr").split(/^={20,}$/m).filter(x => /^Process: de\.buzzlaedt\.app$/m.test(x)), neu = alle.slice(gehangen); gehangen = alle.length;
+  return neu.map(x => { const z = x.split("\n"), ab = (muster, n) => { const i = z.findIndex(y => muster.test(y)); return i < 0 ? [] : z.slice(i, i + n); };
+    return ["APP REAGIERT NICHT", ...z.slice(1, 3), ...ab(/^Subject:/, 1), ...ab(/proc\/pressure\/cpu/, 3), ...ab(/^Load:/, 1), ...ab(/^CPU usage from/, 14), ...ab(/^"main" prio/, 45), ...ab(/^"RenderThread" /, 26)].map(y => "    " + y.slice(0, 210)).join("\n"); }).join("\n");
+}
 const fragen = () => (sh("logcat -d").match(/START u\d+ \{[^\n]*REQUEST_PERMISSIONS[^\n]*/g) || []).length; // wie oft Android bisher nach einem Recht gefragt hat
 async function antworte(knopf) { // auf die Frage nach dem Standort. Zu frühe Tipps verwirft Android, deshalb so lange, bis sie weg ist
   await warte("Antwort " + knopf, async () => {
@@ -175,7 +181,7 @@ async function uebergabe() {
     await wiederAuf(); await sperre(true); await js("document.body.insertAdjacentHTML('beforeend','<a id=fremd target=_blank rel=noopener href=https://example.com/ style=\"position:fixed;z-index:9999;top:0;left:0;padding:24px;background:#fff\">Seite</a>')"); await tippe("#fremd", 300); await frageNachPin(); assert.match(await hinweis(), /öffnet sich die Seite/); await pinEingeben();
     const wer = await warte("Seite auf dem Handy", () => { const x = oben(0); return x && !/buzzlaedt|launcher/i.test(x) && x; }, 20000); await pause(6000); bild("u6-handy-seite"); assert.ok(imAuto()); sh(`locksettings clear --old ${PIN}`); return wer;
   });
-  await pruefe("Android hat die App nie wegen eines Fehlers beendet", async () => { const g = ende(); assert.ok(!g.some(x => /CRASH|ANR/.test(x)), g.join(", ")); return g.join(", ") || "nie beendet"; });
+  await pruefe("Android hat die App nie wegen eines Fehlers beendet", async () => { const g = ende(); assert.ok(!g.some(x => /CRASH|ANR/.test(x)), g.join(", ")); assert.equal(gehangen, 0, `${gehangen} Mal „reagiert nicht“`); return g.join(", ") || "nie beendet"; });
 }
 
 /* ---------- Tastatur und Spracheingabe im Auto ---------- */
@@ -232,7 +238,7 @@ async function eingabe() {
       schluss.push(await warte(wo + " beendet das Zuhören", () => { const b = ohrBuch(); return b.at(-1)?.match(/abgebrochen|beendet/)?.[0] || Promise.reject(new Error(b.slice(-6).join(" | ") || "kein Eintrag")); }, 8000));
     } return t.join(" ") + " " + schluss.join(", ");
   });
-  await pruefe("Android hat die App nie wegen eines Fehlers beendet", async () => { const g = ende(); assert.ok(!g.some(x => /CRASH|ANR/.test(x)), g.join(", ")); return g.join(", ") || "nie beendet"; });
+  await pruefe("Android hat die App nie wegen eines Fehlers beendet", async () => { const g = ende(); assert.ok(!g.some(x => /CRASH|ANR/.test(x)), g.join(", ")); assert.equal(gehangen, 0, `${gehangen} Mal „reagiert nicht“`); return g.join(", ") || "nie beendet"; });
 }
 
 /* ---------- Echte Spracherkennung: Die Sätze spricht eine Computerstimme (Ablaufdatei) ---------- */
@@ -292,6 +298,16 @@ function systemabsturz() { // schreibt auf, warum
   return true;
 }
 const fazit = () => { if (systemabsturz()) schlecht++; console.log(schlecht ? `${schlecht} von ${n} Prüfungen fehlgeschlagen` : `Alle ${n} Prüfungen bestanden`); process.exit(schlecht ? 1 : 0); };
+async function ersterStart() { // vorübergehend: Bleibt die App beim allerersten Start hängen?
+  for (let i = 1; i <= 14; i++) await pruefe("Erster Start", async () => {
+    sh("pm clear " + PAKET); sh("logcat -c"); adb("reverse", "--remove", "tcp:8000"); const t = Date.now(), nach = () => ((Date.now() - t) / 1000).toFixed(1); starte(0, "LAUNCHER"); await warte("Fehlerseite", () => js("/Keine Verbindung/.test(document.body.innerText)")); const a = nach(); await pause(1500);
+    sh("input keyevent 4"); await warte("Zurück verlässt die Fehlerseite", () => !/de\.buzzlaedt/.test(oben(0)), 10000); starte(0, "LAUNCHER"); adb("reverse", "tcp:8000", "tcp:8000"); await tippe("a"); await warte("Seite", () => js("!!document.querySelector('#leiste button[aria-current]')")); const b = nach();
+    await warte("Nachfrage", () => /GrantPermissions/.test(oben(0))); await pause(7000); const pid = sh(`pidof ${PAKET}`), stau = sh("logcat -d -v time").split("\n").filter(z => z.includes(`(${pid.padStart(5)})`) && /Skipped \d+ frames|Davey|Slow|long monitor/i.test(z)).map(z => z.slice(6, 170));
+    return `Fehlerseite nach ${a} s, Seite nach ${b} s, Last ${sh("cat /proc/loadavg").slice(0, 14)}${stau.length ? "\n    " + stau.slice(0, 8).join("\n    ") : ""}`;
+  });
+  await pruefe("nie hängen geblieben", () => assert.equal(gehangen, 0, `${gehangen} Mal`));
+}
+if (/^start/.test(process.env.TEIL)) { await ersterStart(); fazit(); }
 if (process.env.TEIL === "uebergabe") { await uebergabe(); fazit(); }
 if (process.env.TEIL === "eingabe") { await eingabe(); fazit(); }
 if (process.env.TEIL === "hoeren") { await hoeren(); fazit(); }
@@ -411,7 +427,7 @@ await pruefe("Android beendet die Webansicht bei Speichermangel: die App baut si
   const r = sh("ps -A -o PID,NAME | grep sandboxed_process"); for (const z of r.split("\n")) if (/webview/.test(z)) sh("kill -9 " + z.trim().split(/\s+/)[0]); await warte("neu aufgebaut", () => js("window.marke===undefined&&!!document.querySelector('#leiste button[aria-current]')")); assert.equal(sh(`pidof ${PAKET}`), pid);
 });
 await pruefe("Zurück auf der Karte legt die App in den Hintergrund", async () => { await js("document.querySelector('[data-seite=karte]').click()"); await pause(800); sh("input keyevent 4"); await warte("Startbildschirm", () => !/de\.buzzlaedt/.test(oben(0)), 10000); return oben(0); });
-await pruefe("Android hat die App nie wegen eines Fehlers beendet", async () => { const g = ende(); assert.ok(!g.some(x => /CRASH|ANR/.test(x)), g.join(", ")); return g.join(", ") || "nie beendet"; });
+await pruefe("Android hat die App nie wegen eines Fehlers beendet", async () => { const g = ende(); assert.ok(!g.some(x => /CRASH|ANR/.test(x)), g.join(", ")); assert.equal(gehangen, 0, `${gehangen} Mal „reagiert nicht“`); return g.join(", ") || "nie beendet"; });
 if (process.env.ECHT) await pruefe("Fertige App zeigt die veröffentlichte Seite, auf dem Handy und im Auto", async () => {
   adb("uninstall", PAKET); adb("install", process.env.ECHT); sh(`pm grant ${PAKET} android.permission.ACCESS_FINE_LOCATION`); sh(`pm grant ${PAKET} android.permission.ACCESS_COARSE_LOCATION`);
   starte(0, "LAUNCHER"); await pause(12000); bild("40-echt"); assert.match(oben(0), /de\.buzzlaedt/);
