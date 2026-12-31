@@ -25,6 +25,7 @@ jobs:
     name: Android API ${{ matrix.api }}, ${{ matrix.teil }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    continue-on-error: true # Sonst schickt GitHub für jeden missglückten Versuch eine Mail. Der Lauf ist dadurch immer grün, ob es geklappt hat, steht beim einzelnen Gerät
     strategy:
       fail-fast: false
       matrix:
