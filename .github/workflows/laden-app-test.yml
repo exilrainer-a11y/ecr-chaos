@@ -1,9 +1,9 @@
 name: Android-App „Buzz lädt“ prüfen
 
 # Baut die App mit einem Wegwerf-Schlüssel und probiert sie auf einem simulierten Handy mit zweitem Bildschirm aus.
-# Teil „uebergabe“ prüft, ob Google Maps auf dem Handy wirklich losleitet, auch wenn es gesperrt ist, Teil „eingabe“ die Tastatur
-# im Auto und die Spracheingabe dort und auf dem Handy, Teil „vorheizen“ die Erinnerung unterwegs. Die nimmt er auf und lässt sie von
-# einem Programm mitschreiben. Nur von Hand gibt es Teil „hoeren“, der der echten Spracherkennung von Google gesprochene Sätze vorspielt,
+# Teil „uebergabe“ prüft, ob Google Maps auf dem Handy wirklich losleitet, auch wenn es gesperrt ist, Teil „eingabe“ Tastatur und
+# Spracheingabe im Auto, Teil „handy“ die Spracheingabe auf dem Handy, Teil „vorheizen“ die Erinnerung unterwegs. Die nimmt er auf und
+# lässt sie von einem Programm mitschreiben. Nur von Hand gibt es Teil „hoeren“, der der echten Spracherkennung von Google gesprochene Sätze vorspielt,
 # und Teil „browser“ für die Spracheingabe der Browser-Version in Chrome.
 # Ohne Geheimnisse und nur mit Leserechten. Die Bilder stehen als Text im Protokoll (Zeilen mit @@BILD).
 
@@ -13,7 +13,7 @@ on:
     paths: ["android-laden/**", "web/laden/bord.js", "web/laden/tasten.js", "web/laden/sprache.js", "tools/laden-app-test.mjs", ".github/workflows/laden-app-test.yml"] # reine Änderungen an der Webseite: von Hand starten
   workflow_dispatch:
     inputs:
-      teile: { description: "Teile", default: '["app", "uebergabe", "eingabe", "vorheizen"]' }
+      teile: { description: "Teile", default: '["app", "uebergabe", "eingabe", "handy", "vorheizen"]' }
       geraete: { description: "Android-Versionen (API)", default: "[35, 36, 37]" }
       seite: { description: "Webseite von einem anderen Zweig nehmen, zum Beispiel main. So zeigt sich, ob eine neue App auch mit der Seite läuft, die gerade online ist", default: "" }
 
@@ -29,7 +29,7 @@ jobs:
       fail-fast: false
       matrix:
         api: ${{ fromJSON(inputs.geraete || '[35, 36, 37]') }}
-        teil: ${{ fromJSON(inputs.teile || '["app", "uebergabe", "eingabe", "vorheizen"]') }}
+        teil: ${{ fromJSON(inputs.teile || '["app", "uebergabe", "eingabe", "handy", "vorheizen"]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Webseite von einem anderen Zweig

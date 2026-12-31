@@ -41,9 +41,12 @@ export function mikrofone(fassung) {
   const info = document.createElement("p"), app = was => { location.href = "buzzlaedt:" + was; }; info.className = "mikroinfo"; info.setAttribute("role", "status");
   let feld = null, hoert = false, bereit = false, ohr = null, vorher = "", bisher = "", uhr; // vorher: stand schon im Feld, bisher: Zwischenstand der Spracherkennung
 
+  const halte = f => { if (document.activeElement !== f) { f.inputMode = "none"; f.focus({ preventScroll: true }); } }; // Fokus ohne Tastatur. Ohne Fokus zeigt das Feld keine Vorschläge
   function zeige(f) { // Der Hinweis steht da, wo sonst die Vorschläge sind
-    feld = f; f.parentElement.append(info); f.parentElement.classList.add("spricht"); f.parentElement.classList.toggle("hoert", hoert);
-    if (document.activeElement === f) f.blur(); f.inputMode = hoert ? "none" : ""; f.focus({ preventScroll: true }); // Beim Zuhören bleibt die Tastatur zu, auch wenn sie gerade offen war
+    feld = f; f.parentElement.append(info); f.parentElement.classList.add("spricht"); f.parentElement.classList.toggle("hoert", hoert); const war = document.activeElement;
+    if (!hoert) { f.blur(); f.inputMode = ""; f.focus({ preventScroll: true }); }
+    else if (war.matches("input,textarea") && war.inputMode !== "none") { war.blur(); setTimeout(() => { if (feld === f) halte(f); }, 150); } // Eine offene Tastatur geht nur zu, wenn eine Weile nichts den Fokus hat
+    else halte(f);
     info.scrollIntoView({ block: "nearest" });
   }
   function weg() { feld?.parentElement.classList.remove("spricht", "hoert"); info.remove(); feld = null; }
@@ -52,7 +55,7 @@ export function mikrofone(fassung) {
   function ende(satz, sonst) { // Am Ende kommt manchmal nichts oder ein Fehler, obwohl der Zwischenstand stimmt. Dann zählt der
     const f = feld, ort = gesprochen(satz || bisher); hoert = bereit = false; clearTimeout(uhr); f.parentElement.classList.remove("hoert"); f.value = ort || vorher;
     if (!ort && sonst) { info.textContent = sonst; return info.scrollIntoView({ block: "nearest" }); }
-    weg(); if (ort) f.dispatchEvent(new Event("input", { bubbles: true })); // als hätte es jemand getippt, dann kommen die Vorschläge
+    weg(); if (ort) { halte(f); f.dispatchEvent(new Event("input", { bubbles: true })); } // als hätte es jemand getippt, dann kommen die Vorschläge
   }
   function stopp() { if (!feld) return false; if (hoert) { still(); ende(); } else weg(); return true; } // Was schon verstanden ist, bleibt stehen
   function melde(was, wert = "") {

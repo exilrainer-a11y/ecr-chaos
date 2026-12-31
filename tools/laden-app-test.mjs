@@ -1,8 +1,8 @@
 // Prüft die Android-App „Buzz lädt“ auf einem simulierten Handy mit zweitem Bildschirm, wie Android Auto ihn anlegt.
 // Läuft auf GitHub über .github/workflows/laden-app-test.yml. Karten- und Säulendaten kommen von den echten Diensten,
 // die Seite aus diesem Repo und Home Assistant ist nachgestellt. TEIL=uebergabe prüft statt der App selbst nur, wie sie die
-// Route an Google Maps auf dem Handy übergibt, auch wenn es gesperrt ist. TEIL=eingabe prüft die Tastatur im Auto und die Spracheingabe
-// dort und auf dem Handy, TEIL=hoeren die Spracheingabe mit der echten Erkennung von Google (nur von Hand gestartet, siehe Ablaufdatei),
+// Route an Google Maps auf dem Handy übergibt, auch wenn es gesperrt ist. TEIL=eingabe prüft Tastatur und Spracheingabe
+// im Auto, TEIL=handy die Spracheingabe auf dem Handy, TEIL=hoeren beide mit der echten Erkennung von Google (nur von Hand gestartet, siehe Ablaufdatei),
 // TEIL=browser die Spracheingabe der Browser-Version in Chrome (auch nur von Hand),
 // TEIL=vorheizen die Erinnerung ans Vorheizen unterwegs. Was dabei zu hören ist, landet als Aufnahme im Ordner ton.
 import { execFileSync, execFile, spawn } from "node:child_process";
@@ -244,7 +244,18 @@ async function eingabe() {
       schluss.push(await warte(wo + " beendet das Zuhören", () => { const b = ohrBuch(); return b.at(-1)?.match(/abgebrochen|beendet/)?.[0] || Promise.reject(new Error(b.slice(-6).join(" | ") || "kein Eintrag")); }, 8000));
     } return t.join(" ") + " " + schluss.join(", ");
   });
-  // Auf dem Handy steht das Mikrofon in den Ortsfeldern der Seite (sprache.js)
+  await pruefe("Android hat die App nie wegen eines Fehlers beendet", async () => { const g = ende(); assert.ok(!g.some(x => /CRASH|ANR/.test(x)), g.join(", ")); assert.equal(gehangen, 0, `${gehangen} Mal „reagiert nicht“`); return g.join(", ") || "nie beendet"; });
+}
+
+/* ---------- Spracheingabe auf dem Handy: das Mikrofon neben den Ortsfeldern ---------- */
+const lauscht = () => js("!!document.querySelector('.feld.hoert')"), meldung = () => js("document.querySelector('.mikroinfo')?.textContent||''"), ziel = () => js("document.querySelector('#nach').value");
+const amFeld = (feld, muster) => warte("Vorschläge", () => js(`(l=>l.some(t=>${muster}.test(t))&&l.map(t=>t.replace(/\\n/g,', ')).join(' | '))([...document.querySelectorAll('${feld} ~ .vorschlag:not([hidden]) button')].map(b=>b.innerText))`), 20000);
+async function alsFassung(v) { // Die Seite sieht danach eine andere Fassung der App, bis sie neu lädt
+  const ua = (await js("navigator.userAgent")).replace(/BuzzLaedtApp\/\d+/, "BuzzLaedtApp/" + v), w = new WebSocket((await (await fetch("http://localhost:9222/json")).json()).filter(x => x.type === "page").at(-1).webSocketDebuggerUrl, { perMessageDeflate: false }); await new Promise((ok, nein) => { w.on("open", ok); w.on("error", nein); });
+  w.send(JSON.stringify({ id: 1, method: "Emulation.setUserAgentOverride", params: { userAgent: ua } })); w.send(JSON.stringify({ id: 2, method: "Page.reload" })); await pause(6000); w.close(); await warte("Seite", () => js("!!document.querySelector('#leiste button[aria-current]')"));
+}
+async function handy() {
+  for (const r of ["FINE", "COARSE"]) sh(`pm grant ${PAKET} android.permission.ACCESS_${r}_LOCATION`); sh("settings put global testohnefokus 0"); starte(0, "LAUNCHER"); await warte("Seite", () => js("!!document.querySelector('#leiste button[aria-current]')"));
   const nein = "permission_deny(?:_and_dont_ask_again)?_button", frage = async knopf => { await warte("Frage nach dem Mikrofon", () => /GrantPermissions/.test(oben(0)), 15000); await pause(1000); bild("p-frage-" + n); await antworte(knopf); };
   await pruefe("Auf dem Handy: Das Mikrofon neben „Ziel“ fragt beim ersten Mal, nach einem Nein steht da, wie es doch geht", async () => {
     sh(`pm revoke ${PAKET} android.permission.RECORD_AUDIO`); sh(`pm clear-permission-flags ${PAKET} android.permission.RECORD_AUDIO user-set user-fixed`); ohr("plane die Route nach Würzburg Hauptbahnhof"); let m = "";
@@ -274,12 +285,14 @@ async function eingabe() {
   await pruefe("Auf dem Handy: Ort auf der Karte suchen, gesprochen", async () => {
     ohr("Zeig mir Fulda"); let v = ""; await amHandy(async () => { await testohr(); await tippe("[data-seite=karte]"); await tippe("#ort ~ .mikro", 300); await warte("Ergebnis", () => js("document.querySelector('#ort').value==='Fulda'&&!document.querySelector('.feld.hoert')"), 10000); v = await amFeld("#ort", "/Fulda/"); bild("p8-karte"); await tippe("#ort ~ .vorschlag button", 500); await warte("Karte bei Fulda", () => js("Math.abs(JSON.parse(localStorage.laden).blick[0]-50.55)<.1"), 10000); }); return v.slice(0, 80);
   });
+  await pruefe("Ältere App-Fassung mit dieser Seite: Das Mikrofon öffnet die Tastatur und verweist auf das Mikrofon darin", async () => {
+    let m = ""; await amHandy(async () => {
+      await alsFassung(5); await tippe("[data-seite=route]"); assert.deepEqual(systemtastatur(), []); await tippe(NACH + " ~ .mikro", 2500); m = await meldung(); bild("p9-alte-fassung"); assert.match(m, /Mikrofon in deiner Tastatur/); assert.equal(systemtastatur().length, 1, "Tastatur");
+      sh("input -d 0 text 'Route%snach%sFulda'"); await amFeld(NACH, "/Fulda/"); assert.equal(await meldung(), ""); sh("input -d 0 keyevent 4"); await pause(800);
+    }); return m;
+  });
   await pruefe("Android hat die App nie wegen eines Fehlers beendet", async () => { const g = ende(); assert.ok(!g.some(x => /CRASH|ANR/.test(x)), g.join(", ")); assert.equal(gehangen, 0, `${gehangen} Mal „reagiert nicht“`); return g.join(", ") || "nie beendet"; });
 }
-
-/* ---------- Spracheingabe auf dem Handy: das Mikrofon neben den Ortsfeldern ---------- */
-const lauscht = () => js("!!document.querySelector('.feld.hoert')"), meldung = () => js("document.querySelector('.mikroinfo')?.textContent||''"), ziel = () => js("document.querySelector('#nach').value");
-const amFeld = (feld, muster) => warte("Vorschläge", () => js(`(l=>l.some(t=>${muster}.test(t))&&l.map(t=>t.replace(/\\n/g,', ')).join(' | '))([...document.querySelectorAll('${feld} ~ .vorschlag:not([hidden]) button')].map(b=>b.innerText))`), 20000);
 
 /* ---------- Echte Spracherkennung: Die Sätze spricht eine Computerstimme (Ablaufdatei) ---------- */
 function ton(datei) { // 16 kHz, davor eine halbe Sekunde Stille, danach zwei
@@ -491,6 +504,7 @@ function systemabsturz() { // schreibt auf, warum
 const fazit = () => { if (systemabsturz()) schlecht++; console.log(schlecht ? `${schlecht} von ${n} Prüfungen fehlgeschlagen` : `Alle ${n} Prüfungen bestanden`); process.exit(schlecht ? 1 : 0); };
 if (process.env.TEIL === "uebergabe") { await uebergabe(); fazit(); }
 if (process.env.TEIL === "eingabe") { await eingabe(); fazit(); }
+if (process.env.TEIL === "handy") { await handy(); fazit(); }
 if (process.env.TEIL === "hoeren") { await hoeren(); fazit(); }
 if (process.env.TEIL === "browser") { await browser(); fazit(); }
 if (process.env.TEIL === "vorheizen") { await vorheizen(); fazit(); }
