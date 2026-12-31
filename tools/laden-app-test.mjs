@@ -380,7 +380,7 @@ const seit = alt => { const l = vorrang(); return l.slice(l.lastIndexOf(alt.at(-
 const tondienst = () => sh("pidof audioserver || true");
 const anruf = () => Math.max(0, ...[...sh("dumpsys telephony.registry").matchAll(/mCallState=(\d)/g)].map(m => +m[1])); // 1 klingelt, 2 abgehoben
 const auflegen = () => { try { adb("emu", "gsm", "cancel", "5551234"); } catch { /* gerade kein Anruf */ } };
-async function klingeln() { auflegen(); await pause(1500); adb("emu", "gsm", "call", "5551234"); await warte("es klingelt", () => anruf() === 1, 15000); }
+async function klingeln() { auflegen(); await pause(1500); adb("emu", "gsm", "call", "5551234"); await warte("es klingelt", () => anruf() === 1, 15000); await warte("Klingelton", () => /mode ?= ?MODE_RINGTONE/i.test(sh("dumpsys audio | grep -i 'mode' | head -40 || true")), 6000).catch(() => {}); } // der Ton kommt manchmal erst Sekunden nach dem Anruf
 async function abheben() { // nur drücken, solange es klingelt, sonst legt die Taste gleich wieder auf
   for (let v = 0; v < 4 && anruf() === 1; v++) { sh("input keyevent 5"); await warte("Antwort", () => anruf() !== 1, 5000).catch(() => {}); }
   if (anruf() !== 2) throw new Error("nicht abgehoben: " + sh("dumpsys telecom | grep -E 'SET_|REQUEST_|DISCONNECT|MISSED|FILTER' | tail -14 || true").replace(/\s+/g, " ").slice(0, 1500));
