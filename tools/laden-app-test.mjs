@@ -260,18 +260,18 @@ async function mund() { // spricht über den Emulator in das Mikrofon des simuli
     strom.end();
   }); };
 }
-async function mikroReihe() { // vorübergehend: Liegt es an Android oder nur daran, dass das simulierte Handy mit seinem Bildschirm zu langsam ist?
-  for (const r of ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "RECORD_AUDIO"]) sh(`pm grant ${PAKET} android.permission.${r}`); await bordAnzeige("1036x482/160"); const sprich = await mund(), saetze = fs.readdirSync("saetze").filter(f => f.endsWith(".wav")).sort(), zahl = {}, gross = sh("wm size -d 0"), dicht = sh("wm density -d 0"); console.log(gross, dicht, saetze.join(", "));
-  const auf = () => { sh(`locksettings clear --old ${PIN} || true`); sh("input -d 0 keyevent 224"); sh("wm dismiss-keyguard || true"); sh("input -d 0 keyevent 3"); }, klein = an => { sh(an ? "wm size 240x480 -d 0" : "wm size reset -d 0"); sh(an ? "wm density 120 -d 0" : "wm density reset -d 0"); };
-  const reihe = [["offen, winziger Bildschirm", 0], ["offen, winziger Bildschirm", 1], ["Maps vorn, winziger Bildschirm", 0], ["Maps vorn, winziger Bildschirm", 1], ["offen, normaler Bildschirm", 1], ["gesperrt, ausgelastet", 1]];
-  for (let runde = 1; runde <= 4; runde++) for (const [zustand, satz] of reihe) await pruefe(`Runde ${runde}, ${zustand}, „${saetze[satz].slice(2, -4)}“`, async () => {
-    const f = saetze[satz]; klein(/winzig/.test(zustand)); auf(); await pause(2500); await autoNeu(); if (/^gesperrt/.test(zustand)) await sperre(true); else if (/^Maps/.test(zustand)) { sh(`am start --display 0 -n ${MAPS}/com.google.android.maps.MapsActivity || true`); await pause(4000); }
-    await js("(()=>{const s=window.sprache;window.buch=[];window.sprache=(a,b)=>{window.buch.push([Math.round(performance.now()),a,b]);return s(a,b)}})()"); const oben = sh("dumpsys activity activities | grep -m3 -E 'topResumedActivity|ResumedActivity:' || true").replace(/\s+/g, " ").slice(0, 200);
-    if (/ausgelastet/.test(zustand)) sh("(for i in 1 2 3 4 5 6; do timeout 14 sh -c 'while :; do :; done' & done) >/dev/null 2>&1 </dev/null &"); const last = sh("cat /proc/loadavg");
+async function mikroReihe() { // vorübergehend: Stört der eingeschaltete Bildschirm (nur in der Simulation) oder dass das Handy entsperrt ist (dann auch in echt)?
+  for (const r of ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "RECORD_AUDIO"]) sh(`pm grant ${PAKET} android.permission.${r}`); await bordAnzeige("1036x482/160"); const sprich = await mund(), saetze = fs.readdirSync("saetze").filter(f => f.endsWith(".wav")).sort(), zahl = {}; sh("svc power stayon true");
+  const auf = () => { sh(`locksettings clear --old ${PIN} || true`); sh("locksettings set-disabled false"); sh("input -d 0 keyevent 224"); sh("wm dismiss-keyguard || true"); sh("input -d 0 keyevent 3"); }, wach = () => sh("dumpsys power").match(/mWakefulness=(\w+)/)?.[1];
+  const reihe = [["Bildschirm aus, entsperrt", 1], ["Bildschirm an, gesperrt", 1], ["Bildschirm an, entsperrt", 1], ["Bildschirm aus, gesperrt", 1]];
+  for (let runde = 1; runde <= 6; runde++) for (const [zustand, satz] of reihe) await pruefe(`Runde ${runde}, ${zustand}, „${saetze[satz].slice(2, -4)}“`, async () => {
+    const f = saetze[satz], an = /an,/.test(zustand), zu = / gesperrt/.test(zustand); auf(); await pause(1500); await autoNeu(); if (zu) sh(`locksettings set-pin ${PIN}`); else if (!an) sh("locksettings set-disabled true");
+    if (zu || !an) { sh("input -d 0 keyevent 223"); await pause(4000); if (zu && an) { sh("input -d 0 keyevent 224"); await pause(2500); } } assert.equal(gesperrt(), zu, "Sperre"); assert.equal(wach(), an ? "Awake" : "Asleep"); assert.ok(imAuto(), "App läuft im Auto");
+    await js("(()=>{const s=window.sprache;window.buch=[];window.sprache=(a,b)=>{window.buch.push([Math.round(performance.now()),a,b]);return s(a,b)}})()"); const last = sh("cat /proc/loadavg");
     await tippe(NACH + " ~ .mikro", 200); await warte("hört zu", async () => /hört zu/.test(await hinweisHier()), 12000); const los = await js("performance.now()"); let fertig = ""; sprich("saetze/" + f).then(x => { fertig = x; }, e => { fertig = e.message; }); await warte("Ergebnis", async () => !await hoertZu(), 28000);
-    const buch = await js("window.buch"), z = await zeile(), rec = sh("dumpsys audio | grep -E ' rec (start|update)' | tail -1 || true").trim().slice(0, 170), gut = f.slice(2, -4).split(" ").slice(-2).every(w => z.includes(w)), k = `${zustand}, ${f.slice(2, 12)}`;
-    (zahl[k] ??= [0, 0])[gut ? 0 : 1]++; const pegel = buch.filter(x => x[1] === "pegel").map(x => `${((x[0] - los) / 1000).toFixed(1)}:${Math.round(+x[2])}`), verlust = sh("logcat -d -t 4000 | grep -ciE 'buffer overflow|overrun|RecordThread' || true").trim();
-    return `${gut ? "GUT" : "SCHLECHT"} „${z}“ | ${buch.filter(x => x[1] !== "pegel").map(x => `${((x[0] - los) / 1000).toFixed(1)} ${x[1]} ${x[2] || ""}`).join(", ")} | Ton ${fertig || "läuft noch"} | Pegel ${pegel.join(" ")} | Last ${last}| Verlust ${verlust} | ${rec} | ${oben}`;
+    const danach = `${wach()} ${gesperrt() ? "gesperrt" : "offen"}`, buch = await js("window.buch"), z = await zeile(), rec = sh("dumpsys audio | grep -E ' rec (start|update)' | tail -1 || true").trim().slice(0, 170), gut = f.slice(2, -4).split(" ").slice(-2).every(w => z.includes(w)), k = `${zustand}, ${f.slice(2, 12)}`;
+    (zahl[k] ??= [0, 0])[gut ? 0 : 1]++; const pegel = buch.filter(x => x[1] === "pegel").map(x => `${((x[0] - los) / 1000).toFixed(1)}:${Math.round(+x[2])}`); if (runde === 1) bild("mikro-" + zustand.replace(/\W+/g, "-"));
+    return `${gut ? "GUT" : "SCHLECHT"} „${z}“ | ${buch.filter(x => x[1] !== "pegel").map(x => `${((x[0] - los) / 1000).toFixed(1)} ${x[1]} ${x[2] || ""}`).join(", ")} | Ton ${fertig || "läuft noch"} | Pegel ${pegel.join(" ")} | Last ${last}| ${rec} | ${danach}`;
   });
   for (const [k, [g, s]] of Object.entries(zahl)) console.log(`Summe ${k}: ${g} gut, ${s} schlecht`);
 }
