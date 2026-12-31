@@ -144,7 +144,7 @@ public class MainActivity extends Activity {
         s.setUseWideViewPort(true); // die Seite legt ihre Breite selbst fest, siehe bord.js
         s.setLoadWithOverviewMode(true);
         s.setTextZoom(100);
-        s.setUserAgentString(s.getUserAgentString() + " BuzzLaedtApp/4" + (bord ? " BuzzLaedtBord" : ""));
+        s.setUserAgentString(s.getUserAgentString() + " BuzzLaedtApp/5" + (bord ? " BuzzLaedtBord" : ""));
         web.setWebViewClient(new Seiten());
         web.setWebChromeClient(new Ortung());
         rahmen.addView(web, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
