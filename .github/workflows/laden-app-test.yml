@@ -2,7 +2,8 @@ name: Android-App „Buzz lädt“ prüfen
 
 # Baut die App mit einem Wegwerf-Schlüssel und probiert sie auf einem simulierten Handy mit zweitem Bildschirm aus.
 # Teil „uebergabe“ prüft, ob Google Maps auf dem Handy wirklich losleitet, auch wenn es gesperrt ist, Teil „eingabe“ Tastatur und
-# Spracheingabe im Auto. Teil „hoeren“ gibt es nur von Hand: Er spielt der echten Spracherkennung von Google gesprochene Sätze vor.
+# Spracheingabe im Auto, Teil „vorheizen“ die Erinnerung unterwegs. Die nimmt er auf und lässt sie von einem Programm mitschreiben.
+# Teil „hoeren“ gibt es nur von Hand: Er spielt der echten Spracherkennung von Google gesprochene Sätze vor.
 # Ohne Geheimnisse und nur mit Leserechten. Die Bilder stehen als Text im Protokoll (Zeilen mit @@BILD).
 
 on:
@@ -11,7 +12,7 @@ on:
     paths: ["android-laden/**", "web/laden/bord.js", "web/laden/tasten.js", "tools/laden-app-test.mjs", ".github/workflows/laden-app-test.yml"] # reine Änderungen an der Webseite: von Hand starten
   workflow_dispatch:
     inputs:
-      teile: { description: "Teile", default: '["app", "uebergabe", "eingabe"]' }
+      teile: { description: "Teile", default: '["app", "uebergabe", "eingabe", "vorheizen"]' }
       geraete: { description: "Android-Versionen (API)", default: "[35, 36, 37]" }
 
 permissions:
@@ -26,7 +27,7 @@ jobs:
       fail-fast: false
       matrix:
         api: ${{ fromJSON(inputs.geraete || '[35, 36, 37]') }}
-        teil: ${{ fromJSON(inputs.teile || '["app", "uebergabe", "eingabe"]') }}
+        teil: ${{ fromJSON(inputs.teile || '["app", "uebergabe", "eingabe", "vorheizen"]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Testgerät starten
@@ -80,6 +81,18 @@ jobs:
           curl -fsSL --retry 3 -o scrcpy-server https://github.com/Genymobile/scrcpy/releases/download/v4.0/scrcpy-server-v4.0
           echo "84924bd564a1eb6089c872c7521f968058977f91f5ff02514a8c74aff3210f3a  scrcpy-server" | sha256sum -c
           TEIL=${{ matrix.teil }} SCRCPY=scrcpy-server ECHT=echt.apk timeout 900 node tools/laden-app-test.mjs
+      - name: Aufnahmen mitschreiben
+        if: ${{ !cancelled() && matrix.teil == 'vorheizen' }}
+        run: |
+          pip install --quiet --break-system-packages faster-whisper
+          python3 - <<'PY'
+          import glob
+          from faster_whisper import WhisperModel
+          m = WhisperModel("small", device="cpu", compute_type="int8")
+          for f in sorted(glob.glob("ton/*.wav")):
+              teile, was = m.transcribe(f, language="de", vad_filter=True)
+              print(f, "|", " ".join(f"[{t.start:.1f} s]{t.text}" for t in teile) or "nichts zu hören")
+          PY
       - name: Bilder ins Protokoll
         if: ${{ !cancelled() }}
         run: |

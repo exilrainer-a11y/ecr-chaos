@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Android Auto zeigt im Stand nur Apps, die sich als Spiel eintragen (appCategory) und CAR_LAUNCHER nennen. Beides braucht Android 15. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="de.buzzlaedt.app" android:versionCode="3" android:versionName="3">
+    package="de.buzzlaedt.app" android:versionCode="4" android:versionName="4">
   <uses-sdk android:minSdkVersion="35" android:targetSdkVersion="36"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
@@ -9,9 +9,14 @@
   <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
   <!-- Für die Spracheingabe im Auto. Gefragt wird erst, wenn dort jemand auf das Mikrofon tippt -->
   <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+  <!-- Für die Erinnerung ans Vorheizen, während Google Maps leitet -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
   <queries>
     <package android:name="com.google.android.apps.maps"/>
     <intent><action android:name="android.speech.RecognitionService"/></intent>
+    <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
   </queries>
   <!-- Ohne Sicherung in die Cloud: In den App-Daten liegt der Zugang zu Home Assistant -->
   <!-- Eigener Name, damit man sie auf dem Handy von der Browser-Version „Buzz lädt“ unterscheiden kann -->
@@ -35,5 +40,7 @@
     <!-- Vom Auto aus: weckt das Handy, fragt nach dem Entsperren und öffnet dann Google Maps oder die Frage nach dem Mikrofon -->
     <activity android:name=".Uebergabe" android:exported="false" android:taskAffinity="" android:excludeFromRecents="true"
         android:showWhenLocked="true" android:turnScreenOn="true" android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"/>
+    <!-- Sagt unterwegs Bescheid, wann die Batterie vorgeheizt werden soll -->
+    <service android:name=".Vorheizen" android:exported="false" android:foregroundServiceType="location"/>
   </application>
 </manifest>

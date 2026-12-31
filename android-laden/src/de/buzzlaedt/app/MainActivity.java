@@ -48,6 +48,7 @@ public class MainActivity extends Activity {
     static final String SEITE = "https://exilrainer-a11y.github.io/ecr-chaos/laden/";
     private static final int ORTUNG = 1;
     private static final int MIKROFON = 2;
+    private static final int MITTEILUNG = 3;
 
     private LinearLayout rahmen;
     private View statusstreifen;
@@ -69,7 +70,7 @@ public class MainActivity extends Activity {
             }
             String stand = "ersatz";
             try {
-                startActivity(new Intent(Intent.ACTION_VIEW, uebergeben).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                startActivity(new Intent(Intent.ACTION_VIEW, Vorheizen.uebernimm(MainActivity.this, uebergeben)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             } catch (ActivityNotFoundException | SecurityException e) {
                 stand = "fehlt";
             }
@@ -83,6 +84,8 @@ public class MainActivity extends Activity {
         }
     };
     private SpeechRecognizer ohr;
+    private Ansage probe; // „Ansage testen“
+    private Runnable danach; // geht nach der Frage nach den Mitteilungen weiter
     private String ortFuer;
     private GeolocationPermissions.Callback ortAntwort;
 
@@ -141,7 +144,7 @@ public class MainActivity extends Activity {
         s.setUseWideViewPort(true); // die Seite legt ihre Breite selbst fest, siehe bord.js
         s.setLoadWithOverviewMode(true);
         s.setTextZoom(100);
-        s.setUserAgentString(s.getUserAgentString() + " BuzzLaedtApp/3" + (bord ? " BuzzLaedtBord" : ""));
+        s.setUserAgentString(s.getUserAgentString() + " BuzzLaedtApp/4" + (bord ? " BuzzLaedtBord" : ""));
         web.setWebViewClient(new Seiten());
         web.setWebChromeClient(new Ortung());
         rahmen.addView(web, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
@@ -237,6 +240,7 @@ public class MainActivity extends Activity {
         uhr.removeCallbacksAndMessages(null);
         if (uebergibt == this) uebergibt = null;
         still();
+        if (probe != null) probe.still();
         rahmen.removeView(web);
         web.destroy();
         super.onDestroy();
@@ -250,15 +254,48 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int nr, String[] rechte, int[] antworten) {
         super.onRequestPermissionsResult(nr, rechte, antworten);
         if (nr == MIKROFON) hoere();
+        if (nr == MITTEILUNG && danach != null) {
+            Runnable tun = danach;
+            danach = null;
+            tun.run();
+        }
         if (nr != ORTUNG || ortAntwort == null) return;
         ortAntwort.invoke(ortFuer, darfOrten(), false);
         ortAntwort = null;
     }
 
+    /** Die Erinnerung ans Vorheizen steht auch als Mitteilung auf dem Handy. Gefragt wird nur dort, gesprochen wird auch ohne sie. */
+    private void mitMitteilung(Runnable tun) {
+        if (bord || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+            tun.run();
+            return;
+        }
+        danach = tun;
+        requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, MITTEILUNG);
+    }
+
+    /** „Ansage testen“: spricht denselben Satz auf demselben Weg wie die Erinnerung unterwegs. */
+    private void sprich(String text) {
+        if (probe != null) probe.still();
+        probe = new Ansage(getApplicationContext(), text, 0, new Ansage.Zuhoerer() {
+            @Override
+            public void stand(Ansage wer, String stand) {
+                if (wer == probe) web.evaluateJavascript("window.ansage && window.ansage('" + stand + "')", null);
+            }
+        });
+    }
+
     /** Fremde Seiten und Google Maps öffnen sich immer auf dem Handy, denn im Auto lässt Android Auto keine anderen Apps zu. */
-    private void aufDemHandy(Uri ziel) {
+    private void aufDemHandy(final Uri ziel) {
         if (!bord) {
-            if (!Uebergabe.oeffne(this, ziel)) Toast.makeText(this, "Dafür wurde auf dem Handy keine App gefunden.", Toast.LENGTH_LONG).show();
+            Runnable auf = new Runnable() {
+                @Override
+                public void run() {
+                    if (!Uebergabe.oeffne(MainActivity.this, ziel)) Toast.makeText(MainActivity.this, "Dafür wurde auf dem Handy keine App gefunden.", Toast.LENGTH_LONG).show();
+                }
+            };
+            if (Vorheizen.braucht(ziel)) mitMitteilung(auf);
+            else auf.run();
             return;
         }
         uebergibt = this;
@@ -393,14 +430,24 @@ public class MainActivity extends Activity {
         public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest anfrage) {
             Uri ziel = anfrage.getUrl();
             if (!anfrage.isForMainFrame() || ziel.toString().startsWith(SEITE) || anmeldung(ziel)) return false;
-            if ("buzzlaedt".equals(ziel.getScheme())) auftrag(v.getUrl(), ziel.getSchemeSpecificPart());
-            else aufDemHandy(ziel);
+            boolean eigen = v.getUrl() != null && v.getUrl().startsWith(SEITE); // Fremde Seiten haben der App nichts zu sagen
+            if (!"buzzlaedt".equals(ziel.getScheme())) aufDemHandy(eigen ? ziel : Vorheizen.ohne(ziel));
+            else if (eigen) auftrag(ziel.getSchemeSpecificPart());
             return true;
         }
 
-        /** Aufträge der eigenen Seite an die App: „hoeren“ und „still“. Fremde Seiten haben hier nichts zu sagen. */
-        private void auftrag(String von, String was) {
-            if (!bord || von == null || !von.startsWith(SEITE)) return;
+        /** Aufträge der eigenen Seite an die App: „ansage?…“, im Auto auch „hoeren“ und „still“. */
+        private void auftrag(final String was) {
+            if (was.startsWith("ansage?")) {
+                mitMitteilung(new Runnable() {
+                    @Override
+                    public void run() {
+                        sprich(was.substring(7));
+                    }
+                });
+                return;
+            }
+            if (!bord) return;
             still();
             if (!"hoeren".equals(was)) return;
             if (createDeviceContext(Context.DEVICE_ID_DEFAULT).checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) hoere();
