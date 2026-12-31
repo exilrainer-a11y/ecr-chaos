@@ -290,6 +290,13 @@ const SATZ = "Hinweis vom Ladeplan. Jetzt die Batterie vorheizen. Im Buzz auf La
 const dienst = () => { const d = sh(`dumpsys activity services ${PAKET}/.Vorheizen`); return /isForeground=true/.test(d) ? d.match(/isForeground=true[^\n]*types=(\w+)/)?.[1] || "läuft" : ""; };
 const mitteilungen = () => sh("dumpsys notification --noredact").split(/\n\s*NotificationRecord\(/).slice(1).filter(x => /pkg=de\.buzzlaedt\.app/.test(x.split("\n")[0])).map(x => ({ id: +x.match(/ id=(\d+)/)?.[1], wann: x.match(/mUpdateTimeMs=(\d+)/)?.[1], titel: x.match(/android\.title=String \((.*)\)/)?.[1], text: x.match(/android\.text=String \((.*)\)/)?.[1] })).filter(m => m.id < 100); // ohne die Klammer, mit der Android mehrere zusammenfasst
 const erinnert = () => mitteilungen().find(m => m.id === 2), vorrang = () => sh("dumpsys audio").split("\n").filter(z => /(?:request|abandon)AudioFocus\(\)/.test(z) && /buzzlaedt/.test(z)).map(z => z.trim().slice(0, 260));
+const anruf = () => Math.max(0, ...[...sh("dumpsys telephony.registry").matchAll(/mCallState=(\d)/g)].map(m => +m[1])); // 1 klingelt, 2 abgehoben
+const auflegen = () => { try { adb("emu", "gsm", "cancel", "5551234"); } catch { /* gerade kein Anruf */ } };
+async function klingeln() { auflegen(); await pause(1500); adb("emu", "gsm", "call", "5551234"); await warte("es klingelt", () => anruf() === 1, 15000); }
+async function abheben() { // nur drücken, solange es klingelt, sonst legt die Taste gleich wieder auf
+  for (let v = 0; v < 4 && anruf() === 1; v++) { sh("input keyevent 5"); await warte("Antwort", () => anruf() !== 1, 5000).catch(() => {}); }
+  if (anruf() !== 2) throw new Error("nicht abgehoben: " + sh("dumpsys telecom | grep -E 'SET_|REQUEST_|DISCONNECT|MISSED|FILTER' | tail -14 || true").replace(/\s+/g, " ").slice(0, 1500));
+}
 const stimme = () => sh("logcat -d -v time -s Ansage").trim().split("\n").slice(-4).map(z => z.slice(0, 420)).join("\n    ");
 let aufnahmen = 0;
 async function horche(name) { // nimmt auf, was aus dem simulierten Handy zu hören ist. Zurück kommt eine Funktion, die die Aufnahme beendet
@@ -328,13 +335,12 @@ async function vorheizen() {
     const stand = () => js("document.querySelector('#ansageStand').textContent"); await warte("spricht", async () => /spricht jetzt/.test(await stand()), 60000).catch(async e => { throw new Error(`${e.message} ${await stand()}\n${stimme()}\n${sh("logcat -d -v time | grep -iE 'tts|TextToSpeech' | tail -30 || true").slice(0, 6000)}`); }); const t = Date.now(); await warte("fertig", async () => /Hast du es gehört/.test(await stand()), 30000).catch(async e => { throw new Error(`${e.message} ${await stand()} ${vorrang().slice(-4).join(" | ")} ${stimme()}`); });
     const s = ((Date.now() - t) / 1000).toFixed(1); await pause(700); await seitenbild("v1-handy"); return `„${frage}“, gesprochen ${s} s, ${zu()}\n    ${stimme()}`;
   });
-  if (process.env.TEIL === "anrufe") { // vorübergehend: Geht die Verstärkung nach einem Telefonat verloren?
-    const anruf = () => Math.max(0, ...[...sh("dumpsys telephony.registry").matchAll(/mCallState=(\d)/g)].map(m => +m[1]));
+  if (/^anrufe/.test(process.env.TEIL)) { // vorübergehend: Geht die Verstärkung nach einem Telefonat verloren?
     for (let i = 1; i <= 8; i++) await pruefe("Anruf " + i, async () => {
-      hier = [9.4797, 51.3127]; await amHandy(mitStopps([{ ...A, m: 15000, ab: 0, bis: 60 }])); await warte("Dienst", dienst, 8000); await pause(22000);
-      adb("emu", "gsm", "call", "5551234"); await warte("es klingelt", () => anruf() === 1, 15000); const vor = erinnert()?.wann, n = vorrang().length; hier = [A.lon, A.lat];
-      await warte("Mitteilung", () => { const m = erinnert(); return m && m.wann !== vor; }, 40000); await pause(4000); sh("input keyevent 5"); await warte("abgehoben", () => anruf() === 2, 15000); await pause(7000);
-      const zu = await horche("anruf-" + i); adb("emu", "gsm", "cancel", "5551234");
+      hier = [9.4797, 51.3127]; await amHandy(mitStopps([{ ...A, m: 15000, ab: 0, bis: 60 }])); await warte("Dienst", dienst, 8000); await pause(20000);
+      await klingeln(); const vor = erinnert()?.wann, n = vorrang().length; hier = [A.lon, A.lat];
+      await warte("Mitteilung", () => { const m = erinnert(); return m && m.wann !== vor; }, 40000); await pause(2500); await abheben(); await pause(6500);
+      const zu = await horche("anruf-" + i); auflegen();
       const wo = await warte("spricht", () => { // welche Tonspur und welcher Verstärker hängen an welchem Ausgang?
         const z = sh("dumpsys media.audio_flinger").split("\n").filter(z => /^\s*(Output thread|- Output thread|I\/O handle|\d+ Effect Chains|\d+ effects for session|Effect ID|\d{5}\s)|^\s+(\S+\s+)?\d+\s+yes\s|TYPE fe3199be|gain|Standby/i.test(z)); return z.some(z => /\syes\s/.test(z)) && z.map(z => z.trimEnd().slice(0, 210)).join("\n      ");
       }, 40000).catch(e => e.message);
@@ -383,10 +389,9 @@ async function vorheizen() {
   });
   await pruefe("Es klingelt, dann läuft ein Telefonat: Mitteilung sofort, gesprochen wird nach dem Auflegen", async () => {
     hier = [9.4797, 51.3127];
-    const anruf = () => Math.max(0, ...[...sh("dumpsys telephony.registry").matchAll(/mCallState=(\d)/g)].map(m => +m[1])); // 1 klingelt, 2 abgehoben
-    await amHandy(mitStopps([{ ...A, m: 15000, ab: 1, bis: 60 }])); await warte("Dienst", dienst, 8000); await pause(62000); adb("emu", "gsm", "call", "5551234"); await warte("es klingelt", () => anruf() === 1, 15000); const vor = erinnert()?.wann, n = vorrang().length; hier = [A.lon, A.lat];
+    await amHandy(mitStopps([{ ...A, m: 15000, ab: 1, bis: 60 }])); await warte("Dienst", dienst, 8000); await pause(62000); await klingeln(); const vor = erinnert()?.wann, n = vorrang().length; hier = [A.lon, A.lat];
     await warte("Mitteilung", () => { const m = erinnert(); return m && m.wann !== vor; }, 40000); await pause(4000); const klingelt = anruf() === 1, dabei = vorrang().length - n; if (klingelt) assert.equal(dabei, 0, "spricht nicht ins Klingeln");
-    sh("input keyevent 5"); await warte("abgehoben", () => anruf() === 2, 15000); await pause(7000); const versuche = vorrang().slice(n); assert.ok(!versuche.some(z => /abandon/.test(z)), "noch nicht gesprochen: " + versuche.join(" | ")); const zu = await horche("nach-telefonat"); assert.equal(anruf(), 2, "telefoniert noch"); adb("emu", "gsm", "cancel", "5551234");
+    await abheben(); await pause(7000); const versuche = vorrang().slice(n); assert.ok(!versuche.some(z => /abandon/.test(z)), "noch nicht gesprochen: " + versuche.join(" | ")); const zu = await horche("nach-telefonat"); assert.equal(anruf(), 2, "telefoniert noch"); auflegen();
     await warte("danach gesprochen", () => vorrang().slice(n).some(z => /abandon/.test(z)), 60000); await pause(700); await warte("Dienst beendet", () => !dienst(), 15000); return `${klingelt ? "schweigt beim Klingeln" : "Klingeln verpasst"}, ${versuche.length} Versuche im Gespräch, ${zu()}`;
   });
   await pruefe("Ohne Standort: Google Maps leitet trotzdem, keine Erinnerung und kein Absturz", async () => {
@@ -416,7 +421,7 @@ const fazit = () => { if (systemabsturz()) schlecht++; console.log(schlecht ? `$
 if (process.env.TEIL === "uebergabe") { await uebergabe(); fazit(); }
 if (process.env.TEIL === "eingabe") { await eingabe(); fazit(); }
 if (process.env.TEIL === "hoeren") { await hoeren(); fazit(); }
-if (/^(vorheizen|anrufe)$/.test(process.env.TEIL)) { await vorheizen(); fazit(); }
+if (/^(vorheizen|anrufe)/.test(process.env.TEIL)) { await vorheizen(); fazit(); }
 
 await pruefe("Funkloch beim ersten Start: Fehlerseite, danach geht es weiter", async () => {
   adb("reverse", "--remove", "tcp:8000"); starte(0, "LAUNCHER"); await warte("Fehlerseite", () => js("/Keine Verbindung/.test(document.body.innerText)")); await pause(1500); bild("01-funkloch");
