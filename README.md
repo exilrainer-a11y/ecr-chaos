@@ -34,7 +34,7 @@ und Änderungen an `web/laden/` kommen ohne neue APK in der App an.
 
 - **Voraussetzung:** Android 15 oder neuer; in Android Auto unter „Entwicklereinstellungen“ die Option „Unbekannte Quellen“
 - **Auto-Ansicht:** `web/laden/bord.js` und die Regeln mit `.bord` in `style.css`, nur aktiv, wenn die App sie über die Browserkennung anfordert. Im ID. Buzz hat sie rund 1036 × 482 Bildpunkte Platz
-- **Bauen:** `android-laden/build.sh` (Schlüssel und Passwort als Umgebungsvariablen, nie im Repo). Für Updates denselben Schlüssel nehmen und `versionCode` im Manifest erhöhen
+- **Bauen:** `android-laden/build.sh` (Schlüssel und Passwort als Umgebungsvariablen, nie im Repo). Für Updates denselben Schlüssel nehmen und die Fassung an drei Stellen erhöhen: im Manifest, bei `BuzzLaedtApp/` in `MainActivity.java` und als `APP_FASSUNG` in `web/laden/version.js` (der Test vergleicht sie). In einer älteren App weist die Webseite dann auf die neue hin
 - **Navigation:** Google Maps läuft auf dem Handy. Auf einem gesperrten Handy verliert es den Auftrag, deshalb weckt `Uebergabe.java` das Handy, fragt nach dem Entsperren und öffnet erst danach die Route. Dann schließt sich die App im Auto und macht Platz
 - **Erinnerung ans Vorheizen:** Die Webseite hängt Ort, Zeit und Text an den Link zu Google Maps (`ansageAnhang` in `app.js`). `Vorheizen.java` nimmt den Anhang ab, läuft während der Fahrt als sichtbarer Dienst mit und vergleicht den Standort auf dem Handy mit der Lage der Säule. `Ansage.java` spricht über denselben Tonkanal wie eine Navigation
 - **Prüfen:** `.github/workflows/laden-app-test.yml` probiert die App auf einem simulierten Handy mit zweitem Bildschirm aus, auch die Übergabe an Google Maps bei gesperrtem Handy. Android Auto selbst gibt es dort nicht

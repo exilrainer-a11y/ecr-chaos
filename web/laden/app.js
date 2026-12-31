@@ -427,7 +427,10 @@ function ohneRutschen(f) {
   const i = summe && lage(summe).top >= feld.top - 1 ? -1 : vor.length && da(vor[0]) ? 0 : vor.reduce((b, r, k) => da(r) && (b < 0 || weit(r) < weit(vor[b])) ? k : b, -1); // steht der Plan noch von oben da, bleibt er so stehen
   f(); const nach = knoepfe(); if (i >= 0 && nach[i] && (!i || nach.length === vor.length)) inhalt.scrollTop += lage(nach[i]).top - vor[i].top;
 }
-const frischRoute = meldung => { const oben = inhalt.scrollTop; zeigeRoute(meldung); inhalt.scrollTop = oben; }; // neu aufbauen, ohne dass die Liste springt
+const frischRoute = meldung => { // neu aufbauen, ohne dass die Liste springt oder „Zu Hause ändern“ mitten im Tippen zugeht
+  const oben = inhalt.scrollTop, auf = $("#heim")?.open, ort = $("#heimOrt"), dort = ort && document.activeElement === ort; zeigeRoute(meldung);
+  if (auf) { $("#heim").open = true; $("#heimOrt").value = ort.value; if (dort) $("#heimOrt").focus(); } inhalt.scrollTop = oben;
+};
 async function rechne(springen = true, unterwegs = false, halten = false) { // halten: Scheitert diese Nachbesserung, bleibt der gezeigte Plan stehen
   springen = sprung ||= springen; R.unterwegs = unterwegs; R.nachholen = false; const nr = ++lauf, knopf = $("#los"), sag = t => { if (nr !== lauf || !$("#erg")) return; if (!springen && plan) $("#erg").classList.add("rechnet"); else $("#erg").innerHTML = `<p class="meldung">${t}</p>`; };
   for (const k of ["reserve", "maxSoc", "aufschlag"]) { const n = $("#p-" + k).valueAsNumber; if (n >= 0) M.plan[k] = n; }
