@@ -11,7 +11,8 @@ export function gesprochen(t) {
   if (/(^|\s)(nach hause|zu ?hause|daheim)( fahren)?$/i.test(t)) return "Zu Hause";
   const befehl = /^(?:(?:ich|wir) (?:will|wollen|möchten?|muss|müssen) |(?:navigier|fahr|bring|führ|leit)e?n? (?:mich |uns )?(?:bitte )?|(?:route|navigation|weg) (?=nach |zu |zum |zur )|such(?:e|en)? (?:bitte )?)(?:nach |zu |zum |zur |in |an )?/i;
   const ort = (befehl.test(t) ? t.replace(befehl, "").replace(/ fahren$/i, "") : t.replace(/^(?:nach|ziel|adresse) (?:ist )?/i, "")).trim().replace(/(\d ?[a-z]?) in (?=\S)/i, "$1, "); // „Königsplatz 5 in Kassel“ findet die Ortssuche sonst in Osterode
-  return /^(?:nach|zu[mr]?|in|an)?$/i.test(ort) ? "" : ort[0].toUpperCase() + ort.slice(1); // „Navigiere nach“ allein ist noch kein Ort
+  const halb = /^(?:(?:navigiere?n?|fahre|bringe?|führe?|leite|suche?|navigation|route|mich|uns|bitte|nach|zu[mr]?|in|an)(?: |$))*$/i; // „Navigiere“ oder „Navigiere bitte nach“ allein ist noch kein Ort
+  return halb.test(ort) ? "" : ort[0].toUpperCase() + ort.slice(1);
 }
 
 const MIKRO = `<svg viewBox="0 0 24 24"><rect x="9" y="2.500" width="6" height="11.500" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3.500M8.500 21.500h7"/></svg>`;
