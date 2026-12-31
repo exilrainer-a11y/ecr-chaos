@@ -397,7 +397,7 @@ await pruefe("Bildschirm im Auto weg (Zündung aus): kein Absturz, auf dem Handy
 });
 await pruefe("Handy: Kilometer stehen beim Öffnen gleich in der Liste, ohne Nachfrage", async () => {
   const vorher = fragen(); await setze("m.blick=[51.3127,9.4797,13]"); await pause(2500);
-  const km = await warte("Kilometer", () => js("[...document.querySelectorAll('#inhalt .zeile .km')].map(e=>e.innerText).slice(0,4).join(', ')"), 100000); assert.equal(fragen(), vorher); bild("22-handy-km"); return km;
+  const km = await warte("Kilometer", () => js("[...document.querySelectorAll('#inhalt .zeile .km')].map(e=>e.innerText).slice(0,4).join(', ')"), 100000).catch(async e => { throw new Error(e.message + " " + await ortLage()); }); assert.equal(fragen(), vorher); bild("22-handy-km"); return km;
 });
 for (const [g, name] of [["1036x482/160", "buzz"], ["800x480/160", "klein"], ["1920x1080/160", "gross"], ["1042x1080/160", "hoch"]]) // buzz: so viel Platz ist im ID. Buzz
   await pruefe("Bildschirm im Auto " + g, async () => {
