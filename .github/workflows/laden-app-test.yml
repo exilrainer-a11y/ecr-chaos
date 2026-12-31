@@ -14,6 +14,7 @@ on:
     inputs:
       teile: { description: "Teile", default: '["app", "uebergabe", "eingabe", "vorheizen"]' }
       geraete: { description: "Android-Versionen (API)", default: "[35, 36, 37]" }
+      seite: { description: "Webseite von einem anderen Zweig nehmen, zum Beispiel main. So zeigt sich, ob eine neue App auch mit der Seite läuft, die gerade online ist", default: "" }
 
 permissions:
   contents: read
@@ -30,6 +31,10 @@ jobs:
         teil: ${{ fromJSON(inputs.teile || '["app", "uebergabe", "eingabe", "vorheizen"]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Webseite von einem anderen Zweig
+        if: ${{ inputs.seite }}
+        env: { ZWEIG: "${{ inputs.seite }}" }
+        run: git fetch -q --depth 1 origin "refs/heads/$ZWEIG" && git rm -rq web && git checkout FETCH_HEAD -- web && cat web/laden/version.js
       - name: Testgerät starten
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
