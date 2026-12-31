@@ -240,7 +240,7 @@ function zeigeListe() {
     + `<h2 style="margin-top:0">Am günstigsten hier</h2>` + (geladen?.ok === false ? `<p class="meldung">Die Belegung ist gerade nicht abrufbar. Preise und Säulen stimmen trotzdem.</p>` : "") + (sicht.length ? sicht.slice(0, 30).map((s, i) => zeileSt(s, i, "", vonMir ? kmText(Math.max(.1, s.weit)) : "")).join("") : `<p class="leise">${umStand === "laedt" ? "Die Umgebung der Säulen wird gerade geprüft." : umStand === "weit" ? "Für den Filter nach WC, Essen oder Hunderunde sind hier zu viele Säulen." : M.nahe.length ? `Hier ist an keiner Säule ${naheText(M.nahe)} eingetragen.` : M.nurFrei ? "Hier ist gerade keine Säule als frei gemeldet. Schalte „Nur freie“ aus, um alle zu sehen." : "Im Kartenausschnitt sind keine passenden Säulen geladen."} Such einen Ort oder zoom näher heran.</p>`)
     + (M.nurFrei ? `<p class="leise"><small>Säulen ohne aktuelle Belegungsmeldung sind ausgeblendet.</small></p>` : "")
     + `<p class="leise"><small>Preise in € je kWh, Stand ${datumText(STAND)}. Bei „?“, „~“ und „ab“ vor dem Laden in der App nachsehen.${vonMir && sicht.length ? " Kilometer: Luftlinie ab deinem Standort." : ""}</small></p>`;
-  inhalt.querySelectorAll(".zeile").forEach(b => b.onclick = () => { const s = sicht[b.dataset.i]; karte.panTo([s.lat, s.lon]); zeigeStation(s); });
+  const da = sicht; inhalt.querySelectorAll(".zeile").forEach(b => b.onclick = () => { const s = da[b.dataset.i]; karte.panTo([s.lat, s.lon]); zeigeStation(s); });
   const z = $("#zuKarten"); if (z) z.onclick = () => wechsle("tarife");
 }
 const kmText = x => x.toLocaleString("de-DE", { maximumFractionDigits: x < 10 ? 1 : 0 }) + " km";
