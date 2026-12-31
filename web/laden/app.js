@@ -3,10 +3,10 @@ import * as K from "./kern.js";
 import * as HA from "./ha.js";
 import { AUTOS } from "./autos.js";
 import * as U from "./umfeld.js";
-import { VERSION, VOM } from "./version.js";
+import { VERSION, VOM, APP_FASSUNG } from "./version.js";
 
 // Die Android-App gibt sich über die Browserkennung zu erkennen. BORD: Sie zeigt die Seite gerade auf dem Bildschirm im Auto (siehe bord.js)
-const FASSUNG = +(navigator.userAgent.match(/BuzzLaedtApp\/(\d+)/)?.[1] || 0), APP = FASSUNG > 0, BORD = window.BORD;
+const FASSUNG = +(navigator.userAgent.match(/BuzzLaedtApp\/(\d+)/)?.[1] || 0), APP = FASSUNG > 0, BORD = window.BORD, ALT = APP && FASSUNG < APP_FASSUNG;
 const $ = s => document.querySelector(s), inhalt = $("#inhalt"), blatt = $("#blatt");
 const h = t => String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const euro = n => n.toLocaleString("de-DE", { style: "currency", currency: "EUR" });
@@ -18,6 +18,7 @@ const M = Object.assign({ aktiv: ["adhoc", "enbw-s", "ewe", "adac", "electrovers
   strecken: [], zuhause: null, hand: null, fahrt: null, autoId: "buzz", garage: {}, zehn80: null,
   plan: { reserve: 10, ziel: 15, maxSoc: 80, aufschlag: 10, modus: 10, minKw: 100 } }, JSON.parse(localStorage.getItem("laden") || "{}"));
 M.plan.maxWeg ??= 5; // km Luftlinie neben der Strecke
+M.plan.heizen ??= 1; // Batterie vorheizen: 0 nie, 1 wenn es lohnt, 2 immer
 M.nahe ??= []; M.plan.nahe ??= []; // gewünscht an der Säule: wc, essen, hund (Karte und Route getrennt, wie bei der Leistung)
 // Direktlink auf einen Kartenausschnitt: #51.3127,9.4797,13
 const ausschnitt = location.hash.match(/^#(-?[\d.]+),(-?[\d.]+),(\d+)$/); if (ausschnitt) M.blick = ausschnitt.slice(1).map(Number);
@@ -105,7 +106,7 @@ async function belegungLaden(sts, kaesten, mitAc) {
 // Zwei gleichartige Routendienste: fällt einer aus, übernimmt der andere
 let router = ["https://router.project-osrm.org", "https://routing.openstreetmap.de/routed-car"];
 async function strecke(pts, form = "false") {
-  const pfad = `/route/v1/driving/${pts.map(p => p.map(x => x.toFixed(6)).join(",")).join(";")}?overview=${form}&geometries=geojson`; let d;
+  const pfad = `/route/v1/driving/${pts.map(p => p.map(x => x.toFixed(6)).join(",")).join(";")}?overview=${form}&geometries=geojson${form === "full" ? "&annotations=duration,distance" : ""}`; let d; // Zeiten je Teilstück: für die Stelle, an der das Vorheizen beginnt
   const [eins, zwei] = router;
   try { d = await hole(eins + pfad, {}, 8000); } catch {
     try { d = await hole(zwei + pfad, {}, 12000); router = [zwei, eins]; } catch { d = await hole(eins + pfad, {}, 8000); }
@@ -315,11 +316,25 @@ const handGilt = () => !!(haAktiv() && M.hand && Date.now() - M.hand.um < 72e5 &
 const akkuJetzt = () => handGilt() ? M.hand.soc : M.auto.soc;
 const setzeAkku = soc => { if (haAktiv()) M.hand = { soc, um: Date.now() }; else M.auto.soc = soc; merke(); leisteAuto(); };
 const autoZeile = () => `${istBuzz() ? "ID. Buzz" : h(auto().name)} mit <b>${akkuJetzt()} %</b>${handGilt() ? " (von Hand eingetragen)" : haAktiv() ? (M.auto.zeit ? " · Stand " + alter(M.auto.zeit) : "") : " (von Hand eingetragen)"}`;
+// Temperaturen fürs Vorheizen. Außen zählt zwölf Stunden lang der Wert von Hand, sonst die Vorhersage für unterwegs, sonst Home Assistant
+const heizt = () => !!auto().heizt, luftVonHand = () => R.luft && Date.now() - R.luft.um < 432e5 ? R.luft.t : null, luftVonSelbst = () => R.wetter?.luft ?? (haAktiv() ? M.auto.luft ?? null : null), luft = () => luftVonHand() ?? luftVonSelbst();
+function batterieBei(ab) { // bei der Abfahrt: Seit der letzten Meldung des Autos gleicht sie sich an die Luft an. Ohne Meldung stand das Auto wohl zwölf Stunden draußen
+  const l = luft(), zeit = haAktiv() && M.auto.batterie != null ? +new Date(M.auto.zeit) : NaN; if (!heizt() || l == null) return null;
+  const drum = luftVonHand() ?? (R.wetter?.start ? K.tempMittel(R.wetter.start, zeit < ab ? zeit : zeit ? ab : ab - 432e5, ab) : null) ?? l;
+  return zeit ? K.geparkt(M.auto.batterie, drum, Math.max(0, ab - zeit) / 6e4) : drum;
+}
+// Vorhersage beim Losfahren, nach einer und nach zwei Stunden (Open-Meteo). Die Orte gehen nur auf rund 10 km genau hinaus. Ohne Antwort geht es ohne sie weiter
+async function wetter(ab) {
+  const min = R.r.duration / 60, wann = [0, 60, 120].map(x => Math.min(x, min)), orte = wann.map(x => K.punktBei(R.voll, R.cumVoll, x / min * R.laenge)), tage = Math.max(1, Math.ceil((ab - Date.now()) / 864e5) + 2); if (tage > 16) return {};
+  const d = await hole(`https://api.open-meteo.com/v1/forecast?latitude=${orte.map(o => o[1].toFixed(1))}&longitude=${orte.map(o => o[0].toFixed(1))}&hourly=temperature_2m&timeformat=unixtime&past_days=1&forecast_days=${tage}`, {}, 5000);
+  const t = d.map((x, i) => K.tempMittel(x.hourly, +ab + wann[i] * 6e4)); return t.includes(null) ? {} : { luft: t.reduce((a, x) => a + x, 0) / t.length, start: d[0].hourly };
+}
+const grad = t => String(Math.round(t)).replace("-", "−") + "\u00a0°C";
 const alter = z => { const m = (Date.now() - new Date(z)) / 6e4; return !(m >= 0) ? "unbekannt" : m < 2 ? "gerade eben" : m < 90 ? `vor ${Math.round(m)} Min.` : m < 2880 ? `vor ${Math.round(m / 60)} Std.` : `vor ${Math.round(m / 1440)} Tagen`; };
 
 function zeigeRoute(meldung) {
   offen = null;
-  const ziel = fahrtziel();
+  const ziel = fahrtziel(), auf = !!$("#reserven")?.open;
   inhalt.innerHTML = `<h1>Ladeplan</h1>${ziel ? `<button type="button" class="knopf" id="neuAb">Ab hier neu planen<small>Ziel ${h(ziel.name)}</small></button><div id="neuFrage"></div>` : ""}<form id="rf" autocomplete="off">
     <div class="feld"><label for="von">Start</label><input id="von" type="search" value="${h(R.start?.name)}"><div class="vorschlag" hidden></div></div>
     <div class="feld"><label for="nach">Ziel</label><input id="nach" type="search" placeholder="Ort oder Adresse" value="${h(R.ziel?.name || "")}"><div class="vorschlag" hidden></div></div>
@@ -331,8 +346,9 @@ function zeigeRoute(meldung) {
     <p class="leise" style="margin:12px 0 4px">Zu Fuß von der Säule erreichbar</p>${mehrwahl("routeNahe", M.plan.nahe)}
     <p class="leise" style="margin:12px 0 4px">Höchstens von der Route entfernt</p>${wahl("routeWeg", [[1, "1 km"], [2, "2 km"], [5, "5 km"], [10, "10 km"]], M.plan.maxWeg)}
     <p class="leise" style="margin:12px 0 4px">Ladestopps</p>${wahl("routeLive", [[0, "Alle Säulen"], [1, "Nur mit Belegungsanzeige"]], M.plan.nurLive ? 1 : 0)}
+    ${heizt() ? `<p class="leise" style="margin:12px 0 4px">Batterie vor dem Schnellladen heizen</p>${wahl("routeHeizen", [[1, "Wenn es lohnt"], [2, "Immer"], [0, "Nie"]], M.plan.heizen)}<small class="leise">Mit Google Maps heizt der ${kurz()} nicht von selbst. Der Plan sagt dir, wann du es einschaltest.</small>` : ""}
     <label for="p-ziel" class="regler">Am Ziel noch im Akku<b id="zielwert">${zielSoc()} %</b></label><input type="range" id="p-ziel" min="5" max="80" step="5" value="${zielSoc()}">
-    <details><summary>Abfahrt und Reserven</summary><label>Abfahrt<input id="ab" type="datetime-local" value="${R.ab ? lokalZeit(R.ab) : ""}"></label><small class="leise">Leer lassen für jetzt</small><div class="paar">
+    <details id="reserven" ${auf ? "open" : ""}><summary>Abfahrt und Reserven</summary><label>Abfahrt<input id="ab" type="datetime-local" value="${R.ab ? lokalZeit(R.ab) : ""}"></label><small class="leise">Leer lassen für jetzt</small>${heizt() ? `<label for="p-luft" class="regler">Außentemperatur<b id="luftwert"></b></label><input type="range" id="p-luft" min="-20" max="30" step="1"><div id="luftText"></div>` : ""}<div class="paar">
       ${[["soc", "Akku beim Start (%)", akkuJetzt()], ["reserve", "Unterwegs mindestens (%)", M.plan.reserve], ["maxSoc", "Laden höchstens bis (%)", M.plan.maxSoc], ["aufschlag", "Autobahn-Aufschlag (%)", M.plan.aufschlag]].map(([k, t, v]) => `<label>${t}<input type="number" inputmode="numeric" id="p-${k}" value="${v}" min="0" max="100"></label>`).join("")}</div></details>
     <button class="knopf" id="los">Ladestopps suchen</button></form><div id="erg" aria-live="polite"></div>`;
   const gleichLos = () => { if (BORD && $("#nach").value) $("#rf").requestSubmit(); }; // im Auto ohne Umweg über den Knopf ganz unten im Formular
@@ -356,10 +372,22 @@ function zeigeRoute(meldung) {
   amMehr("routeNahe", w => { M.plan.nahe = w; merke(); neuRechnen(); });
   amWahl("routeWeg", w => { M.plan.maxWeg = w; merke(); neuRechnen(); });
   amWahl("routeLive", w => { M.plan.nurLive = !!w; merke(); neuRechnen(); });
+  if (heizt()) {
+    amWahl("routeHeizen", w => { M.plan.heizen = w; merke(); neuRechnen(); });
+    maleLuft(); $("#p-luft").oninput = e => { $("#luftwert").textContent = grad(e.target.value); };
+    $("#p-luft").onchange = e => { R.luft = { t: e.target.valueAsNumber, um: Date.now() }; maleLuft(); neuRechnen(); };
+  }
   $("#p-ziel").oninput = e => { $("#zielwert").textContent = e.target.value + " %"; };
   $("#p-ziel").onchange = e => { if (R.ziel?.saeule) R.zielSoc = e.target.valueAsNumber; else M.plan.ziel = e.target.valueAsNumber; merke(); neuRechnen(); };
   $("#rf").onsubmit = e => { e.preventDefault(); document.activeElement.blur(); rechne(); }; // die Tastatur soll nicht über Karte und Plan stehen bleiben
   if (meldung) $("#erg").innerHTML = `<p class="meldung fehler">${h(meldung)}</p>`; else if (plan) zeigePlan();
+}
+function maleLuft() {
+  const l = luft(), s = luftVonSelbst(), akku = haAktiv() && M.auto.batterie != null ? `. Akku zuletzt ${grad(M.auto.batterie)}, ${alter(M.auto.zeit)}` : "";
+  $("#luftwert").textContent = l == null ? "noch unbekannt" : grad(l); $("#p-luft").value = Math.round(l ?? 5);
+  $("#luftText").innerHTML = luftVonHand() != null ? `<button type="button" class="text" id="luftAuto">Wieder automatisch${s == null ? "" : ` (${grad(s)})`}</button>`
+    : `<small class="leise">${R.wetter?.luft != null ? `Vorhersage für unterwegs von <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>` : l != null ? "Aus Home Assistant" : R.wetter ? "Die Wettervorhersage ist gerade nicht abrufbar. Stell ein, wie kalt es ist" : "Kommt beim Planen aus der Wettervorhersage"}${akku}</small>`;
+  if ($("#luftAuto")) $("#luftAuto").onclick = () => { R.luft = null; maleLuft(); neuRechnen(); };
 }
 async function ortAus(id, r) {
   const t = $(id).value.trim();
@@ -399,7 +427,10 @@ function ohneRutschen(f) {
   const i = summe && lage(summe).top >= feld.top - 1 ? -1 : vor.length && da(vor[0]) ? 0 : vor.reduce((b, r, k) => da(r) && (b < 0 || weit(r) < weit(vor[b])) ? k : b, -1); // steht der Plan noch von oben da, bleibt er so stehen
   f(); const nach = knoepfe(); if (i >= 0 && nach[i] && (!i || nach.length === vor.length)) inhalt.scrollTop += lage(nach[i]).top - vor[i].top;
 }
-const frischRoute = meldung => { const oben = inhalt.scrollTop; zeigeRoute(meldung); inhalt.scrollTop = oben; }; // neu aufbauen, ohne dass die Liste springt
+const frischRoute = meldung => { // neu aufbauen, ohne dass die Liste springt oder „Zu Hause ändern“ mitten im Tippen zugeht
+  const oben = inhalt.scrollTop, auf = $("#heim")?.open, ort = $("#heimOrt"), dort = ort && document.activeElement === ort; zeigeRoute(meldung);
+  if (auf) { $("#heim").open = true; $("#heimOrt").value = ort.value; if (dort) $("#heimOrt").focus(); } inhalt.scrollTop = oben;
+};
 async function rechne(springen = true, unterwegs = false, halten = false) { // halten: Scheitert diese Nachbesserung, bleibt der gezeigte Plan stehen
   springen = sprung ||= springen; R.unterwegs = unterwegs; R.nachholen = false; const nr = ++lauf, knopf = $("#los"), sag = t => { if (nr !== lauf || !$("#erg")) return; if (!springen && plan) $("#erg").classList.add("rechnet"); else $("#erg").innerHTML = `<p class="meldung">${t}</p>`; };
   for (const k of ["reserve", "maxSoc", "aufschlag"]) { const n = $("#p-" + k).valueAsNumber; if (n >= 0) M.plan[k] = n; }
@@ -423,11 +454,13 @@ async function rechne(springen = true, unterwegs = false, halten = false) { // h
       pts.forEach(([x, y], i) => { if (!k0 || cum[i] - k1 > 40) { if (k0) kaesten.push(k0); k1 = cum[i]; const v = pts[Math.max(0, i - 1)]; k0 = [Math.min(x, v[0]), Math.min(y, v[1]), Math.max(x, v[0]), Math.max(y, v[1])]; } else k0 = [Math.min(k0[0], x), Math.min(k0[1], y), Math.max(k0[2], x), Math.max(k0[3], y)]; }); kaesten.push(k0);
       Object.assign(R, { key, r, voll, kaesten: kaesten.map(k => [k[0] - maxWeg / 60 - .01, k[1] - maxWeg / 111 - .005, k[2] + maxWeg / 60 + .01, k[3] + maxWeg / 111 + .005]), laenge, cumVoll: K.kumuliert(voll, laenge), sts: K.verorte(K.stationen(einmal), pts, cum).filter(s => s.dc >= M.plan.minKw && s.off <= maxWeg) });
     }
-    sag("Freie Ladepunkte werden abgefragt …"); 
+    sag("Freie Ladepunkte werden abgefragt …"); const start = R.ab || new Date(), wetterKey = [key, Math.floor(start / 36e5)].join();
+    const vorhersage = heizt() && (R.wetter?.key !== wetterKey || !R.wetter.start && Date.now() - R.wetter.um > 6e4) ? wetter(start).catch(() => wetter(start)).catch(() => ({})) : null; // Scheitert auch der zweite Versuch, frühestens in einer Minute wieder
     if (R.liveKey !== key || Date.now() - R.liveUm > 6e4) { R.liveKey = key; R.liveUm = Date.now(); R.liveOk = null; const p = R.live = belegungLaden(R.sts, R.kaesten).then(ok => { if (R.live === p) { R.liveOk = ok; if (!ok) R.liveUm = 0; } return ok; }); }
     // Der Dienst braucht manchmal über 20 Sekunden: nach 6 Sekunden ohne ihn planen und nachbessern, sobald er da ist
     const frage = R.live, spaet = R.liveOk == null && !await Promise.race([frage.then(() => true), new Promise(f => setTimeout(f, 6000))]), liveOk = !!R.liveOk;
     if (spaet) frage.then(ok => { if (nr === lauf && seite === "route" && R.live === frage) { if (ok && !$("#rf")) R.nachholen = true; else if (ok) rechne(springen && plan?.nr !== nr, unterwegs, plan?.nr === nr); else if (plan?.nr === nr) { plan.spaet = false; if ($("#rf")) ohneRutschen(frischRoute); } } });
+    if (vorhersage) { const d = await vorhersage; if (nr !== lauf) return; R.wetter = { ...d, key: wetterKey, um: Date.now() }; }
     let nahe = M.plan.nahe.length ? [...M.plan.nahe] : null, naheAus = false, naheTeil = false, ohneNahe = false;
     if (nahe) { // auf langen Strecken je Abschnitt nur die routennächsten Säulen prüfen, sonst dauert es zu lange
       sag("WC, Essen und Hunderunde werden geprüft …");
@@ -437,7 +470,10 @@ async function rechne(springen = true, unterwegs = false, halten = false) { // h
       if (!ok) { naheAus = true; nahe = null; }
     }
     sag("Günstigste Ladestopps werden ausgewählt …");
-    const start = R.ab || new Date(), o = { strecke: R.laenge, akku: M.auto.akku, zehn80: zehn80(), soc, verbrauch: M.auto.verbrauch * (1 + M.plan.aufschlag / 100), reserve: M.plan.reserve, ziel: zielSoc(), maxSoc: Math.max(50, Math.min(100, M.plan.maxSoc)), stundenwert: M.plan.modus };
+    const o = { strecke: R.laenge, akku: M.auto.akku, zehn80: zehn80(), soc, verbrauch: M.auto.verbrauch * (1 + M.plan.aufschlag / 100), reserve: M.plan.reserve, ziel: zielSoc(), maxSoc: Math.max(50, Math.min(100, M.plan.maxSoc)), stundenwert: M.plan.modus,
+      batterie: batterieBei(start), luft: luft(), heizen: M.plan.heizen, lohnt: { 2: .15, 35: 1 }[M.plan.modus] || .5, // € je gesparter Minute
+      zielSt: R.ziel.saeule?.dc ? { dc: R.ziel.saeule.dc, preis: K.allePreise(aktive, R.ziel.saeule, "dc", start)[0] || { rang: .79 } } : null };
+    o.vorrat = K.heizVorrat(o);
     const tempo = R.r.duration / 60 / R.laenge, zu = new Set(), besetzt = new Map(), echt = o.verbrauch;
     // Unbekannte Preise mit dem mittleren Ad-hoc-Preis (Dezember 2026: 0,79 €) ansetzen, damit die Reise nicht an Lücken scheitert
     const preis = s => K.allePreise(aktive, s, "dc", start)[0] || { karte: { name: "Preis nicht bekannt" }, preis: .79, rang: .79, start: 0, block: null, geschaetzt: true };
@@ -445,6 +481,7 @@ async function rechne(springen = true, unterwegs = false, halten = false) { // h
     for (let n = 0; n < 30; n++) {
       const v = R.sts.filter(s => !zu.has(s.id) && (!nurLive || K.belegung(s)) && (!nahe || hatNahe(s, nahe))).map(s => ({ ...s, preis: preis(s) }));
       p = K.plane(v, o);
+      if (o.vorrat) { const q = K.plane(v, { ...o, vorrat: 0 }); if (!p || q && q.stopps.length < p.stopps.length) { p = q; o.vorrat = 0; } } // Fürs Heizen gibt es weder einen Halt mehr noch gar keinen Plan
       if (!p && besetzt.size && !egal) { egal = true; besetzt.forEach((_, id) => zu.delete(id)); continue; } // lieber eine volle Säule als gar kein Plan
       if (!p && !voller && o.maxSoc < 100) { voller = true; o.maxSoc = 100; continue; }
       if (!p && nurLive) { nurLive = false; ohneLive = true; voller = egal = false; besetzt.forEach((_, id) => zu.add(id)); o.maxSoc = Math.max(50, Math.min(100, M.plan.maxSoc)); continue; }
@@ -467,7 +504,7 @@ async function rechne(springen = true, unterwegs = false, halten = false) { // h
       if (dicht.length) { dicht.forEach(s => { zu.add(s.st.id); besetzt.set(s.st.id, `${s.st.name} in ${s.st.ort.replace(/^\d+ /, "")}`); }); continue; }
       const zuhaben = halte.filter(s => !K.istOffen(s.st, s.ankunft)); if (zuhaben.length) { zuhaben.forEach(s => zu.add(s.st.id)); continue; }
       const ganz = p.stopps.length ? await strecke([A, ...p.stopps.map(s => [s.st.lon, s.st.lat]), Z], "full") : R.r;
-      erg = K.nachrechnen(p, ganz.legs.map(l => ({ km: l.distance / 1000, min: l.duration / 60 })), { ...o, verbrauch: echt }, start); erg.linie = ganz.geometry.coordinates;
+      erg = K.nachrechnen(p, ganz.legs.map(l => ({ km: l.distance / 1000, min: l.duration / 60 })), { ...o, verbrauch: echt }, start); erg.linie = ganz.geometry.coordinates; erg.etappen = ganz.legs;
       if ((p.stopps.length && erg.tief < o.reserve - 1.5 || erg.ankunftSoc < o.ziel - 1.5) && n < 24) { o.verbrauch *= 1.03; erg = null; continue; }
       break;
     }
@@ -475,10 +512,12 @@ async function rechne(springen = true, unterwegs = false, halten = false) { // h
     if (erg) { if (!unterwegs) merkeStrecke(R.start, R.ziel); M.fahrt = { nach: { ...R.ziel }, um: Date.now() }; merke(); }
     if (!erg) throw new Error("Es wurde kein sicherer Ladeplan gefunden. Versuch es mit mehr Reserve oder einem anderen Zwischenziel.");
     erg.stopps.forEach(s => { const o = R.sts.find(x => x.id === s.st.id); s.st.umwegKm = o.umwegKm; s.st.umwegMin = o.umwegMin; });
+    let bisher = 0; const wegKm = K.kumuliert(erg.linie, erg.km); // Stelle auf der Route, an der das Vorheizen beginnt
+    erg.etappen.forEach((e, i) => { const H = i < erg.stopps.length ? erg.stopps[i].heizen : erg.heizen; if (H?.plan) { const da = K.kmNach(e, H.ab); H.km = e.distance / 1000 - da; H.ort = K.punktBei(erg.linie, wegKm, bisher + da); } bisher += e.distance / 1000; });
     const drin = new Set(erg.stopps.map(s => s.st.id));
     erg.stopps.forEach(s => { s.alt = R.sts.filter(x => !drin.has(x.id) && !zu.has(x.id) && (!nahe || hatNahe(x, nahe)) && Math.abs(x.km - s.st.km) < 20 && K.istOffen(x, s.ankunft)).map(x => ({ ...x, preis: K.allePreise(aktive, x, "dc", start)[0] })).filter(x => x.preis).sort((a, b) => K.blockiert(a) - K.blockiert(b) || a.preis.rang - b.preis.rang || a.off - b.off);
       const frei = s.alt.filter(x => K.belegung(x) === "frei").slice(0, 3); s.alt = K.belegung(s.st) === "frei" ? s.alt.slice(0, 3) : [...frei, ...s.alt.filter(x => !frei.includes(x))].slice(0, 4); });
-    sprung = false; plan = Object.assign(erg, { nr, liveOk, spaet: spaet && R.liveOk == null, gemieden: egal ? [] : [...besetzt.values()], startSoc: soc, start, voller, ohneLive, nahe, naheAus, naheTeil, ohneNahe, knapp, unterwegs, von: R.start, nach: R.ziel }); if (seite === "route") { if (springen) setzeBlatt("mitte"); if (halten && !springen && $("#rf")) ohneRutschen(frischRoute); else if (springen || $("#rf")) frischRoute(); if (springen) zumErgebnis(); maleRoute(springen || !blatt.classList.contains("klein")); }
+    sprung = false; plan = Object.assign(erg, { luft: o.luft, nr, liveOk, spaet: spaet && R.liveOk == null, gemieden: egal ? [] : [...besetzt.values()], startSoc: soc, start, voller, ohneLive, nahe, naheAus, naheTeil, ohneNahe, knapp, unterwegs, von: R.start, nach: R.ziel }); if (seite === "route") { if (springen) setzeBlatt("mitte"); if (halten && !springen && $("#rf")) ohneRutschen(frischRoute); else if (springen || $("#rf")) frischRoute(); if (springen) zumErgebnis(); maleRoute(springen || !blatt.classList.contains("klein")); }
   } catch (e) {
     if (nr === lauf && halten && plan) { plan.spaet = false; if (seite === "route" && $("#rf")) ohneRutschen(frischRoute); }
     else if (nr === lauf) { plan = null; sprung = false; $("#legende").hidden = true; weg.clearLayers(); if (seite === "route") { frischRoute(e.message); if (springen) zumErgebnis(); } }
@@ -497,6 +536,7 @@ function maleRoute(einpassen = true) { // wer die Karte gerade groß ansieht, be
   const l = L.polyline(plan.linie.map(p => [p[1], p[0]]), { color: nacht.matches ? "#54cdf0" : "#0b7fa3", weight: 6, opacity: .85 }).addTo(weg);
   halte = L.layerGroup().addTo(weg); maleHalte();
   L.circleMarker([plan.nach.lat, plan.nach.lon], { radius: 8, color: "#fff", weight: 3, fillColor: "#0b4a5a", fillOpacity: 1 }).addTo(weg);
+  [...plan.stopps.map(s => s.heizen), plan.heizen].filter(H => H?.plan && H.ab).forEach(H => pin({ lat: H.ort[1], lon: H.ort[0], name: "Batterie vorheizen" }, "Vorheizen", "heizen", -200, uhr(H.um)).addTo(weg));
   $("#legende").hidden = false; linie = l; if (einpassen) passeEin();
 }
 const nacht = matchMedia("(prefers-color-scheme:dark)"); nacht.addEventListener("change", () => { if (seite === "route" && plan) maleRoute(false); });
@@ -528,6 +568,33 @@ function zielSaeule(p) { // Ziel ist selbst eine Säule: Belegung und bester Pre
   const s = p.nach.saeule; if (!s) return ""; const b = K.allePreise(aktive, s, art(s), p.ankunft)[0];
   return `<small class="leise">${h(p.nach.zusatz)} · ${kw(s)}</small><div id="zielLive">${platzBild(s)}</div>${umFeld(s)}${b ? `<p>${chip(b)} Mit ${h(b.karte.name)}</p>` : ""}`;
 }
+/* ---------- Batterie vorheizen ---------- */
+const ansageText = () => `Hinweis vom Ladeplan. Jetzt die Batterie vorheizen. Im ${kurz()} auf ${auto().heizt.join(", dann auf ")}.`;
+// Ab Fassung 4 sagt die Android-App unterwegs Bescheid. Was sie dafür braucht, hängt hinten am Link, Google Maps bekommt es nicht zu sehen. Ein leerer Anhang beendet eine alte Erinnerung. Der erste Satz wird auf dem Handy zur Überschrift.
+// Fällig ist die Ansage, sobald die Säule höchstens m Meter Luftlinie entfernt ist, frühestens nach ab und spätestens nach bis Minuten. welche: Nummer des Halts oder "alle"
+function ansageAnhang(welche) {
+  const v = plan.von, alle = welche === "alle"; // nur für eine Fahrt, die bald und hier losgeht. Ein Plan für morgen lässt die Erinnerung von heute in Ruhe
+  if (plan.start - Date.now() > 36e5 || !v.ich && zuletzt && K.km([v.lon, v.lat], [zuletzt.ort.lon, zuletzt.ort.lat]) > 5) return "";
+  const stopps = [...plan.stopps.map((s, i) => [s.heizen, s.st, i]), [plan.heizen, plan.nach, plan.stopps.length]].filter(([H, , i]) => H?.plan && (alle || i === +welche)).map(([H, s, i]) => {
+    const rest = Math.max(0, (H.um - Date.now()) / 6e4), sofort = !H.ab && !(alle && i); // gleich nach einem Ladestopp heißt: sobald der 3 km zurückliegt
+    return { lat: s.lat, lon: s.lon, m: sofort ? 1e7 : Math.round((K.km(H.ort, [s.lon, s.lat]) - (H.ab ? 0 : 3)) * 1000), ab: sofort ? 0 : Math.round(rest / 2), bis: Math.round(rest * 1.5 + 90) };
+  });
+  return "#vorheizen=" + (stopps.length ? encodeURIComponent(JSON.stringify({ text: ansageText(), stopps })) : "");
+}
+if (FASSUNG > 3) document.addEventListener("click", e => { // erst beim Antippen, denn der Plan kann schon lange offen sein
+  const a = e.target.closest("a[data-halt]"); if (a && plan) a.href = a.href.split("#")[0] + ansageAnhang(a.dataset.halt);
+}, true);
+const heizKosten = H => `rund ${euro(Math.ceil(H.euro * 10) / 10)} Strom`, heizSpart = H => `etwa ${Math.round(H.spart)} Min.`;
+const heizEintrag = (H, wo) => !H?.plan ? "" : `<li class="heizen"><b>${uhr(H.um)} Batterie vorheizen</b>
+  <p>${H.ab ? `Rund ${kmText(H.km)} vor ${wo}` : "Gleich beim Losfahren"}${H.mit < 22 ? ". Ganz warm wird der Akku bis dahin nicht, es hilft trotzdem" : `, dauert etwa ${dauer(Math.ceil(H.min / 5) * 5)}`}<br>Im ${kurz()}: <b>${auto().heizt.join(" → ")}</b></p>
+  <p class="leise"><small>${H.spart >= 1 ? `Spart an der Säule ${heizSpart(H)}, kostet ${heizKosten(H)}.` : `Spart hier kaum Zeit, kostet ${heizKosten(H)}.`} Ohne Heizen hätte der Akku dort bei ${grad(plan.luft)} draußen etwa ${grad(H.ohne)}.${FASSUNG > 3 ? M.ortFrei ? " Startest du die Route bei der Abfahrt aus dieser App, sagt dir dein Handy unterwegs Bescheid." : " Damit dir dein Handy unterwegs Bescheid sagen kann, erlaube der App den Standort." : ALT ? " Mit der neuen App-Fassung sagt dir dein Handy unterwegs Bescheid." : ""}</small></p></li>`;
+function heizHinweis(H) { // warum es an dieser Säule nicht eingeplant ist, aber nur, wenn es kalt genug für die Frage ist
+  if (!H || H.plan || plan.luft >= 15) return "";
+  const t = !M.plan.heizen ? H.spart >= 2 ? `Mit Vorheizen ginge es hier ${heizSpart(H)} schneller, es würde ${heizKosten(H)} kosten` : ""
+    : H.warm ? `Vorheizen ist hier nicht nötig, der Akku hat noch etwa ${grad(H.ohne)}` : H.knapp ? "Zum Vorheizen reicht der Akku bis hierher nicht"
+    : H.spart >= 2 && M.plan.modus < 5 ? `Mit Vorheizen ginge es hier ${heizSpart(H)} schneller, es kostet aber ${heizKosten(H)}. Bei „Günstig“ ist es deshalb nicht eingeplant` : `Vorheizen lohnt hier nicht: spart ${H.spart < 1 ? "weniger als 1 Min." : heizSpart(H)}, kostet ${heizKosten(H)}`;
+  return t && `<p class="leise"><small>${t}.</small></p>`;
+}
 function zeigePlan() {
   const p = plan, tagAnders = p.ankunft.toDateString() !== p.start.toDateString();
   const zwischen = p.stopps.map(s => `${s.st.lat},${s.st.lon}`).join("|");
@@ -538,16 +605,17 @@ function zeigePlan() {
     ${p.naheAus ? `<p class="meldung">WC, Essen und Hunderunde sind gerade nicht abrufbar. Dieser Plan berücksichtigt den Filter nicht. Such später noch einmal.</p>` : p.ohneNahe ? `<p class="meldung">Nur mit Säulen, an denen ${naheText(M.plan.nahe)} eingetragen ist, geht diese Strecke nicht. Der Plan nutzt deshalb auch andere.</p>` : p.nahe && p.naheTeil ? `<p class="meldung">Entlang der Route gibt es sehr viele Säulen. Geprüft wurden die, die ihr am nächsten liegen.</p>` : ""}
     ${p.knapp ? `<p class="meldung">Mit ${M.plan.reserve} % Reserve ist keine Säule erreichbar. Dieser Plan geht unterwegs bis auf 5 % herunter. Fahr sparsam.</p>` : ""}
     ${p.gemieden.length ? `<p class="meldung">Übersprungen, weil gerade voll oder gestört: ${p.gemieden.map(h).join(", ")}.</p>` : ""}
+    ${heizt() && M.plan.heizen && p.luft == null && (p.stopps.length || p.nach.saeule?.dc) ? `<p class="meldung">Ob sich das Vorheizen der Batterie lohnt, ist offen: Es gibt gerade keine Wettervorhersage. Stell unter „Abfahrt und Reserven“ ein, wie kalt es draußen ist.</p>` : ""}
     <ol class="plan"><li><b>${uhr(p.start)} ${h(p.von.name)}</b><div class="akku"><i style="left:0;width:${p.startSoc}%"></i></div><small class="leise">Start mit ${p.startSoc} %</small></li>
-    ${p.stopps.map((s, i) => `<li><div class="kopf"><div><b>${uhr(s.ankunft)} ${h(s.st.name)}</b><br><small class="leise">${h(s.st.adresse)}, ${h(s.st.ort)} · ${s.st.dc} kW, ${s.st.punkte} Ladepunkte<br>${wegText(s.st)} · ${umwegText(s.st)}</small></div>${s.st.preis.geschaetzt ? `<span class="preis">?</span>` : chip(s.st.preis)}</div>
+    ${p.stopps.map((s, i) => `${heizEintrag(s.heizen, "der Säule")}<li><div class="kopf"><div><b>${uhr(s.ankunft)} ${h(s.st.name)}</b><br><small class="leise">${h(s.st.adresse)}, ${h(s.st.ort)} · ${s.st.dc} kW, ${s.st.punkte} Ladepunkte<br>${wegText(s.st)} · ${umwegText(s.st)}</small></div>${s.st.preis.geschaetzt ? `<span class="preis">?</span>` : chip(s.st.preis)}</div>
       <div data-live="${i}">${platzBild(s.st)}</div>${umFeld(s.st)}
       <div class="akku"><i class="alt" style="left:0;width:${Math.max(0, s.von)}%"></i><i style="left:${Math.max(0, s.von)}%;width:${s.bis - Math.max(0, s.von)}%"></i></div>
-      <p><b>${Math.round(s.von)} auf ${Math.round(s.bis)} % in ${Math.round(s.min)} Min., ${s.st.preis.geschaetzt ? "geschätzt " : "ca. "}${euro(s.euro)}</b><br>${s.st.preis.geschaetzt ? "Preis nicht bekannt, vorher prüfen" : "Mit " + h(s.st.preis.karte.name) + (s.st.preis.roaming ? ` (${fremdText(s.st.preis)})` : "")}${Array.isArray(s.st.preis.preis) || s.st.preis.teils ? ", vorsichtig gerechnet" : ""}</p>
-      <a href="${navi(s.st)}" target="_blank" rel="noopener">Hierhin navigieren</a>
+      <p><b>${Math.round(s.von)} auf ${Math.round(s.bis)} % in ${Math.round(s.min)} Min., ${s.st.preis.geschaetzt ? "geschätzt " : "ca. "}${euro(s.euro)}</b><br>${s.st.preis.geschaetzt ? "Preis nicht bekannt, vorher prüfen" : "Mit " + h(s.st.preis.karte.name) + (s.st.preis.roaming ? ` (${fremdText(s.st.preis)})` : "")}${Array.isArray(s.st.preis.preis) || s.st.preis.teils ? ", vorsichtig gerechnet" : ""}</p>${heizHinweis(s.heizen)}
+      <a href="${navi(s.st)}" data-halt="${i}" target="_blank" rel="noopener">Hierhin navigieren</a>
       ${s.alt.length ? `<details ${K.belegung(s.st) !== "frei" && K.belegung(s.alt[0]) === "frei" ? "open" : ""}><summary>${K.belegung(s.st) !== "frei" && K.belegung(s.alt[0]) === "frei" ? "In der Nähe ist gerade frei" : "Alternativen in der Nähe"}</summary>${s.alt.map((x, n) => zeileSt(x, i + "-" + n, ` · ${Math.abs(x.km - s.st.km) < 1 ? "gleiche Stelle" : Math.round(Math.abs(x.km - s.st.km)) + " km " + (x.km < s.st.km ? "vorher" : "danach")}, ${wegText(x)}, ${h(x.ort)}`)).join("")}</details>` : ""}</li>`).join("")}
-    <li><b>${uhr(p.ankunft)} ${h(p.nach.name)}</b><div class="akku"><i style="left:0;width:${Math.max(0, p.ankunftSoc)}%"></i></div>${zielSaeule(p)}</li></ol>
+    ${heizEintrag(p.heizen, "dem Ziel")}<li><b>${uhr(p.ankunft)} ${h(p.nach.name)}</b><div class="akku"><i style="left:0;width:${Math.max(0, p.ankunftSoc)}%"></i></div>${zielSaeule(p)}${heizHinweis(p.heizen)}</li></ol>
     <details id="freiAlle"><summary id="freiTitel"></summary><div id="freiListe"></div></details>
-    <a class="knopf" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&travelmode=driving${LOS}${p.von.ich ? "" : `&origin=${p.von.lat},${p.von.lon}`}&destination=${p.nach.lat},${p.nach.lon}${zwischen ? "&waypoints=" + encodeURIComponent(zwischen) : ""}">Ganze Route in Google Maps</a>
+    <a class="knopf" target="_blank" rel="noopener" data-halt="alle" href="https://www.google.com/maps/dir/?api=1&travelmode=driving${LOS}${p.von.ich ? "" : `&origin=${p.von.lat},${p.von.lon}`}&destination=${p.nach.lat},${p.nach.lon}${zwischen ? "&waypoints=" + encodeURIComponent(zwischen) : ""}">Ganze Route in Google Maps</a>
     ${p.stopps.length ? `<p class="leise"><small>Google Maps kennt deine Ladezeit nicht. Zur Ankunftszeit dort kommen rund ${dauer(p.ladeMin)} für ${p.stopps.length === 1 ? "den Ladestopp" : "die Ladestopps"} dazu.${p.stopps.length > 3 ? " Im Handybrowser nimmt Google nur drei Zwischenziele an. Prüfe, ob alle Ladestopps da sind." : ""}</small></p>` : ""}
     <p class="leise"><small>${p.liveOk ? "Die Belegung gilt für jetzt und wird jede Minute erneuert. Bis du ankommst, kann sie sich ändern: Schau kurz vorher noch einmal nach." : p.spaet ? "Die Belegung lädt noch. Der Plan wird danach automatisch geprüft." : "Die Belegung ist gerade nicht abrufbar."}</small></p>`;
   $("#erg").querySelectorAll(".plan .zeile").forEach(b => b.onclick = () => { const [i, n] = b.dataset.i.split("-"), s = p.stopps[i].alt[n]; karte.setView([s.lat, s.lon], 14); zeigeStation(s); });
@@ -611,7 +679,8 @@ const BUZZ = soc => `<svg class="buzz" viewBox="0 0 420 200" role="img" aria-lab
 function zeigeAuto() {
   const werte = [["soc", "Akkustand (%)", 1, 100], ["verbrauch", "Verbrauch (kWh/100 km)", 10, 60], ...(istBuzz() ? [] : [["akku", "Akku nutzbar (kWh)", 15, 150], ["zehn80", "Laden 10 auf 80 % (Min.)", 10, 120]])];
   const a = { ...M.auto, soc: akkuJetzt() }, ha = haAktiv();
-  inhalt.innerHTML = `<h1>Mein ${kurz()}</h1><label>Auto<select id="wagen">${AUTOS.map(x => `<option value="${x.id}" ${x.id === auto().id ? "selected" : ""}>${h(x.name)}</option>`).join("")}</select></label>${istBuzz() ? BUZZ(a.soc) : `<div class="akku gross"><i style="left:0;width:${a.soc}%"></i></div>`}<div class="summe"><div><b>${a.soc} %</b><span>${ha && !handGilt() && a.zeit ? "Stand " + alter(a.zeit) : "von Hand"}</span></div><div><b>${a.reichweite && ha && !handGilt() ? a.reichweite : Math.round(a.soc / 100 * a.akku / a.verbrauch * 100)} km</b><span>Reichweite</span></div><div><b>${String(a.verbrauch).replace(".", ",")}</b><span>kWh je 100 km</span></div></div>
+  inhalt.innerHTML = `<h1>Mein ${kurz()}</h1>${ALT ? `<div class="meldung fehler" id="appAlt"><b>Installiere die neue App-Fassung</b><p>Auf deinem Handy läuft „Buzz lädt Auto“ in Fassung ${FASSUNG}, aktuell ist Fassung ${APP_FASSUNG}. Öffne dort die Datei „Buzz-laedt-Auto-Fassung-${APP_FASSUNG}.apk“ und wähle „Aktualisieren“. Deine Einstellungen bleiben erhalten.</p>${FASSUNG < 2 ? "<p>Bis dahin klappt es nicht zuverlässig, die Route vom Auto an Google Maps zu übergeben.</p>" : ""}</div>` : ""}<label>Auto<select id="wagen">${AUTOS.map(x => `<option value="${x.id}" ${x.id === auto().id ? "selected" : ""}>${h(x.name)}</option>`).join("")}</select></label>${istBuzz() ? BUZZ(a.soc) : `<div class="akku gross"><i style="left:0;width:${a.soc}%"></i></div>`}<div class="summe"><div><b>${a.soc} %</b><span>${ha && !handGilt() && a.zeit ? "Stand " + alter(a.zeit) : "von Hand"}</span></div><div><b>${a.reichweite && ha && !handGilt() ? a.reichweite : Math.round(a.soc / 100 * a.akku / a.verbrauch * 100)} km</b><span>Reichweite</span></div><div><b>${String(a.verbrauch).replace(".", ",")}</b><span>kWh je 100 km</span></div></div>
+    ${ha && (a.batterie ?? a.luft) != null ? `<p class="leise">${[a.batterie != null && "Akku " + grad(a.batterie), a.luft != null && "draußen " + grad(a.luft)].filter(Boolean).join(", ")}</p>` : ""}
     ${haFehler ? `<p class="meldung fehler">${h(haFehler)}</p>` : ""}
     ${M.ha ? `<p>Verbunden mit Home Assistant.</p><button class="knopf" id="frisch" ${haLaeuft ? "disabled" : ""}>${haLaeuft ? "Wird gelesen …" : "Jetzt aktualisieren"}</button>
       <label>Sensor für den Ladestand<select id="haSoc"><option value="">${istBuzz() ? "Automatisch" : "Keiner, von Hand eintragen"}${istBuzz() && a.sensor && !M.haSoc ? " (" + h(a.sensor) + ")" : ""}</option>${states.filter(s => s.attributes?.unit_of_measurement === "%" && s.entity_id.startsWith("sensor.") && (s.attributes.device_class === "battery")).map(s => `<option value="${h(s.entity_id)}" ${s.entity_id === M.haSoc ? "selected" : ""}>${h(s.attributes.friendly_name || s.entity_id)}</option>`).join("")}</select></label>
@@ -619,6 +688,10 @@ function zeigeAuto() {
     : BORD ? `<h2>Akkustand vom Buzz</h2><p>Öffne „Buzz lädt Auto“ auf dem Handy und verbinde dort unter „Mein ${kurz()}“ Home Assistant. Danach kommt der Akkustand auch hier von selbst.</p>`
     : `<h2>Mit Home Assistant verbinden</h2><p>${istBuzz() ? "Akkustand und Verbrauch kommen dann automatisch vom Buzz." : "Den Sensor für den Akkustand wählst du nach dem Anmelden selbst aus."} Du meldest dich auf deiner eigenen Home-Assistant-Seite an.</p><form id="hf" novalidate><label>Adresse deines Home Assistant<input id="haUrl" type="url" inputmode="url" placeholder="https://…" autocomplete="url" value="${h(haVorschlag)}"></label><button class="knopf">Verbinden</button></form>`}
     ${ha && istBuzz() ? "" : `<h2>${M.ha ? "Werte von Hand" : "Oder von Hand"}</h2><div class="paar">${werte.map(([k, t]) => `<label>${t}<input type="number" step="any" id="a-${k}" value="${k === "zehn80" ? zehn80() : a[k]}"></label>`).join("")}</div>${istBuzz() ? "" : `<p class="leise"><small>Akku, Verbrauch und Ladezeit sind Richtwerte. Trag ein, was dein Auto wirklich anzeigt, dann passt der Plan besser.</small></p>`}`}`;
+  if (FASSUNG > 3 && heizt()) {
+    inhalt.insertAdjacentHTML("beforeend", `<h2>Erinnerung ans Vorheizen</h2><p>Startest du die Route aus dem Ladeplan, sagt dir dein Handy unterwegs, wann du die Batterie vorheizen sollst. Mit Android Auto hörst du das über die Lautsprecher im Auto.</p><button class="knopf zweit" id="ansage">Ansage testen</button><p class="leise" id="ansageStand" role="status"></p>`);
+    $("#ansage").onclick = () => { $("#ansageStand").textContent = "Einen Moment …"; location.href = "buzzlaedt:ansage?" + encodeURIComponent(ansageText()); };
+  }
   inhalt.insertAdjacentHTML("beforeend", `<p class="leise" id="version"><small>Buzz lädt, Version ${VERSION} vom ${datumText(VOM)}. Preise Stand ${datumText(STAND)}.${APP ? ` Android-App, Fassung ${FASSUNG}.` + uebergabeText() : ""}</small></p>`);
   $("#wagen").onchange = e => waehleAuto(e.target.value);
   if (BORD) {
@@ -650,7 +723,7 @@ async function liesAuto() {
     if (fuer !== M.autoId || !haAktiv()) { haLaeuft = false; haFehler = ""; merke(); leisteAuto(); if (seite === "auto") zeigeAuto(); if (fuer !== M.autoId) liesAuto(); return; }
     const f = HA.fahrzeug(states, M.haSoc, !istBuzz());
     if (!f) throw new Error("In Home Assistant wurde kein Ladestand vom Auto gefunden. Wähl den Sensor unten selbst aus.");
-    if (M.ha) M.auto = { soc: f.soc, reichweite: f.reichweite, zeit: f.zeit, sensor: f.sensor, akku: f.akku || M.auto.akku, verbrauch: f.verbrauch || M.auto.verbrauch }; haFehler = "";
+    if (M.ha) M.auto = { soc: f.soc, reichweite: f.reichweite, zeit: f.zeit, sensor: f.sensor, akku: f.akku || M.auto.akku, verbrauch: f.verbrauch || M.auto.verbrauch, batterie: f.batterie, luft: f.luft }; haFehler = "";
   } catch (e) { haFehler = e instanceof TypeError ? "Home Assistant ist nicht erreichbar. Gezeigt wird der letzte bekannte Stand." : e.message; }
   haLaeuft = false; merke(); leisteAuto(); if (seite === "auto") zeigeAuto(); else if (seite === "route" && !plan && !$("#nach")?.value && document.activeElement?.tagName !== "INPUT") zeigeRoute();
 }
@@ -714,12 +787,14 @@ function uebergabeText() { // wie die letzte Übergabe vom Auto an das Handy lie
 }
 // Zurück-Taste der Android-App: erst Offenes schließen, dann zur Karte. false heißt, die App darf in den Hintergrund
 window.zurueck = () => { if (BORD?.zu?.()) return true; if ($("#dialog").open) $("#dialog").close(); else if (offen) $("#zu").click(); else if (seite !== "karte") wechsle("karte"); else return false; return true; };
+window.ansage = stand => { const e = $("#ansageStand"); if (e) e.textContent = { laeuft: "Dein Handy spricht jetzt.", fertig: "Hast du es gehört? Genauso klingt die Erinnerung unterwegs.", // meldet die App ab Fassung 4
+  belegt: "Der Ton ist gerade belegt, zum Beispiel durch ein Telefonat. Versuch es danach noch einmal.", stumm: "Dein Handy konnte die Ansage nicht sprechen. Prüf in den Android-Einstellungen die „Sprachausgabe“." }[stand] || ""; };
 if (BORD) { // fremde Seiten öffnen sich auf dem Handy, im Auto steht dann, wie weit es ist
   let t, maps = false, notiz = []; document.body.insertAdjacentHTML("beforeend", `<p id="aufHandy" role="status" hidden></p>`);
   const sage = (text, sek) => { const e = $("#aufHandy"); e.textContent = text; e.hidden = false; clearTimeout(t); t = setTimeout(() => { e.hidden = true; }, sek * 1000); };
   const merkeStand = stand => { notiz.push([Date.now(), stand]); try { localStorage.setItem("laden-uebergabe", JSON.stringify(notiz.slice(-6))); } catch {} }; // steht unter „Mein Buzz“, falls etwas nicht klappt
-  // Fassung 1 der App öffnet Google Maps auch auf einem gesperrten Handy. Dort geht der Auftrag verloren, auch nach dem Entsperren
-  document.addEventListener("click", e => { const a = e.target.closest("a[target=_blank]"); if (!a) return; maps = a.href.includes("dir_action=navigate"); notiz = []; merkeStand("getippt"); sage(FASSUNG > 1 ? "Einen Moment, dein Handy übernimmt …" : "Das geht auf dem Handy auf. War es gesperrt? Dann entsperre es und tippe hier noch einmal.", 9); });
+  // Fassung 1 der App nennt Google Maps nicht das Handy als Ziel und kommt mit einem gesperrten Handy nicht zurecht. Dann geht der Auftrag verloren
+  document.addEventListener("click", e => { const a = e.target.closest("a[target=_blank]"); if (!a) return; maps = a.href.includes("dir_action=navigate"); notiz = []; merkeStand("getippt"); FASSUNG > 1 ? sage("Einen Moment, dein Handy übernimmt …", 9) : sage(`Dafür ist die App auf deinem Handy zu alt (Fassung ${FASSUNG || 1}). Installiere dort die neue Fassung, dann klappt es.`, 20); });
   window.uebergabe = stand => (merkeStand(stand), sage)(...{ // meldet die App ab Fassung 2
     gesperrt: ["Entsperre jetzt dein Handy. Danach " + (maps ? "startet die Navigation." : "öffnet sich die Seite."), 120],
     offen: [maps ? "Google Maps startet auf dem Handy. Buzz lädt schließt sich hier gleich und macht Platz für die Navigation." : "Das ist jetzt auf dem Handy offen.", 8],

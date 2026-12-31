@@ -5,14 +5,27 @@
 
 /** Hängt ein Zeichen an, am Wortanfang groß: Aus „Bad H“ und „E“ wird „Bad He“ */
 export const dazu = (text, z) => text + (/(^|[\s-])$/.test(text) ? z : z.toLowerCase());
-/** Macht aus dem Gesprochenen den Ort: „Navigiere bitte nach Würzburg.“ wird zu „Würzburg“ */
+// So sagt jemand ein Ziel an. Die Wörter fallen erst weg, wenn danach „nach“ oder „zu“ kommt, hinter „suche“ oder „Ziel“ auch gleich der Ort. Sonst gehören sie zum Namen: „Weg zum Wasserwerk“ und „Neue Fahrt“ sind Straßen
+const HOEFLICH = /^(?:bitte|mal|doch|jetzt|ok|okay|also|hey|hallo)$/i, SUCHT = /^(?:navigiere?n?|suche?n?|finde?n?|zeige?n?|ziel|zielort|reiseziel|adresse|zieladresse)$/i, DANACH = /^(?:mich|mir|uns|ist|lautet|heißt)$/i;
+const ANSAGE = /^(?:google|buzz|nun|dann|heute|gerne?|wo|wie|weit|komme?n?|ich|wir|du|es|bin|sind|will|wollen|möchten?|würden?|würdest|muss|müssen|soll|sollen|kann|können|kannst|könntest|lasst?|fahre?n?|bringe?n?|führe?n?|leite?n?|plane?n?|berechnen?|starten?|start|gehe?n?|geht|geht'?s|route|routenplanung|navigation|strecke|fahrt|reise|ladeplan|ladestopps?|ladesäulen?|ladestationen?|schnelllader)$/i;
+const DAZWISCHEN = /^(?:den|die|das|eine?n?|meine?|unsere?|neue[sn]?|nächste[sn]?|weg|auf|los)$/i, HIN = /^(?:nach|zu[mr]?|ins?|ans?|auf|bei)$/i;
+/** Macht aus dem Gesprochenen den Ort: „Plane bitte die Route nach Würzburg.“ wird zu „Würzburg“ */
 export function gesprochen(t) {
-  t = String(t).trim().replace(/[.!?]+$/, "").replace(/^bitte /i, "").replace(/ bitte$/i, "");
-  if (/(^|\s)(nach hause|zu ?hause|daheim)( fahren)?$/i.test(t)) return "Zu Hause";
-  const befehl = /^(?:(?:ich|wir) (?:will|wollen|möchten?|muss|müssen) |(?:navigier|fahr|bring|führ|leit)e?n? (?:mich |uns )?(?:bitte )?|(?:route|navigation|weg) (?=nach |zu |zum |zur )|such(?:e|en)? (?:bitte )?)(?:nach |zu |zum |zur |in |an )?/i;
-  const ort = (befehl.test(t) ? t.replace(befehl, "").replace(/ fahren$/i, "") : t.replace(/^(?:nach|ziel|adresse) (?:ist )?/i, "")).trim().replace(/(\d ?[a-z]?) in (?=\S)/i, "$1, "); // „Königsplatz 5 in Kassel“ findet die Ortssuche sonst in Osterode
-  const halb = /^(?:(?:navigiere?n?|fahre|bringe?|führe?|leite|suche?|navigation|route|mich|uns|bitte|nach|zu[mr]?|in|an)(?: |$))*$/i; // „Navigiere“ oder „Navigiere bitte nach“ allein ist noch kein Ort
-  return halb.test(ort) ? "" : ort[0].toUpperCase() + ort.slice(1);
+  t = String(t).trim().replace(/[.!?]+$/, "").replace(/ in der nähe vo[nm] /i, " in ").replace(/(?: (?:[Bb]itte|[Dd]anke|fahren|bringen|führen|leiten|navigieren|planen|berechnen|starten|suchen|finden|zeigen|anzeigen|laden|gehen|auf der Karte))+$/, "");
+  if (/(^| )(nach hause|zu ?hause|daheim)$/i.test(t)) return "Zu Hause"; if (/^(?:(?:von|ab|start|ist|meine?m?|aktuelle[rmn]?) )*(?:hier|standort)$/i.test(t)) return "Mein Standort";
+  const w = t.split(/\s+/); let i = 0, ab = 0, klar = false; // ab: Hier fängt der Ort an, wenn kein „nach“ mehr kommt
+  for (; i < w.length; i++) {
+    const x = w[i].replace(/[,:]$/, ""), dran = ab === i;
+    if (SUCHT.test(x)) ab = i + 1; else if (HOEFLICH.test(x)) { if (dran) ab++; } else if (DANACH.test(x)) { if (dran && i) ab++; } else if (DAZWISCHEN.test(x)) { if (dran && i && /^d/.test(x)) ab++; continue; } else if (!ANSAGE.test(x)) break;
+    klar = true;
+  }
+  if (i === w.length && !/^(?:fahr(?:en)?|meine|müssen|leiten?|plan|neue fahrt)$/i.test(w.slice(ab).join(" "))) return ""; // „Navigiere bitte“ ist noch kein Ort, Meine und Müssen schon
+  if (klar && i === w.length - 1 && /^heim$/i.test(w[i])) return "Zu Hause";
+  const hin = (w[i] || "").toLowerCase();
+  if (hin === "nach" || klar && HIN.test(hin) && !(ab === i && /^[A-ZÄÖÜ]/.test(w[i]))) { i++; if (hin !== "nach" && /^(?:de[rmn]|die|das)$/.test(w[i])) i++; } else i = ab;
+  let ort = w.slice(i).join(" ").replace(/(\d ?[a-z]?) in (?=\S)/i, "$1, "); // „Königsplatz 5 in Kassel“ findet die Ortssuche sonst in Osterode
+  if (!i && !/\d/.test(ort)) ort = ort.replace(/^(?:zu[mr]|ins|ans|(?:in|an|auf|zu) (?:die|den|das)|in|zu|bei|von|ab) (?!(?:de[rmn]?|die|das|d\.) |.* nach )/i, ""); // Bei „Zum Bahnhof in Fulda“ kommt sonst eine Straße in der Oberpfalz. Straßen, die so anfangen, sagt man mit Hausnummer
+  return HIN.test(ort) ? "" : ort && ort[0].toUpperCase() + ort.slice(1);
 }
 
 const MIKRO = `<svg viewBox="0 0 24 24"><rect x="9" y="2.500" width="6" height="11.500" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3.500M8.500 21.500h7"/></svg>`;

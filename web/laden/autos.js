@@ -1,9 +1,10 @@
 // Richtwerte je Auto: nutzbarer Akku (kWh), Verbrauch gemischt mit etwas Reserve (kWh/100 km),
 // min = Schnellladen von 10 auf 80 % in Minuten, kw = höchste Ladeleistung. Akku und Verbrauch lassen sich in der App ändern.
+// heizt = Weg zum Vorheizen der Batterie im Menü des Autos. Nur diese Autos bekommen es im Ladeplan.
 // Neues Auto: eine Zeile ergänzen. Nur Autos mit CCS-Anschluss.
-const a = (id, name, akku, verbrauch, min, kw) => ({ id, name, akku, verbrauch, min, kw });
+const a = (id, name, akku, verbrauch, min, kw, heizt) => ({ id, name, akku, verbrauch, min, kw, heizt }), VW = ["Laden", "Optimieren", "Batterieheizung starten"];
 export const AUTOS = [
-  a("buzz", "VW ID. Buzz", 77, 24, null, 170),
+  a("buzz", "VW ID. Buzz", 77, 24, null, 170, VW),
   a("q4", "Audi Q4 e-tron", 77, 21, 29, 175),
   a("i4", "BMW i4 eDrive40", 81, 19.5, 31, 205),
   a("ix1", "BMW iX1", 65, 20, 29, 130),
@@ -25,8 +26,8 @@ export const AUTOS = [
   a("model3", "Tesla Model 3 Long Range", 75, 16.5, 27, 250),
   a("modely", "Tesla Model Y Long Range", 75, 18.5, 27, 250),
   a("eup", "VW e-up! 32 kWh (mit CCS)", 32.3, 16, 48, 40),
-  a("id3", "VW ID.3 58 kWh", 58, 18.5, 34, 124),
-  a("id4", "VW ID.4 / ID.5 77 kWh", 77, 20.5, 29, 175),
-  a("id7", "VW ID.7 Pro", 77, 18.5, 28, 175),
+  a("id3", "VW ID.3 58 kWh", 58, 18.5, 34, 124, VW),
+  a("id4", "VW ID.4 / ID.5 77 kWh", 77, 20.5, 29, 175, VW),
+  a("id7", "VW ID.7 Pro", 77, 18.5, 28, 175, VW),
   a("anderes", "Anderes Elektroauto", 60, 19, 35, 100),
 ];

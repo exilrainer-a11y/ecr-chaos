@@ -2,7 +2,8 @@ name: Android-App „Buzz lädt“ prüfen
 
 # Baut die App mit einem Wegwerf-Schlüssel und probiert sie auf einem simulierten Handy mit zweitem Bildschirm aus.
 # Teil „uebergabe“ prüft, ob Google Maps auf dem Handy wirklich losleitet, auch wenn es gesperrt ist, Teil „eingabe“ Tastatur und
-# Spracheingabe im Auto. Teil „hoeren“ gibt es nur von Hand: Er spielt der echten Spracherkennung von Google gesprochene Sätze vor.
+# Spracheingabe im Auto, Teil „vorheizen“ die Erinnerung unterwegs. Die nimmt er auf und lässt sie von einem Programm mitschreiben.
+# Teil „hoeren“ gibt es nur von Hand: Er spielt der echten Spracherkennung von Google gesprochene Sätze vor.
 # Ohne Geheimnisse und nur mit Leserechten. Die Bilder stehen als Text im Protokoll (Zeilen mit @@BILD).
 
 on:
@@ -11,8 +12,9 @@ on:
     paths: ["android-laden/**", "web/laden/bord.js", "web/laden/tasten.js", "tools/laden-app-test.mjs", ".github/workflows/laden-app-test.yml"] # reine Änderungen an der Webseite: von Hand starten
   workflow_dispatch:
     inputs:
-      teile: { description: "Teile", default: '["app", "uebergabe", "eingabe"]' }
+      teile: { description: "Teile", default: '["app", "uebergabe", "eingabe", "vorheizen"]' }
       geraete: { description: "Android-Versionen (API)", default: "[35, 36, 37]" }
+      seite: { description: "Webseite von einem anderen Zweig nehmen, zum Beispiel main. So zeigt sich, ob eine neue App auch mit der Seite läuft, die gerade online ist", default: "" }
 
 permissions:
   contents: read
@@ -26,9 +28,13 @@ jobs:
       fail-fast: false
       matrix:
         api: ${{ fromJSON(inputs.geraete || '[35, 36, 37]') }}
-        teil: ${{ fromJSON(inputs.teile || '["app", "uebergabe", "eingabe"]') }}
+        teil: ${{ fromJSON(inputs.teile || '["app", "uebergabe", "eingabe", "vorheizen"]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Webseite von einem anderen Zweig
+        if: ${{ inputs.seite }}
+        env: { ZWEIG: "${{ inputs.seite }}" }
+        run: git fetch -q --depth 1 origin "refs/heads/$ZWEIG" && git rm -rq web && git checkout FETCH_HEAD -- web && cat web/laden/version.js
       - name: Testgerät starten
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -63,7 +69,7 @@ jobs:
           for satz in "Navigiere bitte nach Bad Hersfeld" "Würzburg Hauptbahnhof"; do
             python3 -m piper -m de_DE-thorsten-medium --length-scale 1.25 -f "saetze/$i $satz.wav" -- "$satz"; i=$((i + 1))
           done; i=0
-          for satz in "Königsplatz 5 in Kassel" "Bahnhofstraße 12 in Fulda" "Leipziger Straße 120, Kassel" "Melsungen, Am Markt 1" "Autohof Lohfelden" "Frankfurt Flughafen" "Bad Hersfeld"; do
+          for satz in "Königsplatz 5 in Kassel" "Bahnhofstraße 12 in Fulda" "Leipziger Straße 120, Kassel" "Melsungen, Am Markt 1" "Autohof Lohfelden" "Frankfurt Flughafen" "Bad Hersfeld" "Plane die Route nach Erfurt" "Wir fahren zum Bahnhof in Fulda" "Zum Flughafen Frankfurt"; do
             python3 -m piper -m de_DE-thorsten-medium --length-scale 1.15 -f "adressen/$i $satz (Thorsten).wav" -- "$satz"
             python3 -m piper -m de_DE-kerstin-low --length-scale 1.15 -f "adressen/$i $satz (Kerstin).wav" -- "$satz"; i=$((i + 1))
           done; ls -l saetze adressen
@@ -80,6 +86,23 @@ jobs:
           curl -fsSL --retry 3 -o scrcpy-server https://github.com/Genymobile/scrcpy/releases/download/v4.0/scrcpy-server-v4.0
           echo "84924bd564a1eb6089c872c7521f968058977f91f5ff02514a8c74aff3210f3a  scrcpy-server" | sha256sum -c
           TEIL=${{ matrix.teil }} SCRCPY=scrcpy-server ECHT=echt.apk timeout 900 node tools/laden-app-test.mjs
+      - name: Aufnahmen mitschreiben
+        if: ${{ !cancelled() && matrix.teil == 'vorheizen' }}
+        run: |
+          pip install --quiet --break-system-packages faster-whisper
+          python3 - <<'PY'
+          import glob, wave
+          import numpy as np
+          from faster_whisper import WhisperModel
+          m = WhisperModel("small", device="cpu", compute_type="int8")
+          for f in sorted(glob.glob("ton/*.wav")):
+              w = wave.open(f); t = np.frombuffer(w.readframes(w.getnframes()), np.int16).reshape(-1, 2).mean(1) / 32768 # 48 kHz, zwei Kanäle
+              t = t[: len(t) // 3 * 3].reshape(-1, 3).mean(1).astype(np.float32); spitze = float(abs(t).max()) if len(t) else 0 # 16 kHz
+              r = np.sqrt((t[: len(t) // 320 * 320].reshape(-1, 320) ** 2).mean(1)); an = np.flatnonzero(r > .0008) # Lautstärke, je 20 ms
+              laut = "; ".join(f"{b[0] / 50:.1f} bis {b[-1] / 50:.1f} s {20 * np.log10(np.sqrt((r[b] ** 2).mean())):.0f} dB" for b in np.split(an, np.flatnonzero(np.diff(an) > 40) + 1) if len(b) > 10)
+              teile, was = m.transcribe(t / max(spitze, .01), language="de", vad_filter=True)
+              print(f, f"{len(t) / 16000:.0f} s, Spitze {spitze:.3f}, {laut} |", " ".join(f"[{t.start:.1f} s]{t.text}" for t in teile) or "nichts zu hören")
+          PY
       - name: Bilder ins Protokoll
         if: ${{ !cancelled() }}
         run: |

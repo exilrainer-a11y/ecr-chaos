@@ -148,8 +148,9 @@ public class Uebergabe extends Activity {
         finishAndRemoveTask();
     }
 
-    /** Öffnet die Adresse, eine Navigation immer in Google Maps. */
-    static boolean oeffne(Activity von, Uri ziel) {
+    /** Öffnet die Adresse, eine Navigation immer in Google Maps. Hängt eine Erinnerung ans Vorheizen daran, läuft sie ab jetzt mit. */
+    static boolean oeffne(Activity von, Uri link) {
+        Uri ziel = Vorheizen.uebernimm(von, link);
         Intent i = new Intent(Intent.ACTION_VIEW, ziel).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         if (navigation(ziel)) try {
             von.startActivity(new Intent(i).setPackage(MAPS));

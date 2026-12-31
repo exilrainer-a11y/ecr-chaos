@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Der Buzz für die Statusleiste, derselbe Umriss wie icon_einfarbig.xml ohne dessen Rand -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="372" android:viewportHeight="372">
+  <group android:translateX="-73.5" android:translateY="-83">
+    <path android:fillColor="#fff" android:fillType="evenOdd" android:pathData="M86,258v-20c0,-48 30,-84 78,-84h154c36,0 62,14 80,44l24,42c4,6 7,12 9,18zM118,242v-4c0,-32 18,-54 46,-54h54v58zM238,184h72v58h-72zM330,184c20,2 34,12 44,30l15,28h-59z"/>
+    <path android:fillColor="#fff" android:fillType="evenOdd" android:pathData="M86,266h347c2,10 3,18 3,24v20c0,24 -10,36 -30,38a54,54 0 0,0 -108,0H220a54,54 0 0,0 -108,0c-16,-3 -26,-15 -26,-38zM276,276l-44,40h32l-8,24 44,-42h-32z"/>
+    <path android:fillColor="#fff" android:pathData="M130,348a36,36 0 1,0 72,0a36,36 0 1,0 -72,0zM316,348a36,36 0 1,0 72,0a36,36 0 1,0 -72,0z"/>
+  </group>
+</vector>
