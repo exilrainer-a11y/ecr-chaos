@@ -6,7 +6,7 @@ import * as U from "./umfeld.js";
 import { VERSION, VOM } from "./version.js";
 
 // Die Android-App gibt sich über die Browserkennung zu erkennen. BORD: Sie zeigt die Seite gerade auf dem Bildschirm im Auto (siehe bord.js)
-const APP = /BuzzLaedtApp/.test(navigator.userAgent), BORD = window.BORD;
+const FASSUNG = +(navigator.userAgent.match(/BuzzLaedtApp\/(\d+)/)?.[1] || 0), APP = FASSUNG > 0, BORD = window.BORD;
 const $ = s => document.querySelector(s), inhalt = $("#inhalt"), blatt = $("#blatt");
 const h = t => String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const euro = n => n.toLocaleString("de-DE", { style: "currency", currency: "EUR" });
@@ -79,7 +79,7 @@ function umInhalt(s) {
 }
 const umOffen = new Set(), umFeld = s => `<div class="umfeld" data-um="${U.ortKey(s)}">${umInhalt(s)}</div>`;
 function umAnzeige(sts) { // füllt die Felder, sobald die Daten da sind; nach einem Fehler eine Minute Pause
-  const male = () => sts.forEach(s => { document.querySelectorAll(`[data-um="${U.ortKey(s)}"]`).forEach(e => { e.innerHTML = umInhalt(s); e.querySelector("details")?.addEventListener("toggle", x => umOffen[x.target.open ? "add" : "delete"](U.ortKey(s))); }); document.querySelectorAll(`[data-umt="${U.ortKey(s)}"]`).forEach(e => { e.textContent = umText(s); }); });
+  const male = () => ohneRutschen(() => sts.forEach(s => { document.querySelectorAll(`[data-um="${U.ortKey(s)}"]`).forEach(e => { e.innerHTML = umInhalt(s); e.querySelector("details")?.addEventListener("toggle", x => umOffen[x.target.open ? "add" : "delete"](U.ortKey(s))); }); document.querySelectorAll(`[data-umt="${U.ortKey(s)}"]`).forEach(e => { e.textContent = umText(s); }); }));
   if (Date.now() - umFehler > 6e4 && !sts.every(um)) umfeldLaden(sts).then(male); male();
 }
 async function register(where, geo, signal) {
@@ -112,7 +112,7 @@ async function strecke(pts, form = "false") {
   }
   if (d.code !== "Ok") throw new Error("Für diese Strecke gibt es keine Route."); return d.routes[0];
 }
-const orte = async (q, signal) => (await hole("https://photon.komoot.io/api/?limit=5&lang=de&q=" + encodeURIComponent(q), { signal })).features.map(f => {
+const orte = async (q, signal) => (await hole("https://photon.komoot.io/api/?limit=10&lang=de&q=" + encodeURIComponent(q), { signal })).features.map(f => {
   const p = f.properties, str = [p.street, p.housenumber].filter(Boolean).join(" ");
   return { name: p.name || str || p.city, zusatz: [p.name && str, [p.postcode, p.city].filter(Boolean).join(" "), p.state, p.countrycode !== "DE" && p.country].filter(x => x && x !== p.name).join(", "), lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] };
 });
@@ -136,26 +136,26 @@ const standort = (genau = false, geduld = 15000) => new Promise((ok, nein) => {
 /* ---------- Ortssuche mit Vorschlägen ---------- */
 // schnell() liefert Orte, die schon beim Antippen des Feldes angeboten werden
 function suchfeld(input, gewaehlt, schnell = () => []) {
-  const liste = input.parentElement.querySelector(".vorschlag"); let t, ab;
+  const liste = input.parentElement.querySelector(".vorschlag"); let t, ab, gleich = false; // gleich: Eingabetaste gedrückt, bevor Vorschläge da waren
   const leer = () => { liste.hidden = true; liste.innerHTML = ""; };
   const zeig = (o, nichts = "") => {
     liste.innerHTML = o.map(x => `<button type="button">${h(x.name)}<small>${h(x.zusatz)}</small></button>`).join("") || (nichts && `<button type="button" disabled>${h(nichts)}</button>`); liste.hidden = !liste.innerHTML;
     liste.querySelectorAll("button:not([disabled])").forEach((b, i) => b.onclick = () => { leer(); if (o[i].tun) return o[i].tun(); input.value = o[i].name; gewaehlt(o[i]); });
   };
-  const angebot = () => { liste.dataset.schnell = 1; zeig(schnell()); };
-  input.addEventListener("focus", angebot);
+  const angebot = () => { liste.dataset.schnell = 1; zeig(schnell()); }, nimmErsten = () => { gleich = false; liste.querySelector("button:not([disabled])")?.click(); };
+  input.addEventListener("focus", () => { if (liste.hidden) angebot(); });
   input.addEventListener("input", () => {
-    clearTimeout(t); ab?.abort(); const q = input.value.trim(); if (!q) return angebot(); if (q.length < 3) return leer();
+    clearTimeout(t); ab?.abort(); gleich = false; const q = input.value.trim(); if (!q) return angebot(); if (q.length < 3) return leer();
     const passend = schnell().filter(x => x.name.toLowerCase().startsWith(q.toLowerCase())); delete liste.dataset.schnell; zeig(passend);
     t = setTimeout(async () => {
       const meins = ab = new AbortController();
-      try { const o = await orte(q, meins.signal); if (!meins.signal.aborted && document.activeElement === input) zeig([...passend, ...o], "Nichts gefunden"); }
+      try { const o = await orte(q, meins.signal); if (!meins.signal.aborted && document.activeElement === input) { zeig(K.ohneDoppelte([...passend, ...o]).slice(0, 6), "Nichts gefunden"); if (gleich) nimmErsten(); } }
       catch (e) { if (!meins.signal.aborted) zeig(passend, e.message); }
     }, 300);
   });
   liste.addEventListener("mousedown", e => e.preventDefault()); // Feld behält beim Antippen den Fokus
-  input.addEventListener("keydown", e => { if (e.key === "Escape") leer(); if (e.key === "Enter" && !liste.hidden && !liste.dataset.schnell) liste.querySelector("button:not([disabled])")?.click(); });
-  input.addEventListener("blur", () => setTimeout(() => { clearTimeout(t); ab?.abort(); leer(); }, 250));
+  input.addEventListener("keydown", e => { if (e.key === "Escape") leer(); if (e.key === "Enter" && !liste.dataset.schnell) { if (liste.hidden) gleich = input.value.trim().length > 2; else nimmErsten(); } });
+  input.addEventListener("blur", () => { gleich = false; setTimeout(() => { if (document.activeElement === input) return; clearTimeout(t); ab?.abort(); leer(); }, 250); }); // Ist nur das Fenster gerade nicht vorn, bleibt die Liste stehen
 }
 
 /* ---------- Landkarte ---------- */
@@ -202,7 +202,7 @@ async function liveKarte() { // höchstens einmal je Minute
   const g = geladen; if (!g || Date.now() - (g.live || 0) < 55e3) return; g.live = Date.now();
   g.ok = await belegungLaden(g.sts, [[g.b.getWest(), g.b.getSouth(), g.b.getEast(), g.b.getNorth()]], !g.kw);
   if (g !== geladen || seite !== "karte") return;
-  zeichne(); const s = offen && g.sts.find(x => x.id === offen.id); if (s && $("#live")) { offen.live = s.live; $("#live").innerHTML = liveZeile(s); }
+  zeichne(); const s = offen && g.sts.find(x => x.id === offen.id); if (s && $("#live")) { offen.live = s.live; ohneRutschen(() => { $("#live").innerHTML = liveZeile(s); }); }
 }
 // Kurz für Karte und Liste, lang für die Einzelansicht
 const LIVEKURZ = { frei: l => `${l.frei}/${l.gesamt} frei`, voll: () => "voll", defekt: () => "gestört" };
@@ -240,7 +240,7 @@ function zeigeListe() {
     + `<h2 style="margin-top:0">Am günstigsten hier</h2>` + (geladen?.ok === false ? `<p class="meldung">Die Belegung ist gerade nicht abrufbar. Preise und Säulen stimmen trotzdem.</p>` : "") + (sicht.length ? sicht.slice(0, 30).map((s, i) => zeileSt(s, i, "", vonMir ? kmText(Math.max(.1, s.weit)) : "")).join("") : `<p class="leise">${umStand === "laedt" ? "Die Umgebung der Säulen wird gerade geprüft." : umStand === "weit" ? "Für den Filter nach WC, Essen oder Hunderunde sind hier zu viele Säulen." : M.nahe.length ? `Hier ist an keiner Säule ${naheText(M.nahe)} eingetragen.` : M.nurFrei ? "Hier ist gerade keine Säule als frei gemeldet. Schalte „Nur freie“ aus, um alle zu sehen." : "Im Kartenausschnitt sind keine passenden Säulen geladen."} Such einen Ort oder zoom näher heran.</p>`)
     + (M.nurFrei ? `<p class="leise"><small>Säulen ohne aktuelle Belegungsmeldung sind ausgeblendet.</small></p>` : "")
     + `<p class="leise"><small>Preise in € je kWh, Stand ${datumText(STAND)}. Bei „?“, „~“ und „ab“ vor dem Laden in der App nachsehen.${vonMir && sicht.length ? " Kilometer: Luftlinie ab deinem Standort." : ""}</small></p>`;
-  inhalt.querySelectorAll(".zeile").forEach(b => b.onclick = () => { const s = sicht[b.dataset.i]; karte.panTo([s.lat, s.lon]); zeigeStation(s); });
+  const da = sicht; inhalt.querySelectorAll(".zeile").forEach(b => b.onclick = () => { const s = da[b.dataset.i]; karte.panTo([s.lat, s.lon]); zeigeStation(s); });
   const z = $("#zuKarten"); if (z) z.onclick = () => wechsle("tarife");
 }
 const kmText = x => x.toLocaleString("de-DE", { maximumFractionDigits: x < 10 ? 1 : 0 }) + " km";
@@ -290,7 +290,7 @@ function merkeStrecke(von, nach) {
 }
 const schnellwahl = feld => () => {
   const orte = [...new Map(M.strecken.flatMap(s => [s.nach, s.von]).filter(o => !o.ich && !o.heim).map(o => [kennung(o), o])).values()].slice(0, 4);
-  return [...(feld === "von" ? [ICH] : []), heim() || { name: "Zu Hause festlegen", zusatz: "Einmal die Adresse eintragen", tun: () => { heimFuer = feld; $("#heim").open = true; $("#heimOrt").focus(); $("#heim").scrollIntoView({ block: "center" }); } }, ...orte];
+  return [...(feld === "von" ? [ICH] : []), heim() || { name: "Zu Hause festlegen", zusatz: "Einmal die Adresse eintragen", tun: () => { heimFuer = feld; $("#heim").open = true; $("#heimOrt").focus(); $("#heim").scrollIntoView({ block: "center" }); if (BORD) $("#heimOrt").click(); } }, ...orte];
 };
 const MODI = [[2, "Günstig"], [10, "Ausgewogen"], [35, "Schnell"]];
 const wahl = (id, werte, akt) => `<div class="wahl" id="${id}" role="group">${werte.map(([w, t]) => `<button type="button" data-w="${w}" aria-pressed="${w === akt}">${t}</button>`).join("")}</div>`;
@@ -335,7 +335,8 @@ function zeigeRoute(meldung) {
     <details><summary>Abfahrt und Reserven</summary><label>Abfahrt<input id="ab" type="datetime-local" value="${R.ab ? lokalZeit(R.ab) : ""}"></label><small class="leise">Leer lassen für jetzt</small><div class="paar">
       ${[["soc", "Akku beim Start (%)", akkuJetzt()], ["reserve", "Unterwegs mindestens (%)", M.plan.reserve], ["maxSoc", "Laden höchstens bis (%)", M.plan.maxSoc], ["aufschlag", "Autobahn-Aufschlag (%)", M.plan.aufschlag]].map(([k, t, v]) => `<label>${t}<input type="number" inputmode="numeric" id="p-${k}" value="${v}" min="0" max="100"></label>`).join("")}</div></details>
     <button class="knopf" id="los">Ladestopps suchen</button></form><div id="erg" aria-live="polite"></div>`;
-  suchfeld($("#von"), o => { R.start = o; }, schnellwahl("von")); suchfeld($("#nach"), o => { R.ziel = o; }, schnellwahl("nach"));
+  const gleichLos = () => { if (BORD && $("#nach").value) $("#rf").requestSubmit(); }; // im Auto ohne Umweg über den Knopf ganz unten im Formular
+  suchfeld($("#von"), o => { R.start = o; gleichLos(); }, schnellwahl("von")); suchfeld($("#nach"), o => { R.ziel = o; gleichLos(); }, schnellwahl("nach"));
   suchfeld($("#heimOrt"), o => {
     M.zuhause = { lat: o.lat, lon: o.lon, zusatz: [o.name, o.zusatz].filter(Boolean).join(", "), hand: true }; merke();
     if (heimFuer === "von") R.start = heim(); else if (heimFuer === "nach") R.ziel = heim(); heimFuer = null; const nach = $("#nach").value, von = $("#von").value; zeigeRoute();
@@ -372,7 +373,8 @@ const fahrtziel = () => plan ? plan.nach : M.fahrt && Date.now() - M.fahrt.um < 
 async function abHier() {
   const ziel = fahrtziel(), knopf = $("#neuAb"); if (!ziel) return;
   knopf.disabled = true; $("#neuFrage").innerHTML = `<p class="meldung">Standort und Akkustand werden geholt …</p>`;
-  const ort = standort(true).then(o => ({ o }), e => ({ e })); // läuft neben der Akkuabfrage
+  // Läuft neben der Akkuabfrage. Kommt kein frischer Standort, etwa im Parkhaus, zählt der letzte von höchstens drei Minuten
+  const ort = standort(true).catch(e => { if (zuletzt && Date.now() - zuletzt.um < 18e4) return zuletzt.ort; throw e; }).then(o => ({ o }), e => ({ e }));
   if (haAktiv()) await Promise.race([liesAuto(), new Promise(f => setTimeout(f, 8000))]);
   const { o, e } = await ort; if (seite !== "route" || !$("#neuFrage")) return;
   if (e) { $("#neuAb").disabled = false; $("#neuFrage").innerHTML = `<p class="meldung fehler">${h(e.message)}</p>`; return; }
@@ -390,6 +392,13 @@ async function abHier() {
 let lauf = 0, sprung = false; // sprung: Das Ergebnis soll noch nach oben rücken, auch wenn eine neuere Rechnung die erste ablöst
 const neuRechnen = () => { if (plan || R.key || $("#los")?.disabled) rechne(false, !!R.unterwegs); }; // sobald einmal gesucht wurde, wirkt jede Änderung sofort
 const zumErgebnis = () => { inhalt.scrollTop += $("#erg").getBoundingClientRect().top - inhalt.getBoundingClientRect().top - (BORD ? 14 : 0); }; // scrollIntoView tut in der Auto-Ansicht älterer Webansichten manchmal nichts
+// Kommen Daten nach, wächst die Liste. Was jemand gerade antippen will, bleibt dabei an seinem Platz: der Knopf für die ganze Route oder, weiter oben im Plan, „Hierhin navigieren“
+function ohneRutschen(f) {
+  const lage = e => e.getBoundingClientRect(), knoepfe = () => [...inhalt.querySelectorAll(".paar > a.knopf, .plan > li > a, #erg > a.knopf")].reverse(), vor = knoepfe().map(lage), feld = lage(inhalt), mitte = (feld.top + feld.bottom) / 2;
+  const da = r => r.bottom > feld.top && r.top < feld.bottom, weit = r => Math.abs((r.top + r.bottom) / 2 - mitte), summe = $("#erg .summe");
+  const i = summe && lage(summe).top >= feld.top - 1 ? -1 : vor.length && da(vor[0]) ? 0 : vor.reduce((b, r, k) => da(r) && (b < 0 || weit(r) < weit(vor[b])) ? k : b, -1); // steht der Plan noch von oben da, bleibt er so stehen
+  f(); const nach = knoepfe(); if (i >= 0 && nach[i] && (!i || nach.length === vor.length)) inhalt.scrollTop += lage(nach[i]).top - vor[i].top;
+}
 const frischRoute = meldung => { const oben = inhalt.scrollTop; zeigeRoute(meldung); inhalt.scrollTop = oben; }; // neu aufbauen, ohne dass die Liste springt
 async function rechne(springen = true, unterwegs = false, halten = false) { // halten: Scheitert diese Nachbesserung, bleibt der gezeigte Plan stehen
   springen = sprung ||= springen; R.unterwegs = unterwegs; R.nachholen = false; const nr = ++lauf, knopf = $("#los"), sag = t => { if (nr !== lauf || !$("#erg")) return; if (!springen && plan) $("#erg").classList.add("rechnet"); else $("#erg").innerHTML = `<p class="meldung">${t}</p>`; };
@@ -418,7 +427,7 @@ async function rechne(springen = true, unterwegs = false, halten = false) { // h
     if (R.liveKey !== key || Date.now() - R.liveUm > 6e4) { R.liveKey = key; R.liveUm = Date.now(); R.liveOk = null; const p = R.live = belegungLaden(R.sts, R.kaesten).then(ok => { if (R.live === p) { R.liveOk = ok; if (!ok) R.liveUm = 0; } return ok; }); }
     // Der Dienst braucht manchmal über 20 Sekunden: nach 6 Sekunden ohne ihn planen und nachbessern, sobald er da ist
     const frage = R.live, spaet = R.liveOk == null && !await Promise.race([frage.then(() => true), new Promise(f => setTimeout(f, 6000))]), liveOk = !!R.liveOk;
-    if (spaet) frage.then(ok => { if (nr === lauf && seite === "route" && R.live === frage) { if (ok && !$("#rf")) R.nachholen = true; else if (ok) rechne(springen && plan?.nr !== nr, unterwegs, plan?.nr === nr); else if (plan?.nr === nr) { plan.spaet = false; if ($("#rf")) frischRoute(); } } });
+    if (spaet) frage.then(ok => { if (nr === lauf && seite === "route" && R.live === frage) { if (ok && !$("#rf")) R.nachholen = true; else if (ok) rechne(springen && plan?.nr !== nr, unterwegs, plan?.nr === nr); else if (plan?.nr === nr) { plan.spaet = false; if ($("#rf")) ohneRutschen(frischRoute); } } });
     let nahe = M.plan.nahe.length ? [...M.plan.nahe] : null, naheAus = false, naheTeil = false, ohneNahe = false;
     if (nahe) { // auf langen Strecken je Abschnitt nur die routennächsten Säulen prüfen, sonst dauert es zu lange
       sag("WC, Essen und Hunderunde werden geprüft …");
@@ -469,9 +478,9 @@ async function rechne(springen = true, unterwegs = false, halten = false) { // h
     const drin = new Set(erg.stopps.map(s => s.st.id));
     erg.stopps.forEach(s => { s.alt = R.sts.filter(x => !drin.has(x.id) && !zu.has(x.id) && (!nahe || hatNahe(x, nahe)) && Math.abs(x.km - s.st.km) < 20 && K.istOffen(x, s.ankunft)).map(x => ({ ...x, preis: K.allePreise(aktive, x, "dc", start)[0] })).filter(x => x.preis).sort((a, b) => K.blockiert(a) - K.blockiert(b) || a.preis.rang - b.preis.rang || a.off - b.off);
       const frei = s.alt.filter(x => K.belegung(x) === "frei").slice(0, 3); s.alt = K.belegung(s.st) === "frei" ? s.alt.slice(0, 3) : [...frei, ...s.alt.filter(x => !frei.includes(x))].slice(0, 4); });
-    sprung = false; plan = Object.assign(erg, { nr, liveOk, spaet: spaet && R.liveOk == null, gemieden: egal ? [] : [...besetzt.values()], startSoc: soc, start, voller, ohneLive, nahe, naheAus, naheTeil, ohneNahe, knapp, unterwegs, von: R.start, nach: R.ziel }); if (seite === "route") { if (springen) setzeBlatt("mitte"); if (springen || $("#rf")) frischRoute(); if (springen) zumErgebnis(); maleRoute(springen || !blatt.classList.contains("klein")); }
+    sprung = false; plan = Object.assign(erg, { nr, liveOk, spaet: spaet && R.liveOk == null, gemieden: egal ? [] : [...besetzt.values()], startSoc: soc, start, voller, ohneLive, nahe, naheAus, naheTeil, ohneNahe, knapp, unterwegs, von: R.start, nach: R.ziel }); if (seite === "route") { if (springen) setzeBlatt("mitte"); if (halten && !springen && $("#rf")) ohneRutschen(frischRoute); else if (springen || $("#rf")) frischRoute(); if (springen) zumErgebnis(); maleRoute(springen || !blatt.classList.contains("klein")); }
   } catch (e) {
-    if (nr === lauf && halten && plan) { plan.spaet = false; if (seite === "route" && $("#rf")) frischRoute(); }
+    if (nr === lauf && halten && plan) { plan.spaet = false; if (seite === "route" && $("#rf")) ohneRutschen(frischRoute); }
     else if (nr === lauf) { plan = null; sprung = false; $("#legende").hidden = true; weg.clearLayers(); if (seite === "route") { frischRoute(e.message); if (springen) zumErgebnis(); } }
   }
   finally { if (nr === lauf && $("#los")) $("#los").disabled = false; }
@@ -547,9 +556,9 @@ function zeigePlan() {
 
 async function livePlan() {
   const p = plan; if (!p) return; const ok = await belegungLaden(R.sts, R.kaesten); if (!ok || p !== plan) return;
-  p.stopps.forEach((s, i) => { const neu = R.sts.find(x => x.id === s.st.id); if (!neu) return; s.st.live = neu.live; const e = document.querySelector(`[data-live="${i}"]`); if (e) e.innerHTML = platzBild(s.st); });
-  if (p.nach.saeule) { const s = p.nach.saeule; if (await belegungLaden([s], [[s.lon - .01, s.lat - .006, s.lon + .01, s.lat + .006]], true) && p === plan && $("#zielLive")) $("#zielLive").innerHTML = platzBild(s); }
-  if (p === plan && seite === "route") { maleHalte(); maleFreiListe(); }
+  ohneRutschen(() => p.stopps.forEach((s, i) => { const neu = R.sts.find(x => x.id === s.st.id); if (!neu) return; s.st.live = neu.live; const e = document.querySelector(`[data-live="${i}"]`); if (e) e.innerHTML = platzBild(s.st); }));
+  if (p.nach.saeule) { const s = p.nach.saeule; if (await belegungLaden([s], [[s.lon - .01, s.lat - .006, s.lon + .01, s.lat + .006]], true) && p === plan && $("#zielLive")) ohneRutschen(() => { $("#zielLive").innerHTML = platzBild(s); }); }
+  if (p === plan && seite === "route") { maleHalte(); ohneRutschen(maleFreiListe); }
 }
 
 /* ---------- Ladekarten ---------- */
@@ -610,7 +619,7 @@ function zeigeAuto() {
     : BORD ? `<h2>Akkustand vom Buzz</h2><p>Öffne „Buzz lädt Auto“ auf dem Handy und verbinde dort unter „Mein ${kurz()}“ Home Assistant. Danach kommt der Akkustand auch hier von selbst.</p>`
     : `<h2>Mit Home Assistant verbinden</h2><p>${istBuzz() ? "Akkustand und Verbrauch kommen dann automatisch vom Buzz." : "Den Sensor für den Akkustand wählst du nach dem Anmelden selbst aus."} Du meldest dich auf deiner eigenen Home-Assistant-Seite an.</p><form id="hf" novalidate><label>Adresse deines Home Assistant<input id="haUrl" type="url" inputmode="url" placeholder="https://…" autocomplete="url" value="${h(haVorschlag)}"></label><button class="knopf">Verbinden</button></form>`}
     ${ha && istBuzz() ? "" : `<h2>${M.ha ? "Werte von Hand" : "Oder von Hand"}</h2><div class="paar">${werte.map(([k, t]) => `<label>${t}<input type="number" step="any" id="a-${k}" value="${k === "zehn80" ? zehn80() : a[k]}"></label>`).join("")}</div>${istBuzz() ? "" : `<p class="leise"><small>Akku, Verbrauch und Ladezeit sind Richtwerte. Trag ein, was dein Auto wirklich anzeigt, dann passt der Plan besser.</small></p>`}`}`;
-  inhalt.insertAdjacentHTML("beforeend", `<p class="leise" id="version"><small>Buzz lädt, Version ${VERSION} vom ${datumText(VOM)}. Preise Stand ${datumText(STAND)}.</small></p>`);
+  inhalt.insertAdjacentHTML("beforeend", `<p class="leise" id="version"><small>Buzz lädt, Version ${VERSION} vom ${datumText(VOM)}. Preise Stand ${datumText(STAND)}.${APP ? ` Android-App, Fassung ${FASSUNG}.` + uebergabeText() : ""}</small></p>`);
   $("#wagen").onchange = e => waehleAuto(e.target.value);
   if (BORD) {
     inhalt.firstElementChild.insertAdjacentHTML("afterend", `<div class="zeile"><div><b>Größe der Anzeige</b></div><div class="wahl" id="groesse"><button type="button" data-d="-1">Kleiner</button><button type="button" data-d="1">Größer</button></div></div>`);
@@ -690,7 +699,7 @@ async function ortStill() {
   // Browser sagen, ob der Standort freigegeben ist. Die Webansicht der Android-App weiß es nicht, dort zählt das letzte Mal
   if (!(APP ? M.ortFrei : (await navigator.permissions?.query({ name: "geolocation" }).catch(() => null))?.state === "granted")) return;
   const imBild = () => !!ich && karte.getBounds().contains(ich.getLatLng()), war = imBild();
-  try { zeigeIch(await standort()); } catch { return; }
+  try { zeigeIch(await standort()); } catch { still = 0; return; } // beim nächsten Auffrischen noch einmal
   if (BORD && war && !imBild() && !offen && seite === "karte") karte.setView(ich.getLatLng()); else listeNeu();
 }
 $("#orten").onclick = () => orten();
@@ -699,12 +708,26 @@ const frisch = () => { if (seite === "karte") { ortStill(); if (karte.getZoom() 
 setInterval(() => { if (!document.hidden) frisch(); }, 6e4);
 setInterval(() => { if (!document.hidden) liesAuto(); }, 5 * 6e4);
 
-// Zurück-Taste der Android-App: erst Offenes schließen, dann zur Karte. false heißt, die App darf in den Hintergrund
-window.zurueck = () => { if ($("#dialog").open) $("#dialog").close(); else if (offen) $("#zu").click(); else if (seite !== "karte") wechsle("karte"); else return false; return true; };
-if (BORD) { // fremde Seiten öffnen sich auf dem Handy, im Auto steht dann ein kurzer Hinweis
-  let t; document.body.insertAdjacentHTML("beforeend", `<p id="aufHandy" role="status" hidden>Das geht auf dem Handy auf. Ist es gesperrt, entsperre es bitte.</p>`);
-  document.addEventListener("click", e => { if (!e.target.closest("a[target=_blank]")) return; $("#aufHandy").hidden = false; clearTimeout(t); t = setTimeout(() => { $("#aufHandy").hidden = true; }, 7000); });
+function uebergabeText() { // wie die letzte Übergabe vom Auto an das Handy lief
+  let l = []; try { l = JSON.parse(localStorage.getItem("laden-uebergabe") || "[]"); } catch {} if (!l.length) return "";
+  return ` Letzte Übergabe an das Handy am ${new Date(l[0][0]).toLocaleDateString("de-DE", { day: "numeric", month: "numeric" })}: ${l.map(([zeit, stand]) => new Date(zeit).toLocaleTimeString("de-DE") + " " + ({ gesperrt: "Handy gesperrt", offen: "geöffnet", ersatz: "keine Antwort vom Handy", fehlt: "keine App dafür" }[stand] || h(stand))).join(", ")}.`;
 }
+// Zurück-Taste der Android-App: erst Offenes schließen, dann zur Karte. false heißt, die App darf in den Hintergrund
+window.zurueck = () => { if (BORD?.zu?.()) return true; if ($("#dialog").open) $("#dialog").close(); else if (offen) $("#zu").click(); else if (seite !== "karte") wechsle("karte"); else return false; return true; };
+if (BORD) { // fremde Seiten öffnen sich auf dem Handy, im Auto steht dann, wie weit es ist
+  let t, maps = false, notiz = []; document.body.insertAdjacentHTML("beforeend", `<p id="aufHandy" role="status" hidden></p>`);
+  const sage = (text, sek) => { const e = $("#aufHandy"); e.textContent = text; e.hidden = false; clearTimeout(t); t = setTimeout(() => { e.hidden = true; }, sek * 1000); };
+  const merkeStand = stand => { notiz.push([Date.now(), stand]); try { localStorage.setItem("laden-uebergabe", JSON.stringify(notiz.slice(-6))); } catch {} }; // steht unter „Mein Buzz“, falls etwas nicht klappt
+  // Fassung 1 der App öffnet Google Maps auch auf einem gesperrten Handy. Dort geht der Auftrag verloren, auch nach dem Entsperren
+  document.addEventListener("click", e => { const a = e.target.closest("a[target=_blank]"); if (!a) return; maps = a.href.includes("dir_action=navigate"); notiz = []; merkeStand("getippt"); sage(FASSUNG > 1 ? "Einen Moment, dein Handy übernimmt …" : "Das geht auf dem Handy auf. War es gesperrt? Dann entsperre es und tippe hier noch einmal.", 9); });
+  window.uebergabe = stand => (merkeStand(stand), sage)(...{ // meldet die App ab Fassung 2
+    gesperrt: ["Entsperre jetzt dein Handy. Danach " + (maps ? "startet die Navigation." : "öffnet sich die Seite."), 120],
+    offen: [maps ? "Google Maps startet auf dem Handy. Buzz lädt schließt sich hier gleich und macht Platz für die Navigation." : "Das ist jetzt auf dem Handy offen.", 8],
+    abgebrochen: ["Das Handy ist noch gesperrt. Tippe hier noch einmal und entsperre es dann.", 12],
+    ersatz: ["Schau bitte auf dein Handy. Ist dort nichts zu sehen, entsperre es und tippe hier noch einmal.", 12],
+    fehlt: ["Das Handy konnte das nicht öffnen.", 9] }[stand]);
+}
+if (BORD) import("./tasten.js").then(t => t.starte({ sprache: FASSUNG > 2 })).catch(() => {}); // Tastatur und Spracheingabe
 leisteAuto();
 try { const neu = await HA.rueckkehr(); if (neu) { M.ha = neu; merke(); wechsle("auto"); } else { wechsle(haVorschlag && !M.ha ? "auto" : BORD && fahrtziel() ? "route" : "karte"); liesAuto(); if (BORD) orten(); else if (!M.blick && !haVorschlag) orten(true); else ortStill(); } }
 catch (e) { haFehler = e instanceof TypeError ? "Home Assistant ist nicht erreichbar." : e.message; wechsle("auto"); }

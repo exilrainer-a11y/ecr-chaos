@@ -1,12 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Android Auto zeigt im Stand nur Apps, die sich als Spiel eintragen (appCategory) und CAR_LAUNCHER nennen. Beides braucht Android 15. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="de.buzzlaedt.app" android:versionCode="1" android:versionName="1">
+    package="de.buzzlaedt.app" android:versionCode="3" android:versionName="3">
   <uses-sdk android:minSdkVersion="35" android:targetSdkVersion="36"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
   <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
   <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+  <!-- Für die Spracheingabe im Auto. Gefragt wird erst, wenn dort jemand auf das Mikrofon tippt -->
+  <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+  <queries>
+    <package android:name="com.google.android.apps.maps"/>
+    <intent><action android:name="android.speech.RecognitionService"/></intent>
+  </queries>
   <!-- Ohne Sicherung in die Cloud: In den App-Daten liegt der Zugang zu Home Assistant -->
   <!-- Eigener Name, damit man sie auf dem Handy von der Browser-Version „Buzz lädt“ unterscheiden kann -->
   <application android:label="Buzz lädt Auto" android:icon="@drawable/icon" android:theme="@style/Buzz"
@@ -26,5 +32,8 @@
         <data android:mimeType="text/plain"/>
       </intent-filter>
     </activity>
+    <!-- Vom Auto aus: weckt das Handy, fragt nach dem Entsperren und öffnet dann Google Maps oder die Frage nach dem Mikrofon -->
+    <activity android:name=".Uebergabe" android:exported="false" android:taskAffinity="" android:excludeFromRecents="true"
+        android:showWhenLocked="true" android:turnScreenOn="true" android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"/>
   </application>
 </manifest>

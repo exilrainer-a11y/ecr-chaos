@@ -134,3 +134,20 @@ test("Auto-Ansicht: im Browser aus, in der Android-App passt sie auf jeden Autob
   const fremd = lies("style.css").split("/* Bildschirm im Auto")[1].replace(/\/\*.*?\*\//g, "").split("}").map(z => z.split("{")[0].split("*/").at(-1).trim()).filter(Boolean).flatMap(z => z.split(",")).filter(z => !/^(\.bord\b|#aufHandy)/.test(z.trim()));
   assert.deepEqual(fremd, [], "Regeln für den Autobildschirm gelten nur dort");
 });
+test("Tastatur im Auto: Wörter beginnen groß, Zahlen und Umlaute bleiben", async () => {
+  const { dazu } = await import("../web/laden/tasten.js"), tippe = w => [...w].reduce((t, z) => dazu(t, z), "");
+  for (const w of ["Bad Hersfeld", "Baden-Baden", "Musterstraße 12, Köln", "Überlingen", "St. Wendel"]) assert.equal(tippe(w.replace(/[a-zäöü]/g, z => z.toUpperCase())), w);
+});
+test("Spracheingabe: Aus dem Satz bleibt der Ort", async () => {
+  const { gesprochen } = await import("../web/laden/tasten.js");
+  for (const [satz, ort] of [["Würzburg", "Würzburg"], ["würzburg hauptbahnhof", "Würzburg hauptbahnhof"], ["Navigiere bitte nach Würzburg.", "Würzburg"], ["navigiere mich zum Hauptbahnhof Kassel", "Hauptbahnhof Kassel"], ["fahr nach Bad Hersfeld", "Bad Hersfeld"], ["bitte fahre mich nach Fulda", "Fulda"],
+    ["ich möchte nach Frankfurt am Main fahren", "Frankfurt am Main"], ["Route nach Göttingen bitte", "Göttingen"], ["suche Musterstraße 12 in Köln", "Musterstraße 12, Köln"], ["Königsplatz 5 a in Kassel", "Königsplatz 5 a, Kassel"], ["Neustadt in Holstein", "Neustadt in Holstein"], ["Straße des 17. Juni in Berlin", "Straße des 17. Juni in Berlin"], ["nach München", "München"], ["Ziel Berlin", "Berlin"], ["bring mich zur Messe Hannover", "Messe Hannover"],
+    ["nach Hause", "Zu Hause"], ["fahr mich nach Hause", "Zu Hause"], ["zuhause", "Zu Hause"], ["Navigiere nach Hause bitte", "Zu Hause"],
+    // Ortsnamen, die wie ein Befehl anfangen, bleiben ganz
+    ["Zum Wiesengrund 4", "Zum Wiesengrund 4"], ["An der Heide 5 Kassel", "An der Heide 5 Kassel"], ["In der Au 3", "In der Au 3"], ["Fahrenzhausen", "Fahrenzhausen"], ["Suchsdorf", "Suchsdorf"], ["Leiterstraße 2", "Leiterstraße 2"], ["Nachrodt-Wiblingwerde", "Nachrodt-Wiblingwerde"], ["Zielitz", "Zielitz"], ["Weg am Bach 3", "Weg am Bach 3"], ["", ""], [" . ", ""], ["Navigiere bitte nach", ""], ["Fahr zum", ""], ["Nach", ""], ["navigiere", ""], ["Navigiere bitte", ""], ["Bring mich", ""], ["Führe uns bitte", ""], ["Fahr mich zur", ""], ["Bitte", ""], ["Such bitte", ""], ["In Kassel", "In Kassel"], ["Uns Dorf 3", "Uns Dorf 3"], ["Nachterstedt", "Nachterstedt"], ["Anif", "Anif"], ["Route", ""], ["Suhl", "Suhl"], ["Fahr", "Fahr"], ["Zug", "Zug"], ["Inning", "Inning"], ["Navigiere nach Fahr", "Fahr"], ["Bringhausen", "Bringhausen"]]) assert.equal(gesprochen(satz), ort, satz);
+});
+test("Ortssuche: Derselbe Bahnhof steht nur einmal da, gleichnamige Orte woanders bleiben", () => {
+  const o = (name, zusatz, lon, lat) => ({ name, zusatz, lon, lat }), hbf = "Würzburg Hauptbahnhof";
+  const l = K.ohneDoppelte([{ name: "Mein Standort", ich: true }, o(hbf, "Bahnhofplatz 4, 97070 Würzburg, Bayern", 9.9360, 49.8015), o(hbf, "Bahnhofplatz, 97070 Würzburg, Bayern", 9.9361, 49.8019), o("Fulda", "Hessen", 9.6762, 50.5515), o("Fulda", "Hessen", 9.7017, 50.8607), o("Fulda", "Minnesota, USA", -95.6, 43.87), o("Goethestraße 12", "34119 Kassel, Hessen", 9.4755, 51.3148), o("Goethestraße 12", "34225 Baunatal, Hessen", 9.4036, 51.2473)]);
+  assert.deepEqual(l.map(x => x.name + (x.zusatz ? ", " + x.zusatz : "")), ["Mein Standort", hbf + ", Bahnhofplatz 4, 97070 Würzburg, Bayern", "Fulda, Hessen", "Fulda, Minnesota, USA", "Goethestraße 12, 34119 Kassel, Hessen", "Goethestraße 12, 34225 Baunatal, Hessen"]);
+});

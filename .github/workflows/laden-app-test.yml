@@ -1,26 +1,32 @@
 name: Android-App „Buzz lädt“ prüfen
 
 # Baut die App mit einem Wegwerf-Schlüssel und probiert sie auf einem simulierten Handy mit zweitem Bildschirm aus.
+# Teil „uebergabe“ prüft, ob Google Maps auf dem Handy wirklich losleitet, auch wenn es gesperrt ist, Teil „eingabe“ Tastatur und
+# Spracheingabe im Auto. Teil „hoeren“ gibt es nur von Hand: Er spielt der echten Spracherkennung von Google gesprochene Sätze vor.
 # Ohne Geheimnisse und nur mit Leserechten. Die Bilder stehen als Text im Protokoll (Zeilen mit @@BILD).
 
 on:
   push:
     branches: ["claude/**"]
-    paths: ["android-laden/**", "web/laden/bord.js", "tools/laden-app-test.mjs", ".github/workflows/laden-app-test.yml"] # reine Änderungen an der Webseite: von Hand starten
+    paths: ["android-laden/**", "web/laden/bord.js", "web/laden/tasten.js", "tools/laden-app-test.mjs", ".github/workflows/laden-app-test.yml"] # reine Änderungen an der Webseite: von Hand starten
   workflow_dispatch:
+    inputs:
+      teile: { description: "Teile", default: '["app", "uebergabe", "eingabe"]' }
+      geraete: { description: "Android-Versionen (API)", default: "[35, 36, 37]" }
 
 permissions:
   contents: read
 
 jobs:
   geraet:
-    name: Android API ${{ matrix.api }}
+    name: Android API ${{ matrix.api }}, ${{ matrix.teil }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        api: [35, 36, 37]
+        api: ${{ fromJSON(inputs.geraete || '[35, 36, 37]') }}
+        teil: ${{ fromJSON(inputs.teile || '["app", "uebergabe", "eingabe"]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Testgerät starten
@@ -36,7 +42,8 @@ jobs:
           echo no | avdmanager create avd -n test -k "$ABBILD" -d pixel_7 --force > /dev/null
           # Android 17 verlangt diese Grafikfunktion, ohne Grafikkarte ist sie aus. Fehlt sie, stürzt das simulierte Handy ständig ab
           ZUSATZ="${{ matrix.api >= 37 && '-feature GLDirectMem,HasSharedSlotsHostMemoryAllocator' || '' }}"
-          nohup emulator -avd test $ZUSATZ -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 6144 -cores 4 -partition-size 8000 > emulator.log 2>&1 &
+          TON="${{ matrix.teil == 'hoeren' && '-grpc 8554' || '-no-audio' }}" # über diese Schnittstelle kommt Ton in das Mikrofon des simulierten Handys
+          nohup emulator -avd test $ZUSATZ -no-window $TON -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 6144 -cores 4 -partition-size 8000 > emulator.log 2>&1 &
           sleep 15; tail -25 emulator.log; pgrep -f qemu-system > /dev/null || { echo "Testgerät startet nicht"; exit 1; }
       - name: App bauen
         run: |
@@ -47,7 +54,19 @@ jobs:
           [ -f "$ANDROID_HOME/platforms/android-34/android.jar" ] && export ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
           AUSGABE=$PWD/echt.apk ./android-laden/build.sh && unzip -v echt.apk
           TESTSEITE=http://localhost:8000/laden/ AUSGABE=$PWD/test.apk ./android-laden/build.sh
-          npm install --no-save --silent ws@8.18.0
+          npm install --no-save --silent ws@8.18.0 ${{ matrix.teil == 'hoeren' && '@grpc/grpc-js@1.12.5 @grpc/proto-loader@0.7.13' || '' }}
+      - name: Sätze sprechen lassen
+        if: ${{ matrix.teil == 'hoeren' }}
+        run: |
+          pip install --quiet --break-system-packages piper-tts && python3 -m piper.download_voices de_DE-thorsten-medium
+          mkdir saetze adressen; python3 -m piper.download_voices de_DE-kerstin-low; i=0
+          for satz in "Navigiere bitte nach Bad Hersfeld" "Würzburg Hauptbahnhof"; do
+            python3 -m piper -m de_DE-thorsten-medium --length-scale 1.25 -f "saetze/$i $satz.wav" -- "$satz"; i=$((i + 1))
+          done; i=0
+          for satz in "Königsplatz 5 in Kassel" "Bahnhofstraße 12 in Fulda" "Leipziger Straße 120, Kassel" "Melsungen, Am Markt 1" "Autohof Lohfelden" "Frankfurt Flughafen" "Bad Hersfeld"; do
+            python3 -m piper -m de_DE-thorsten-medium --length-scale 1.15 -f "adressen/$i $satz (Thorsten).wav" -- "$satz"
+            python3 -m piper -m de_DE-kerstin-low --length-scale 1.15 -f "adressen/$i $satz (Kerstin).wav" -- "$satz"; i=$((i + 1))
+          done; ls -l saetze adressen
       - name: Prüfen
         run: |
           timeout 120 adb wait-for-device || { tail -30 emulator.log; exit 1; }
@@ -57,7 +76,10 @@ jobs:
           ruhig || { tail -30 emulator.log; exit 1; }
           for x in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $x 0 || true; done
           for i in 1 2 3 4 5 6 7 8; do adb install -r test.apk && break; [ $i = 8 ] && exit 1; sleep 10; done # nach dem Hochfahren dauert es etwas
-          ECHT=echt.apk timeout 900 node tools/laden-app-test.mjs
+          # Der Server von scrcpy legt einen Bildschirm wie Android Auto an. Er läuft nur auf dem simulierten Handy
+          curl -fsSL --retry 3 -o scrcpy-server https://github.com/Genymobile/scrcpy/releases/download/v4.0/scrcpy-server-v4.0
+          echo "84924bd564a1eb6089c872c7521f968058977f91f5ff02514a8c74aff3210f3a  scrcpy-server" | sha256sum -c
+          TEIL=${{ matrix.teil }} SCRCPY=scrcpy-server ECHT=echt.apk timeout 900 node tools/laden-app-test.mjs
       - name: Bilder ins Protokoll
         if: ${{ !cancelled() }}
         run: |
