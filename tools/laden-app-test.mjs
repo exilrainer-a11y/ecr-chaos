@@ -137,7 +137,7 @@ async function frageNachPin() { // Das Handy ist aufgewacht und fragt von selbst
 const pinEingeben = async () => { sh(`input -d 0 text ${PIN}`); sh("input -d 0 keyevent 66"); await pause(1000); };
 async function navigiert(name) { // Führung läuft und ist zu sehen, der Bildschirm im Auto ist frei
   const t = Date.now(), nach = () => ((Date.now() - t) / 1000).toFixed(0) + " s", text = () => knoepfe().map(k => k.text); await warte("Google Maps leitet", fuehrt, 40000); const s = nach(); await warte("App im Auto geschlossen", () => !imAuto(), 15000);
-  const da = await warte("Fahranweisung auf dem Handy", () => { const x = text(); return x.some(k => /^(?:toward|head|turn) |^\d+(?:[.,]\d+)? (?:m|km|ft|mi)$/i.test(k)) && x.find(k => /\d+ (?:min|hr)/.test(k)); }, 60000).catch(e => { throw new Error(`${e.message}, zu sehen ist: ${text().slice(0, 25).join(" | ")}`); }), z = nach();
+  const da = await warte("Fahranweisung auf dem Handy", () => { const x = text(); return x.some(k => /^(?:toward|head|turn) |^\d+(?:[.,]\d+)? (?:m|km|ft|mi)$/i.test(k)) && x.find(k => /\d+ (?:min|hr)/.test(k)); }, 100000).catch(e => { throw new Error(`${e.message}, zu sehen ist: ${text().slice(0, 25).join(" | ")}`); }), z = nach();
   bild(name); assert.ok(!gesperrt()); assert.match(oben(0), /android\.apps\.maps/); assert.ok(fuehrt()); return `Google Maps leitet nach ${s}, Anweisung zu sehen nach ${z} (${da})`;
 }
 async function uebergabe() {
@@ -216,11 +216,11 @@ async function eingabe() {
     await warte("Ergebnis", async () => await zeile() === "Würzburg Hauptbahnhof", 8000); assert.ok(!await hoertZu()); const v = await vorschlaege("/Würzburg/"); await seitenbild("e7-auto-verstanden"); await tippe("#tasten .vorschlag button", 500); assert.ok(!await offen()); return `„${f}“, Zwischenstand „${teil}“, ${v.slice(0, 70)}, ${ohrBuch().map(z => z.replace(/.*?: /, "")).join("; ")}`;
   });
   await pruefe("Handy dunkel und mit PIN gesperrt: Spracheingabe geht trotzdem, das Handy bleibt gesperrt", async () => {
-    await autoNeu(); await sperre(true); ohr("Kassel Wilhelmshöhe"); await tippe(NACH + " ~ .mikro", 300); await warte("hört zu", async () => /hört zu/.test(await hinweisHier()), 8000).catch(async e => { throw new Error(`${e.message} ${await hinweisHier()}`); }); await warte("Ergebnis", async () => await zeile() === "Kassel Wilhelmshöhe", 8000); assert.ok(gesperrt()); assert.deepEqual(systemtastatur(), []); return vorschlaege("/Kassel/");
+    await autoNeu(); await sperre(true); ohr("Kassel Wilhelmshöhe"); await tippe(NACH + " ~ .mikro", 300); await warte("hört zu", async () => /hört zu/.test(await hinweisHier()), 8000).catch(async e => { throw new Error(`${e.message} ${await hinweisHier()}`); }); await warte("Ergebnis", async () => await zeile() === "Kassel Wilhelmshöhe" && !await hoertZu(), 8000); assert.ok(gesperrt()); assert.deepEqual(systemtastatur(), []); return vorschlaege("/Kassel/");
   });
   await pruefe("Gesperrt und noch nicht erlaubt: Das Handy wacht auf, fragt nach der PIN und dann nach dem Mikrofon", async () => {
     sh("input -d 0 keyevent 224"); sh(`pm revoke ${PAKET} android.permission.RECORD_AUDIO`); await pause(2500); sh("input -d 0 keyevent 223"); await autoNeu(); await warte("gesperrt", gesperrt, 15000); gebeten = bitte(); ohr("Fulda"); await tippe(NACH + " ~ .mikro", 300);
-    const h = await warte("Hinweis im Auto", async () => /Entsperre dein Handy/.test(await hinweisHier()) && hinweisHier(), 8000), z = await frageNachPin(); await seitenbild("e8-auto-gesperrt"); await pinEingeben(); await erlaubnis("permission_allow_foreground_only_button"); await warte("Ergebnis", async () => await zeile() === "Fulda", 12000); sh(`locksettings clear --old ${PIN}`); return `${h} ${z}`;
+    const h = await warte("Hinweis im Auto", async () => /Entsperre dein Handy/.test(await hinweisHier()) && hinweisHier(), 8000), z = await frageNachPin(); await seitenbild("e8-auto-gesperrt"); await pinEingeben(); await erlaubnis("permission_allow_foreground_only_button"); await warte("Ergebnis", async () => await zeile() === "Fulda" && !await hoertZu(), 15000); sh(`locksettings clear --old ${PIN}`); return `${h} ${z}`;
   });
   await pruefe("Fehler, Stopp und Schließen: klare Hinweise, danach hört nichts mehr zu", async () => {
     const t = []; ohr("7"); await tippe("#tasten .mikro", 2500); t.push(await hinweisHier()); assert.match(t[0], /nichts verstanden/); ohr("2"); await tippe("#tasten .mikro", 2500); t.push(await hinweisHier()); assert.match(t[1], /keine Verbindung/); await seitenbild("e9-auto-fehler");

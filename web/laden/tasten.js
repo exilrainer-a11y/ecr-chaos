@@ -10,7 +10,7 @@ export function gesprochen(t) {
   t = String(t).trim().replace(/[.!?]+$/, "").replace(/^bitte /i, "").replace(/ bitte$/i, "");
   if (/(^|\s)(nach hause|zu ?hause|daheim)( fahren)?$/i.test(t)) return "Zu Hause";
   const befehl = /^(?:(?:ich|wir) (?:will|wollen|möchten?|muss|müssen) |(?:navigier|fahr|bring|führ|leit)e?n? (?:mich |uns )?(?:bitte )?|(?:route|navigation|weg) (?=nach |zu |zum |zur )|such(?:e|en)? (?:bitte )?)(?:nach |zu |zum |zur |in |an )?/i;
-  const ort = (befehl.test(t) ? t.replace(befehl, "").replace(/ fahren$/i, "") : t.replace(/^(?:nach|ziel|adresse) (?:ist )?/i, "")).trim();
+  const ort = (befehl.test(t) ? t.replace(befehl, "").replace(/ fahren$/i, "") : t.replace(/^(?:nach|ziel|adresse) (?:ist )?/i, "")).trim().replace(/(\d ?[a-z]?) in (?=\S)/i, "$1, "); // „Königsplatz 5 in Kassel“ findet die Ortssuche sonst in Osterode
   return ort && ort[0].toUpperCase() + ort.slice(1);
 }
 
