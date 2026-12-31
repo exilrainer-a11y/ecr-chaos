@@ -34,6 +34,7 @@ import org.json.JSONObject;
 public class Vorheizen extends Service implements LocationListener, Ansage.Zuhoerer {
     private static final String TEIL = "vorheizen=";
     private static final String PLAN = "plan";
+    private static final String LOS = "los";
     private static final int LAEUFT = 1;
     private static final int JETZT = 2;
     private static final int SOFORT_M = 10_000_000; // weiter ist nichts entfernt: Erinnerung gleich nach dem Losfahren
@@ -42,11 +43,15 @@ public class Vorheizen extends Service implements LocationListener, Ansage.Zuhoe
     private static final long ORT_GILT_MS = 10 * 60_000;
     private static final long GEDULD_MS = 5 * 60_000; // so lange wartet die Ansage zum Beispiel auf das Ende eines Telefonats
     private static final long STEHT_MS = 30 * 60_000; // so lange bleibt die Mitteilung stehen
+    private static final int LOS_M = 300; // so weit weg vom ersten Standort ist die Fahrt losgegangen
+    private static final long WARTET_MS = 2 * 60 * 60_000; // so lange darf es bis dahin dauern
 
     private final Handler uhr = new Handler(Looper.getMainLooper());
     private final List<Halt> halte = new ArrayList<>();
     private String text;
     private long seit;
+    private boolean los; // Vom Handy aus zeigt Google Maps erst die Übersicht, da kann es noch dauern
+    private Location anfang;
     private Location ort;
     private Ansage ansage;
     private final Runnable takt = new Runnable() {
@@ -71,24 +76,26 @@ public class Vorheizen extends Service implements LocationListener, Ansage.Zuhoe
             bis = o.getLong("bis") * 60_000;
         }
 
-        boolean faellig(long um, Location ort) {
+        boolean faellig(long um, boolean los, Location ort) {
             if (um < Math.max(ab, RUHE_MS)) return false;
-            if (nah >= SOFORT_M) return true;
+            if (nah >= SOFORT_M) return los;
             if (ort == null || ort.getElapsedRealtimeAgeMillis() > ORT_GILT_MS) return um >= 2 * ab; // ohne Standort zählt die geplante Zeit
             return ort.distanceTo(saeule) <= nah;
         }
     }
 
     /**
-     * Gibt die Adresse ohne den Anhang der Webseite zurück, denn Google Maps geht er nichts an. Startet die Adresse eine
-     * Navigation, gelten ab jetzt nur noch deren Erinnerungen.
+     * Gibt die Adresse ohne den Anhang der Webseite zurück, denn Google Maps geht er nichts an. Kommt sie aus dem Ladeplan
+     * oder startet sie gleich die Führung, gelten ab jetzt nur noch deren Erinnerungen. Ein leerer Anhang heißt: keine.
      */
     static Uri uebernimm(Context c, Uri ziel) {
+        String plan = anhang(ziel);
         Uri rein = ohne(ziel);
-        if (!Uebergabe.navigation(rein)) return rein;
+        boolean gleich = Uebergabe.navigation(rein);
+        if (plan == null && !gleich) return rein;
         Intent dienst = new Intent(c, Vorheizen.class);
         if (braucht(ziel) && c.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) try {
-            c.startService(dienst.putExtra(PLAN, ziel.getFragment().substring(TEIL.length())));
+            c.startService(dienst.putExtra(PLAN, plan).putExtra(LOS, gleich));
             return rein;
         } catch (IllegalStateException e) {
             // Die App ist gerade nicht zu sehen: dann ohne Erinnerung
@@ -97,14 +104,20 @@ public class Vorheizen extends Service implements LocationListener, Ansage.Zuhoe
         return rein;
     }
 
-    static Uri ohne(Uri ziel) {
-        return braucht(ziel) ? ziel.buildUpon().fragment(null).build() : ziel;
+    /** Was die Webseite an einen Link aus dem Ladeplan gehängt hat, sonst null. */
+    private static String anhang(Uri ziel) {
+        String f = ziel.isHierarchical() ? ziel.getFragment() : null;
+        return f != null && f.startsWith(TEIL) ? f.substring(TEIL.length()) : null;
     }
 
-    /** Hat die Webseite eine Erinnerung an den Link gehängt? */
+    static Uri ohne(Uri ziel) {
+        return anhang(ziel) == null ? ziel : ziel.buildUpon().fragment(null).build();
+    }
+
+    /** Gehört zu dem Link eine Erinnerung? */
     static boolean braucht(Uri ziel) {
-        String f = ziel.isHierarchical() ? ziel.getFragment() : null;
-        return f != null && f.startsWith(TEIL);
+        String plan = anhang(ziel);
+        return plan != null && !plan.isEmpty();
     }
 
     @Override
@@ -122,6 +135,8 @@ public class Vorheizen extends Service implements LocationListener, Ansage.Zuhoe
         if (ansage != null) ansage.still();
         ansage = null;
         seit = SystemClock.elapsedRealtime();
+        los = i.getBooleanExtra(LOS, false);
+        anfang = null;
         getSystemService(NotificationManager.class).cancel(JETZT);
         pruefe();
         return START_NOT_STICKY;
@@ -174,6 +189,8 @@ public class Vorheizen extends Service implements LocationListener, Ansage.Zuhoe
     @Override
     public void onLocationChanged(Location neu) {
         ort = neu;
+        if (anfang == null) anfang = neu;
+        else if (neu.distanceTo(anfang) > LOS_M + anfang.getAccuracy() + neu.getAccuracy()) los = true;
         pruefe();
     }
 
@@ -181,10 +198,11 @@ public class Vorheizen extends Service implements LocationListener, Ansage.Zuhoe
     private void pruefe() {
         uhr.removeCallbacks(takt);
         long um = SystemClock.elapsedRealtime() - seit;
+        if (!los && um > WARTET_MS) halte.clear();
         boolean jetzt = false;
         for (Iterator<Halt> i = halte.iterator(); i.hasNext();) {
             Halt h = i.next();
-            boolean faellig = h.faellig(um, ort);
+            boolean faellig = h.faellig(um, los, ort);
             if (faellig || um > h.bis) i.remove();
             jetzt |= faellig;
         }

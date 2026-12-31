@@ -570,16 +570,16 @@ function zielSaeule(p) { // Ziel ist selbst eine Säule: Belegung und bester Pre
 }
 /* ---------- Batterie vorheizen ---------- */
 const ansageText = () => `Hinweis vom Ladeplan. Jetzt die Batterie vorheizen. Im ${kurz()} auf ${auto().heizt.join(", dann auf ")}.`;
-// Ab Fassung 4 sagt die Android-App unterwegs Bescheid. Was sie dafür braucht, hängt hinten am Link, Google Maps bekommt es nicht zu sehen. Der erste Satz wird auf dem Handy zur Überschrift.
+// Ab Fassung 4 sagt die Android-App unterwegs Bescheid. Was sie dafür braucht, hängt hinten am Link, Google Maps bekommt es nicht zu sehen. Ein leerer Anhang beendet eine alte Erinnerung. Der erste Satz wird auf dem Handy zur Überschrift.
 // Fällig ist die Ansage, sobald die Säule höchstens m Meter Luftlinie entfernt ist, frühestens nach ab und spätestens nach bis Minuten. welche: Nummer des Halts oder "alle"
 function ansageAnhang(welche) {
   const v = plan.von, alle = welche === "alle"; // nur für eine Fahrt, die bald und hier losgeht
-  if (plan.start - Date.now() > 36e5 || !v.ich && zuletzt && K.km([v.lon, v.lat], [zuletzt.ort.lon, zuletzt.ort.lat]) > 5) return "";
+  if (plan.start - Date.now() > 36e5 || !v.ich && zuletzt && K.km([v.lon, v.lat], [zuletzt.ort.lon, zuletzt.ort.lat]) > 5) return "#vorheizen=";
   const stopps = [...plan.stopps.map((s, i) => [s.heizen, s.st, i]), [plan.heizen, plan.nach, plan.stopps.length]].filter(([H, , i]) => H?.plan && (alle || i === +welche)).map(([H, s, i]) => {
     const rest = Math.max(0, (H.um - Date.now()) / 6e4), sofort = !H.ab && !(alle && i); // gleich nach einem Ladestopp heißt: sobald der 3 km zurückliegt
     return { lat: s.lat, lon: s.lon, m: sofort ? 1e7 : Math.round((K.km(H.ort, [s.lon, s.lat]) - (H.ab ? 0 : 3)) * 1000), ab: sofort ? 0 : Math.round(rest / 2), bis: Math.round(rest * 1.5 + 90) };
   });
-  return stopps.length ? "#vorheizen=" + encodeURIComponent(JSON.stringify({ text: ansageText(), stopps })) : "";
+  return "#vorheizen=" + (stopps.length ? encodeURIComponent(JSON.stringify({ text: ansageText(), stopps })) : "");
 }
 if (FASSUNG > 3) document.addEventListener("click", e => { // erst beim Antippen, denn der Plan kann schon lange offen sein
   const a = e.target.closest("a[data-halt]"); if (a && plan) a.href = a.href.split("#")[0] + ansageAnhang(a.dataset.halt);
