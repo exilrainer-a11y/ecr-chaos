@@ -139,8 +139,9 @@ async function frageNachPin() { // Das Handy ist aufgewacht und fragt von selbst
 const pinEingeben = async () => { sh(`input -d 0 text ${PIN}`); sh("input -d 0 keyevent 66"); await pause(1000); };
 async function navigiert(name) { // Führung läuft und ist zu sehen, der Bildschirm im Auto ist frei
   const t = Date.now(), nach = () => ((Date.now() - t) / 1000).toFixed(0) + " s", text = () => knoepfe().map(k => k.text); await warte("Google Maps leitet", fuehrt, 40000); const s = nach(); await warte("App im Auto geschlossen", () => !imAuto(), 15000);
-  const da = await warte("Fahranweisung auf dem Handy", () => { const x = text(); return x.some(k => /^(?:toward|head|turn) |^\d+(?:[.,]\d+)? (?:m|km|ft|mi)$/i.test(k)) && x.find(k => /\d+ (?:min|hr)/.test(k)); }, 100000).catch(e => { throw new Error(`${e.message}, zu sehen ist: ${text().slice(0, 25).join(" | ")}`); }), z = nach();
-  bild(name); assert.ok(!gesperrt()); assert.match(oben(0), /android\.apps\.maps/); assert.ok(fuehrt()); return `Google Maps leitet nach ${s}, Anweisung zu sehen nach ${z} (${da})`;
+  const zeigt = x => x.some(k => /^(?:toward|head|turn) |^\d+(?:[.,]\d+)? (?:m|km|ft|mi)$/i.test(k)) && x.find(k => /\d+ (?:min|hr)/.test(k));
+  const da = await warte("Fahranweisung auf dem Handy", () => zeigt(text()), 100000).catch(e => { const x = text(), z = zeigt(x); if (z) return z; /* Android liest den Bildschirm nur aus, wenn sich gerade nichts bewegt. Das dauert manchmal */ throw new Error(`${e.message}, zu sehen ist: ${x.slice(0, 25).join(" | ")}`); }), z = nach();
+  bild(name); assert.ok(!gesperrt()); assert.match(oben(0), /android\.apps\.maps/); await warte("Google Maps leitet noch", fuehrt, 10000); return `Google Maps leitet nach ${s}, Anweisung zu sehen nach ${z} (${da})`;
 }
 async function uebergabe() {
   await pruefe("Vorbereitung: Google Maps leitet zum ersten Mal, die Hinweise dabei sind bestätigt", async () => {
