@@ -64,7 +64,7 @@ export function mikrofone(fassung) {
     if (!hoert) { if (was === "bereit") still(); return; }
     if (was === "frage") { info.textContent = fassung ? "Dein Handy fragt nach dem Mikrofon. Tippe auf „Bei Nutzung der App“." : "Dein Browser fragt nach dem Mikrofon. Erlaube es."; laengstens(120, NEIN); }
     else if (was === "bereit") { bereit = true; info.textContent = "Ich höre zu. Nenne den Ort oder die Adresse."; laengstens(25, NOCHMAL); }
-    else if (was === "teil") { if (wert) feld.value = bisher = wert; }
+    else if (was === "teil") { if (wert) { feld.value = bisher = wert; feld.scrollLeft = 1e4; } } // Bei langen Sätzen sind die letzten Wörter zu sehen
     else if (was !== "pegel") ende(was === "text" ? wert : "", was === "text" ? NOCHMAL : was === "nein" || /^(?:9|not-allowed)$/.test(wert) ? NEIN : FEHLER[wert] || NICHT);
   }
   function hoere(f) {
