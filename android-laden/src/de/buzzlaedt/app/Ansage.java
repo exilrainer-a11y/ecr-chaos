@@ -77,15 +77,6 @@ class Ansage extends UtteranceProgressListener implements AudioManager.OnAudioFo
         // Musik hält an, statt nur leiser zu werden. Nur so kommt der Ton im Auto zuverlässig an
         vorrang = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(art)
                 .setWillPauseWhenDucked(true).setOnAudioFocusChangeListener(this, uhr).build();
-        int nr = ton.generateAudioSessionId();
-        try {
-            lauter = new LoudnessEnhancer(nr);
-            lauter.setTargetGain(LAUTER_MB);
-            lauter.setEnabled(true);
-            spur.putInt(TextToSpeech.Engine.KEY_PARAM_SESSION_ID, nr);
-        } catch (RuntimeException e) {
-            // Das Gerät kann nicht verstärken: dann eben leiser
-        }
         starte();
     }
 
@@ -153,9 +144,26 @@ class Ansage extends UtteranceProgressListener implements AudioManager.OnAudioFo
             spaeter();
             return;
         }
+        verstaerke();
         uhr.removeCallbacks(haengt);
         uhr.postDelayed(haengt, HAENGT_MS);
         if (stimme.speak(text, TextToSpeech.QUEUE_FLUSH, spur, String.valueOf(++satz)) != TextToSpeech.SUCCESS) panne("nimmt nichts an");
+    }
+
+    /** Erst jetzt und jedes Mal neu: Eine Verstärkung, die schon während eines Telefonats da war, wirkte danach manchmal nicht. */
+    private void verstaerke() {
+        if (lauter != null) lauter.release();
+        lauter = null;
+        spur.clear();
+        int nr = ton.generateAudioSessionId();
+        try {
+            lauter = new LoudnessEnhancer(nr);
+            lauter.setTargetGain(LAUTER_MB);
+            lauter.setEnabled(true);
+            spur.putInt(TextToSpeech.Engine.KEY_PARAM_SESSION_ID, nr);
+        } catch (RuntimeException e) {
+            // Das Gerät kann nicht verstärken: dann eben leiser
+        }
     }
 
     private void spaeter() {
