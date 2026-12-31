@@ -42,8 +42,9 @@ export function mikrofone(fassung) {
   let feld = null, hoert = false, bereit = false, ohr = null, vorher = "", bisher = "", uhr; // vorher: stand schon im Feld, bisher: Zwischenstand der Spracherkennung
 
   function zeige(f) { // Der Hinweis steht da, wo sonst die Vorschläge sind
-    feld = f; f.parentElement.append(info); f.parentElement.classList.add("spricht"); f.parentElement.classList.toggle("hoert", hoert); if (hoert) f.inputMode = "none"; // die Tastatur bleibt dabei zu
-    f.focus({ preventScroll: true }); info.scrollIntoView({ block: "nearest" });
+    feld = f; f.parentElement.append(info); f.parentElement.classList.add("spricht"); f.parentElement.classList.toggle("hoert", hoert);
+    if (document.activeElement === f) f.blur(); f.inputMode = hoert ? "none" : ""; f.focus({ preventScroll: true }); // Beim Zuhören bleibt die Tastatur zu, auch wenn sie gerade offen war
+    info.scrollIntoView({ block: "nearest" });
   }
   function weg() { feld?.parentElement.classList.remove("spricht", "hoert"); info.remove(); feld = null; }
   const laengstens = (sek, t) => { clearTimeout(uhr); uhr = setTimeout(() => { still(); ende("", t); }, sek * 1000); };
@@ -62,7 +63,7 @@ export function mikrofone(fassung) {
     else if (was !== "pegel") ende(was === "text" ? wert : "", was === "text" ? NOCHMAL : was === "nein" || /^(?:9|not-allowed)$/.test(wert) ? NEIN : FEHLER[wert] || NICHT);
   }
   function hoere(f) {
-    stopp(); vorher = f.value; bisher = ""; hoert = art !== "tastatur"; info.textContent = hoert ? "Das Mikrofon geht an …" : TASTATUR + (fassung ? " Mit der neuen App-Fassung geht es ohne Tastatur." : ""); if (!hoert) f.inputMode = ""; zeige(f); if (!hoert) return;
+    stopp(); vorher = f.value; bisher = ""; hoert = art !== "tastatur"; info.textContent = hoert ? "Das Mikrofon geht an …" : TASTATUR + (fassung ? " Mit der neuen App-Fassung geht es ohne Tastatur." : ""); zeige(f); if (!hoert) return;
     laengstens(12, NICHT); if (art === "app") return app("hoeren");
     const o = ohr = new Ohr(), nur = g => e => { if (ohr === o) g(e); }; o.lang = "de-DE"; o.interimResults = true;
     o.onaudiostart = nur(() => melde("bereit")); o.onend = nur(() => melde("text")); o.onerror = nur(e => melde("fehler", e.error)); o.onresult = nur(e => melde("teil", [...e.results].map(r => r[0].transcript.trim()).join(" ")));

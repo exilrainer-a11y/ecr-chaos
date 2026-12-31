@@ -31,7 +31,7 @@ new WebSocketServer({ server: ha, path: "/api/websocket" }).on("connection", w =
 /* ---------- Fernsteuerung ---------- */
 let inChrome = false; // Die Prüfung der Browser-Version steuert Chrome statt der App
 async function befehl(methode, params) { // Entwicklerschnittstelle der Webansicht, jedes Mal frisch verbunden
-  const pid = sh(`pidof ${PAKET}`).split(" ")[0]; if (!pid && !inChrome) throw new Error("App läuft nicht");
+  const pid = inChrome || sh(`pidof ${PAKET}`).split(" ")[0]; if (!pid) throw new Error("App läuft nicht");
   adb("forward", "tcp:9222", "localabstract:" + (inChrome ? "chrome_devtools_remote" : "webview_devtools_remote_" + pid));
   const seiten = await (await fetch("http://localhost:9222/json", { signal: AbortSignal.timeout(5000) })).json(), s = seiten.filter(x => x.type === "page" && !/"attached":false/.test(x.description || "")).at(-1); if (!s) throw new Error("keine Webansicht");
   return new Promise((ok, nein) => {
@@ -257,6 +257,12 @@ async function eingabe() {
       await tippe(NACH + " ~ .vorschlag button", 500); assert.match(await ziel(), /Würzburg/); await tippe(NACH, 2500); assert.equal(systemtastatur().length, 1, "Tastatur"); bild("p5-tastatur"); sh("input -d 0 keyevent 4"); await pause(1000); was = `Zwischenstand „${teil}“, ${v.slice(0, 80)}`;
     }); return was;
   });
+  await pruefe("Auf dem Handy mit offener Tastatur auf das Mikrofon tippen: Die Tastatur geht zu, das Handy hört zu", async () => {
+    let v = ""; ohr("Bad Hersfeld"); await amHandy(async () => {
+      await testohr(); await tippe(NACH, 2500); assert.equal(systemtastatur().length, 1, "Tastatur ist offen"); bild("p6-tastatur-offen"); await tippe(NACH + " ~ .mikro", 700); assert.ok(await lauscht()); await warte("Tastatur ist zu", () => !systemtastatur().length, 5000);
+      await warte("Ergebnis", async () => await ziel() === "Bad Hersfeld" && !await lauscht(), 8000); v = await amFeld(NACH, "/Hersfeld/"); await pause(800); assert.deepEqual(systemtastatur(), []); bild("p7-danach");
+    }); return v.slice(0, 80);
+  });
   await pruefe("Auf dem Handy: noch einmal antippen, Zurück oder eine andere App beenden das Zuhören", async () => {
     ohr("still"); const t = []; await amHandy(async () => {
       await testohr(); for (const [wie, tu] of [["noch einmal antippen", () => tippe(NACH + " ~ .mikro", 900)], ["Zurück", () => sh("input -d 0 keyevent 4")], ["andere App", () => sh("input -d 0 keyevent 3")]]) {
@@ -266,7 +272,7 @@ async function eingabe() {
     }); return t.join(", ");
   });
   await pruefe("Auf dem Handy: Ort auf der Karte suchen, gesprochen", async () => {
-    ohr("Zeig mir Fulda"); let v = ""; await amHandy(async () => { await testohr(); await tippe("[data-seite=karte]"); await tippe("#ort ~ .mikro", 300); await warte("Ergebnis", () => js("document.querySelector('#ort').value==='Fulda'&&!document.querySelector('.feld.hoert')"), 10000); v = await amFeld("#ort", "/Fulda/"); bild("p6-karte"); await tippe("#ort ~ .vorschlag button", 500); await warte("Karte bei Fulda", () => js("Math.abs(JSON.parse(localStorage.laden).blick[0]-50.55)<.1"), 10000); }); return v.slice(0, 80);
+    ohr("Zeig mir Fulda"); let v = ""; await amHandy(async () => { await testohr(); await tippe("[data-seite=karte]"); await tippe("#ort ~ .mikro", 300); await warte("Ergebnis", () => js("document.querySelector('#ort').value==='Fulda'&&!document.querySelector('.feld.hoert')"), 10000); v = await amFeld("#ort", "/Fulda/"); bild("p8-karte"); await tippe("#ort ~ .vorschlag button", 500); await warte("Karte bei Fulda", () => js("Math.abs(JSON.parse(localStorage.laden).blick[0]-50.55)<.1"), 10000); }); return v.slice(0, 80);
   });
   await pruefe("Android hat die App nie wegen eines Fehlers beendet", async () => { const g = ende(); assert.ok(!g.some(x => /CRASH|ANR/.test(x)), g.join(", ")); assert.equal(gehangen, 0, `${gehangen} Mal „reagiert nicht“`); return g.join(", ") || "nie beendet"; });
 }
@@ -332,21 +338,20 @@ async function hoeren() {
 
 /* ---------- Browser-Version in Chrome ---------- */
 async function browser() {
-  const CHROME = "com.android.chrome", SEITE = "http://localhost:8000/laden/"; for (const r of ["RECORD_AUDIO", "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "POST_NOTIFICATIONS"]) sh(`pm grant ${CHROME} android.permission.${r} || true`);
-  sh("echo '_ --disable-fre --no-default-browser-check --no-first-run' > /data/local/tmp/chrome-command-line; chmod 644 /data/local/tmp/chrome-command-line"); sh(`am set-debug-app --persistent ${CHROME}`); sh(`am force-stop ${CHROME}`); inChrome = true;
+  const CHROME = "com.android.chrome", ERLAUBE = /^(allow while visiting the site|while using the app|allow)$/i; for (const r of ["RECORD_AUDIO", "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "POST_NOTIFICATIONS"]) sh(`pm grant ${CHROME} android.permission.${r} || true`);
+  sh("echo '_ --disable-fre --no-default-browser-check --no-first-run --disable-features=Translate' > /data/local/tmp/chrome-command-line; chmod 644 /data/local/tmp/chrome-command-line"); sh(`am set-debug-app --persistent ${CHROME}`); sh(`am force-stop ${CHROME}`);
+  starte(0, "LAUNCHER"); await pause(4000); ohr("plane die Route nach Würzburg Hauptbahnhof"); await testohr(); sh("input keyevent 3"); inChrome = true; // Die nachgestellte Erkennung steckt in der Testfassung der App
   const punkt = async (sel, warten = 700) => { const r = await warte(sel, () => js(`(e=>{if(!e)return null;const r=e.getBoundingClientRect();return r.width?{x:r.x+r.width/2,y:r.y+r.height/2}:null})(document.querySelector(${JSON.stringify(sel)}))`)); await befehl("Input.synthesizeTapGesture", { x: r.x, y: r.y }); await pause(warten); };
-  const dienste = sh("cmd package query-services -a android.speech.RecognitionService | grep -E 'packageName|name=' | sort -u || true").replace(/\s+/g, " "), google = sh("dumpsys package com.google.android.googlequicksearchbox | grep -m1 versionName || true").trim();
   await pruefe("Chrome zeigt das Mikrofon in den Ortsfeldern", async () => {
-    sh(`am start -W -a android.intent.action.VIEW -d ${SEITE} ${CHROME}`); await warte("Seite", () => js("!!document.querySelector('#leiste button[aria-current]')"), 60000); await pause(3000); bild("b1-chrome"); for (let v = 0; v < 3; v++) await drueckeAufHandy(/^(allow while visiting the site|allow this time|allow|got it|no thanks|not now|dismiss)$/i).then(z => z && pause(1200));
-    await punkt("[data-seite=route]"); assert.equal(await js("document.querySelectorAll('#nach ~ .mikro').length"), 1); bild("b2-route"); return `${sh(`dumpsys package ${CHROME} | grep -m1 versionName`).trim()}, Google-App ${google || "fehlt"}, Dienste: ${dienste.slice(0, 600)}`;
+    sh(`am start -W -a android.intent.action.VIEW -d http://localhost:8000/laden/ ${CHROME}`); await warte("Seite", () => js("!!document.querySelector('#leiste button[aria-current]')"), 60000); await pause(3000); bild("b1-chrome"); await drueckeAufHandy(ERLAUBE); await pause(1500); // erst die Frage nach dem Standort
+    await punkt("[data-seite=route]"); assert.equal(await js("document.querySelectorAll('#nach ~ .mikro').length"), 1); assert.ok(await js("document.visibilityState==='visible'")); bild("b2-route"); return `${sh(`dumpsys package ${CHROME} | grep -m1 versionName`).trim()}, Google-App ${sh("dumpsys package com.google.android.googlequicksearchbox | grep -m1 versionName || true").trim() || "fehlt"}`;
   });
   await pruefe("Chrome fragt nach dem Mikrofon, hört zu und der Satz wird zum Ort", async () => {
-    ohr("plane die Route nach Würzburg Hauptbahnhof"); starte(0, "LAUNCHER"); await pause(2500); await testohr(); sh(`am start -W -a android.intent.action.VIEW -d ${SEITE} ${CHROME}`); await pause(2500); await punkt("[data-seite=route]"); sh("logcat -c");
-    await js("(()=>{window.mit=[];const O=window.SpeechRecognition||window.webkitSpeechRecognition,s=O.prototype.start;O.prototype.start=function(){for(const a of ['start','audiostart','soundstart','speechstart','speechend','audioend','result','nomatch','error','end'])this.addEventListener(a,e=>mit.push(a+(e.error?' '+e.error:'')+(e.results?' '+[...e.results].map(r=>r[0].transcript+(r.isFinal?'.':'…')).join('+'):'')));return s.call(this)}})()");
+    sh("logcat -c"); await js("(()=>{window.mit=[];const O=window.SpeechRecognition||window.webkitSpeechRecognition,s=O.prototype.start;O.prototype.start=function(){for(const a of ['start','audiostart','soundstart','speechstart','speechend','audioend','result','nomatch','error','end'])this.addEventListener(a,e=>mit.push(a+(e.error?' '+e.error:'')+(e.results?' '+[...e.results].map(r=>r[0].transcript+(r.isFinal?'.':'…')).join('+'):'')));return s.call(this)}})()");
     const t = []; for (let v = 0; v < 4; v++) {
-      await punkt("#nach ~ .mikro", 1500); t.push(await meldung()); bild("b3-frage-" + v); const z = await drueckeAufHandy(/^(allow while visiting the site|allow this time|allow|while using the app)$/i); if (z) { t.push("getippt: " + z); await pause(1500); }
-      await warte("Ende", async () => !await lauscht(), 40000); bild("b4-danach-" + v); t.push(await js("mit.splice(0).join(', ')") + " → „" + await ziel() + "“ " + await meldung()); if (await ziel() === "Würzburg Hauptbahnhof") break;
-    } console.log("  " + t.join("\n  ") + "\n  " + ohrBuch().map(z => z.replace(/.*?: /, "")).join("; ") + "\n  " + sh("logcat -d | grep -iE 'speech|recogni' | tail -25 || true").split("\n").map(z => z.slice(0, 220)).join("\n  "));
+      await punkt("#nach ~ .mikro", 1500); t.push(await meldung()); bild("b3-frage-" + v); const z = await drueckeAufHandy(ERLAUBE); if (z) { t.push("getippt: " + z); await pause(1200); bild("b3-danach-" + v); t.push(await meldung()); }
+      await warte("Ende", async () => !await lauscht(), 40000); await pause(1500); bild("b4-ende-" + v); t.push(await js("mit.splice(0).join(', ')") + " → „" + await ziel() + "“ " + await meldung()); if (await ziel() === "Würzburg Hauptbahnhof") break;
+    } console.log("  " + t.join("\n  ") + "\n  Testohr: " + ohrBuch().map(z => z.replace(/.*?: /, "")).join("; ") + "\n  " + sh("logcat -d | grep -iE 'speech|recogni' | tail -25 || true").split("\n").map(z => z.slice(0, 220)).join("\n  "));
     assert.equal(await ziel(), "Würzburg Hauptbahnhof"); return amFeld(NACH, "/Würzburg/");
   });
 }
