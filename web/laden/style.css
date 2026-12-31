@@ -31,7 +31,7 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .pin.gut,.preis.gut{background:var(--gut);color:#fff}.pin.mittel,.preis.mittel{background:var(--mittel);color:#2a2100}.pin.teuer,.preis.teuer{background:var(--teuer);color:#fff}.pin.wahlpin{outline:3px solid var(--ink);z-index:9}
 .pin i{display:block;font:600 12px/1.1 Barlow,sans-serif;text-align:center}.pin.zu{background:#5b696e}
 .live{display:inline-block!important;font-size:14px;font-weight:600}.live::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:currentColor}.live.frei{color:var(--frei)}.live.voll,.live.defekt{color:var(--dicht)}
-.pin.halt{font-size:16px;background:#0b4a5a;padding:5px 10px}
+.pin.halt{font-size:16px;background:#0b4a5a;padding:5px 10px}.pin.heizen{background:#a8460c}.plan>li.heizen::after{border-color:#d9691c}
 .preis{flex:none;border-radius:9px;padding:5px 9px;font-weight:600;font-size:18px;background:var(--grau);color:#fff;font-variant-numeric:tabular-nums;white-space:nowrap}
 .zeile{display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:0;border-bottom:1px solid var(--linie);background:none;padding:11px 0;min-height:56px}.zeile>div{flex:1}.zeile b,.zeile strong{display:block;font-weight:600;overflow-wrap:anywhere}.zeile small{color:var(--leise);display:block}.km{float:right;margin-left:12px;font-weight:400;white-space:nowrap;font-variant-numeric:tabular-nums}
 .kopf{display:flex;gap:10px;align-items:flex-start;justify-content:space-between}.kopf h1{overflow-wrap:anywhere}

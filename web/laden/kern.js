@@ -212,15 +212,69 @@ export function ladeMinuten(von, bis, kw, akku, zehn80) { // Prozentwerte
 export const VERLUST = .06;     // Ladeverlust an DC-Säulen, wird mitbezahlt
 export const STOPP_MIN = 7;            // Einparken, anstecken, freischalten
 export const MIN_LADUNG = 15;     // Prozentpunkte: kürzere Halte lohnen den Aufwand nicht
-export function ladeKosten(st, von, bis, akku, zehn80) {
-  const kwh = (bis - von) / 100 * akku / (1 - VERLUST), min = ladeMinuten(von, bis, st.dc, akku, zehn80);
+export function ladeKosten(st, von, bis, akku, zehn80, mehrMin = 0) { // mehrMin: so viel länger dauert es mit kalter Batterie
+  const kwh = (bis - von) / 100 * akku / (1 - VERLUST), min = ladeMinuten(von, bis, st.dc, akku, zehn80) + mehrMin;
   const b = st.preis.block; // Blockiergebühr zählt nur, soweit sie in die Ladezeit fällt
   return { kwh, min, euro: kwh * st.preis.rang + (st.preis.start || 0) + (b ? Math.max(0, min + 5 - b[1]) * b[0] : 0) };
 }
 
+/* ---------- Batterietemperatur und Vorheizen ----------
+   Näherung für die ID.-Modelle von VW, auf etwa 1 bis 2 °C und wenige Minuten genau. Abgeglichen mit Messungen an ID. Buzz, ID.7,
+   ID.4 und ID.3 (bevolt.com, ADAC, ÖAMTC, elektroautofahrer.net). t: Batterie, luft: außen, beides in °C */
+const WARM = 20;           // darüber bietet das Auto das Heizen nicht an
+const HEIZT_BIS = 23, HEIZ_KW = 4.4, HEIZ_RESERVE = 3; // Grad, kW, Minuten
+const zieht = (t, ziel, min, traege) => ziel + (t - ziel) * Math.exp(-min / traege);
+export const geparkt = (t, luft, min) => zieht(t, luft, min, 480); // gleicht sich in einigen Stunden an die Luft an
+export function gefahren(t, luft, min) { // pendelt sich je nach Wetter ein, bei Frost um 10 °C. Nach dem Schnellladen kühlt das Auto erst zügig auf 25 °C
+  const ziel = 12 + .7 * luft;
+  if (t > 25 && ziel < 25) { const bis25 = 30 * Math.log((t - ziel) / (25 - ziel)); if (min <= bis25) return zieht(t, ziel, min, 30); min -= bis25; t = 25; }
+  return zieht(t, ziel, min, 90);
+}
+const heizMin = (t, akku) => .03 * akku * (24.5 - t); // so lange zeigt es ungefähr auch das Auto an
+// Späteste Minute der Fahrt, in der das Heizen beginnen muss, damit die Batterie an der Säule warm ist. Ist die Fahrt zu kurz: gleich beim Losfahren.
+// ohne, mit: Temperatur an der Säule. ab ist null, wenn sie auch ohne Heizen warm genug ist
+export function heizplan(t, luft, min, akku) {
+  const ohne = gefahren(t, luft, min); if (ohne >= WARM) return { ab: null, ohne, mit: ohne, min: 0, kwh: 0 };
+  let ab = Math.floor(min); while (ab > 0 && min - ab < heizMin(gefahren(t, luft, ab), akku) + HEIZ_RESERVE) ab--;
+  const los = gefahren(t, luft, ab), dauer = Math.min(min - ab, heizMin(los, akku));
+  return { ab, ohne, mit: Math.min(HEIZT_BIS, los + dauer / (.03 * akku)), min: dauer, kwh: HEIZ_KW * dauer / 60 };
+}
+// Kalt nimmt die Batterie weniger Leistung an und wärmt sich beim Laden auf. mehr: Minuten länger als warm, t: Temperatur danach
+export function kaltLaden(von, bis, kw, akku, zehn80, t) {
+  const f = streckung(akku, zehn80); let mehr = 0;
+  for (let s = von; s < bis; s++) {
+    const kwh = Math.min(1, bis - s) * akku / 100, warm = Math.min(kw * .95, kurve(s + .5) * f), kalt = Math.min(warm, Math.max(45, 7 * t) * akku / 77), min = kwh / kalt * 60;
+    mehr += min - kwh / warm * 60; t = Math.max(t, Math.min(46, t + Math.max(t < WARM ? .8 : 0, 1.6 * Math.min(1, (kalt * 77 / akku / 150) ** 2)) * min));
+  }
+  return { mehr, t };
+}
+// Säule st nach min Minuten Fahrt, Ankunft ohne Heizen mit an %, geladen bis bis %: Was bringt das Vorheizen, und wird es eingeplant?
+// o.heizen: 0 nie, 1 wenn es mindestens zwei Minuten spart und jede davon höchstens o.lohnt Euro kostet, 2 immer. boden: So viel % müssen bei der Ankunft bleiben
+export function vorheizen(o, t, min, an, bis, st, boden) {
+  const h = heizplan(t, o.luft, min, o.akku), weg = h.kwh / o.akku * 100, euro = h.kwh / (1 - VERLUST) * st.preis.rang, lade = (von, grad) => { const v = Math.max(0, von), k = kaltLaden(v, Math.max(v, bis), st.dc, o.akku, o.zehn80, grad); return { mehr: k.mehr, t: k.t, min: k.mehr + ladeMinuten(v, Math.max(v, bis), st.dc, o.akku, o.zehn80) }; };
+  const kalt = lade(an, h.ohne); if (h.ab == null) return { ...h, warm: true, plan: false, an, mehr: kalt.mehr, t: kalt.t, spart: 0, euro };
+  const warm = lade(an - weg, h.mit), spart = kalt.min - warm.min, reicht = an - weg >= boden - 1.5; // Der Strom fürs Heizen muss nachgeladen werden, das zählt mit
+  const plan = !!o.heizen && reicht && h.min >= 8 && (o.heizen > 1 || spart >= 2 && euro <= spart * o.lohnt), w = plan ? warm : kalt;
+  return { ...h, plan, knapp: !reicht, spart, euro, an: plan ? an - weg : an, mehr: w.mehr, t: w.t };
+}
+// So viel Ladung braucht das Vorheizen vor dem ersten Stopp ungefähr, in %. Dann plant plane() dort mehr Rest ein
+export function heizVorrat(o) {
+  if (o.batterie == null || !o.heizen) return 0;
+  const v = vorheizen(o, o.batterie, 75, 15, 65, { dc: 300, preis: { rang: .5 } }, 0); return v.plan ? Math.ceil(v.kwh / o.akku * 100) : 0;
+}
+// Mittel der stündlichen Wettervorhersage von a bis b (Zeitpunkte). null, wenn sie nicht so weit reicht
+export function tempMittel({ time, temperature_2m: grad }, a, b = a) {
+  const w = grad.filter((x, i) => x != null && time[i] * 1000 >= +a - 18e5 && time[i] * 1000 <= +b + 18e5); return w.length ? w.reduce((s, x) => s + x, 0) / w.length : null;
+}
+// Weg nach min Minuten auf einer Etappe des Routendienstes, in km. Ohne dessen Einzelzeiten zählt das mittlere Tempo
+export function kmNach(etappe, min) {
+  const { duration: s, distance: m } = etappe.annotation || {}, teil = Math.min(1, Math.max(0, min * 60 / etappe.duration)); if (!s?.length) return etappe.distance / 1000 * teil;
+  let rest = s.reduce((a, x) => a + x, 0) * teil, weg = 0; for (let i = 0; i < s.length && rest > 0; i++) { weg += m[i] * Math.min(1, s[i] ? rest / s[i] : 1); rest -= s[i]; } return weg / 1000;
+}
+
 /* ---------- Ladeplanung ----------
    Dynamische Programmierung über (Station, Ladestand bei Ankunft).
-   o: { strecke km, akku kWh, soc %, verbrauch kWh/100km, reserve %, ziel %, maxSoc %, stundenwert €/h }
+   o: { strecke km, akku kWh, soc %, verbrauch kWh/100km, reserve %, vorrat % (zusätzlich vor dem ersten Stopp), ziel %, maxSoc %, stundenwert €/h }
    sts: verortete Stationen mit .preis; optional .umwegKm / .umwegMin (echt gemessen) */
 export function kandidaten(sts, o) {
   const breite = Math.max(8, o.strecke / 70), faecher = new Map();
@@ -258,10 +312,10 @@ export function plane(sts, o) {
   }
   const direkt = o.soc - o.strecke * pct;
   if (direkt >= o.ziel) return { stopps: [], ankunft: direkt, wert: 0 };
-  let best = null;
+  let best = null; const boden = o.reserve + (o.vorrat || 0);
   for (let j = 0; j < n; j++) {
     const an = Math.floor(o.soc - bedarf(0, 0, k[j].km, k[j].umwegKm));
-    if (an < o.reserve) { if (o.soc - k[j].km * pct < o.reserve) break; continue; }
+    if (an < boden) { if (o.soc - k[j].km * pct < boden) break; continue; }
     if (an >= o.maxSoc) continue;
     const w = ab(j, an); if (w && (!best || w.wert < best.wert)) best = { wert: w.wert, j, an };
   }
@@ -274,13 +328,19 @@ export function plane(sts, o) {
   }
 }
 // Rechnet den Plan mit den tatsächlichen Etappen (km, min) nach und setzt Uhrzeiten
+// o.batterie: Temperatur beim Losfahren, fehlt sie, spielt Kälte keine Rolle. o.zielSt: { dc, preis }, wenn am Ziel selbst schnell geladen wird
 export function nachrechnen(plan, etappen, o, start) {
-  let soc = o.soc, zeit = +start, tief = 100; const stopps = [];
+  let soc = o.soc, zeit = +start, tief = 100, t = o.batterie ?? null; const stopps = [], kennt = t != null;
+  const anfahrt = (e, bis, st, boden) => { // Fahrt zur Säule. heizen.um: ab wann die Batterie geheizt wird
+    let an = soc - e.km * o.verbrauch / o.akku, heizen = null; const los = zeit; zeit += e.min * 6e4;
+    if (kennt) { heizen = vorheizen(o, t, e.min, an, Math.max(an, bis), st, boden); an = heizen.an; t = heizen.t; if (heizen.plan) heizen.um = new Date(los + heizen.ab * 6e4); }
+    return { an, heizen };
+  };
   plan.stopps.forEach((s, i) => {
-    const an = soc - etappen[i].km * o.verbrauch / o.akku; tief = Math.min(tief, an); zeit += etappen[i].min * 6e4;
-    const l = ladeKosten(s.st, Math.max(0, an), Math.max(an, s.bis), o.akku, o.zehn80), ankunft = new Date(zeit);
-    zeit += (l.min + STOPP_MIN) * 6e4; stopps.push({ ...s, ...l, von: an, bis: Math.max(an, s.bis), ankunft, abfahrt: new Date(zeit) }); soc = Math.max(an, s.bis);
+    const { an, heizen } = anfahrt(etappen[i], s.bis, s.st, o.reserve); tief = Math.min(tief, an);
+    const l = ladeKosten(s.st, Math.max(0, an), Math.max(an, s.bis), o.akku, o.zehn80, heizen?.mehr), ankunft = new Date(zeit);
+    zeit += (l.min + STOPP_MIN) * 6e4; stopps.push({ ...s, ...l, von: an, bis: Math.max(an, s.bis), ankunft, abfahrt: new Date(zeit), heizen }); soc = Math.max(an, s.bis);
   });
-  const e = etappen[etappen.length - 1]; zeit += e.min * 6e4; soc -= e.km * o.verbrauch / o.akku;
-  return { stopps, ankunftSoc: soc, ankunft: new Date(zeit), tief, euro: stopps.reduce((a, s) => a + s.euro, 0), kwh: stopps.reduce((a, s) => a + s.kwh, 0), ladeMin: stopps.reduce((a, s) => a + s.min + STOPP_MIN, 0), fahrMin: etappen.reduce((a, x) => a + x.min, 0), km: etappen.reduce((a, x) => a + x.km, 0) };
+  const e = etappen[etappen.length - 1], z = o.zielSt ? anfahrt(e, 80, o.zielSt, o.ziel) : null; if (z) soc = z.an; else { zeit += e.min * 6e4; soc -= e.km * o.verbrauch / o.akku; }
+  return { stopps, heizen: z?.heizen || null, ankunftSoc: soc, ankunft: new Date(zeit), tief, euro: stopps.reduce((a, s) => a + s.euro, 0), kwh: stopps.reduce((a, s) => a + s.kwh, 0), ladeMin: stopps.reduce((a, s) => a + s.min + STOPP_MIN, 0), fahrMin: etappen.reduce((a, x) => a + x.min, 0), km: etappen.reduce((a, x) => a + x.km, 0) };
 }

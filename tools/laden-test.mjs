@@ -151,3 +151,57 @@ test("Ortssuche: Derselbe Bahnhof steht nur einmal da, gleichnamige Orte woander
   const l = K.ohneDoppelte([{ name: "Mein Standort", ich: true }, o(hbf, "Bahnhofplatz 4, 97070 Würzburg, Bayern", 9.9360, 49.8015), o(hbf, "Bahnhofplatz, 97070 Würzburg, Bayern", 9.9361, 49.8019), o("Fulda", "Hessen", 9.6762, 50.5515), o("Fulda", "Hessen", 9.7017, 50.8607), o("Fulda", "Minnesota, USA", -95.6, 43.87), o("Goethestraße 12", "34119 Kassel, Hessen", 9.4755, 51.3148), o("Goethestraße 12", "34225 Baunatal, Hessen", 9.4036, 51.2473)]);
   assert.deepEqual(l.map(x => x.name + (x.zusatz ? ", " + x.zusatz : "")), ["Mein Standort", hbf + ", Bahnhofplatz 4, 97070 Würzburg, Bayern", "Fulda, Hessen", "Fulda, Minnesota, USA", "Goethestraße 12, 34119 Kassel, Hessen", "Goethestraße 12, 34225 Baunatal, Hessen"]);
 });
+test("Vorheizen: Die Rechnung trifft veröffentlichte Messungen an ID. Buzz, ID.7, ID.4 und ID.3", () => {
+  const nah = (ist, soll, plus, was) => assert.ok(Math.abs(ist - soll) <= plus, `${was}: ${ist.toFixed(1)} statt ${soll}`), gleichbleibend = t => (t - 12) / .7; // Außentemperatur, bei der die Batterie beim Fahren so warm bleibt
+  for (const [t, min] of [[-1, 60], [10, 33], [12, 30], [14, 25], [16, 20], [19, 13]]) nah(K.heizplan(t, gleichbleibend(t), 120, 77).min, min, 3, `ID.7, Heizdauer ab ${t} °C`); // Anzeige im Auto (bevolt.com, elektroautofahrer.net)
+  const buzz = K.heizplan(10, gleichbleibend(10), 120, 86); nah(buzz.min, 38, 3, "ID. Buzz, Heizdauer ab 10 °C"); nah(buzz.kwh, 2.6, .3, "ID. Buzz, Strom fürs Heizen");
+  nah(K.gefahren(46, -1.5, 105), 18, 2, "Nach dem Schnellladen 105 Min. bei −1,5 °C"); nah(K.gefahren(47, 6.5, 90), 22, 2, "Nach dem Schnellladen 90 Min. bei 6,5 °C");
+  for (const [was, von, bis, akku, t, mehr, plus] of [["ID. Buzz bei 10 °C", 10, 80, 86, 10, 3, 1.5], ["ID.7 bei 16,5 °C", 10, 80, 77, 16.5, .75, 1.5], ["ID.7 bei 12 °C", 25, 80, 77, 12, 5, 3], ["Mittel aus drei Autos nach einer Nacht bei 0 °C", 5, 95, 77, 2, 10.7, 3], ["ID.3 nach einer Nacht bei −7 °C", 10, 80, 77, -5, 16, 3]]) nah(K.kaltLaden(von, bis, 300, akku, null, t).mehr, mehr, plus, was + ", Minuten länger");
+  assert.equal(Math.round(K.kaltLaden(10, 80, 300, 77, null, 25).mehr), 0); const an = K.kaltLaden(10, 65, 300, 77, null, 23).t; assert.ok(an > 35 && an <= 46, "nach dem Schnellladen " + an);
+});
+test("Vorheizen: beginnt so spät wie möglich, auf kurzen Strecken gleich beim Losfahren", () => {
+  const h = K.heizplan(0, -5, 150, 77), warm = ab => K.gefahren(0, -5, ab) + (150 - ab) / (.03 * 77);
+  assert.ok(h.ab > 60 && warm(h.ab) >= 23 && warm(h.ab + 5) < 24.5 && h.mit === 23, JSON.stringify(h));
+  const kurz = K.heizplan(0, -5, 20, 77); assert.equal(kurz.ab, 0); assert.equal(kurz.min, 20); assert.ok(kurz.mit > 7 && kurz.mit < 10, kurz.mit);
+  assert.equal(K.heizplan(24, 20, 60, 77).ab, null); assert.equal(K.heizplan(46, -5, 40, 77).ab, null); // im Sommer und kurz nach dem Schnellladen
+});
+const H = { ...O, batterie: -2, luft: -4, heizen: 1, lohnt: .5 }, dc = (kw, rang = .5) => ({ dc: kw, preis: { rang } });
+test("Vorheizen: eingeplant, wenn es lohnt und der Strom reicht", () => {
+  const f = (o, t = -2, min = 90, an = 25, st = dc(300)) => K.vorheizen({ ...H, ...o }, t, min, an, 65, st, 10), frost = f({});
+  assert.ok(frost.plan && frost.spart > 4 && frost.kwh > 1.5 && frost.an < 25 - 1.9, JSON.stringify(frost)); assert.ok(frost.mehr < f({ heizen: 0 }).mehr);
+  const mild = f({ luft: 8 }, 10, 100); assert.ok(!mild.plan && !mild.knapp && !mild.warm && mild.spart < 2, JSON.stringify(mild)); assert.equal(mild.an, 25); assert.ok(f({ luft: 8, heizen: 2 }, 10, 100).plan); // „Immer“
+  assert.ok(!f({ heizen: 0 }).plan); assert.ok(!f({ lohnt: .15 }).plan); assert.ok(!f({}, -2, 90, 25, dc(300, .79)).plan); assert.ok(f({ lohnt: 1 }, -2, 90, 25, dc(300, .79)).plan); // Der Preis an der Säule zählt mit assert.ok(f({}, 46, 40).warm);
+  const leer = f({}, -2, 90, 10); assert.ok(!leer.plan && leer.knapp && leer.spart > 2 && leer.an === 10); // sonst käme das Auto unter die Reserve
+  assert.ok(f({}, -2, 90, 25, dc(50)).spart < 2); // an einer langsamen Säule bremst nicht die Batterie
+});
+test("Vorheizen im Plan: Uhrzeit, Ladung, Kosten und die Wärme für die nächste Etappe", () => {
+  const p = K.plane([S(200, .5), S(380, .5)], { ...O, strecke: 520 }), los = new Date("2027-01-10T08:00"), e = [{ km: 200, min: 125 }, { km: 180, min: 112 }, { km: 140, min: 88 }];
+  assert.equal(p.stopps.length, 2); const ohne = K.nachrechnen(p, e, O, los), nie = K.nachrechnen(p, e, { ...H, heizen: 0 }, los), mit = K.nachrechnen(p, e, H, los), [a, b] = mit.stopps;
+  assert.ok(ohne.stopps.every(s => s.heizen === null) && ohne.heizen === null); // Ohne Temperatur rechnet alles wie immer
+  const l = K.ladeKosten(ohne.stopps[0].st, ohne.stopps[0].von, ohne.stopps[0].bis, 77); assert.equal(ohne.stopps[0].min, l.min); assert.equal(ohne.stopps[0].euro, l.euro);
+  assert.ok(a.heizen.plan && +a.heizen.um === +los + a.heizen.ab * 6e4 && a.heizen.um < a.ankunft); assert.ok(Math.abs(ohne.stopps[0].von - a.von - a.heizen.kwh / 77 * 100) < 1e-9);
+  assert.ok(Math.abs(a.heizen.euro - a.heizen.kwh / .94 * .5) < 1e-9); assert.ok(mit.ankunft < nie.ankunft && nie.ankunft > ohne.ankunft); assert.ok(Math.abs(nie.stopps[0].min - a.min - a.heizen.spart) < 1e-6);
+  assert.ok(!b.heizen.plan && b.heizen.ohne > 15 && nie.stopps[0].heizen.ohne < 7, JSON.stringify(b.heizen)); assert.equal(mit.heizen, null);
+  const saeule = K.nachrechnen({ stopps: [] }, [{ km: 150, min: 95 }], { ...H, zielSt: dc(300), ziel: 10 }, los); assert.ok(saeule.heizen.plan && saeule.ankunftSoc < 80 - 150 * 25 / 77 - 2); // Ziel ist selbst eine Schnellladesäule
+});
+test("Vorheizen: Vor dem ersten Stopp bleibt genug Ladung dafür übrig", () => {
+  const v = K.heizVorrat(H); assert.ok(v >= 3 && v <= 6, v); assert.equal(K.heizVorrat({ ...H, heizen: 0 }), 0); assert.equal(K.heizVorrat(O), 0); assert.equal(K.heizVorrat({ ...H, batterie: 22, luft: 22 }), 0);
+  const s = [S(150, .47), S(208, .44)]; assert.deepEqual(K.plane(s, O).stopps.map(x => x.st.km), [208]); assert.deepEqual(K.plane(s, { ...O, vorrat: v }).stopps.map(x => x.st.km), [150]);
+});
+test("Vorheizen: Die Stelle auf der Route folgt dem echten Tempo", () => {
+  const leg = { distance: 105000, duration: 3660, annotation: { duration: [300, 300, 1500, 1500], distance: [2500, 2500, 50000, 50000] } }; // 10 Min. Stadt, dann Autobahn, dazu eine Minute an Kreuzungen
+  assert.ok(Math.abs(K.kmNach(leg, 30.5) - 45) < .1, K.kmNach(leg, 30.5)); assert.equal(K.kmNach(leg, 0), 0); assert.ok(Math.abs(K.kmNach(leg, 61) - 105) < 1e-6); assert.ok(Math.abs(K.kmNach(leg, 999) - 105) < 1e-6);
+  assert.equal(K.kmNach({ distance: 105000, duration: 3600 }, 30), 52.5);
+});
+test("Wettervorhersage: Mittel über die Zeit, nichts jenseits der Vorhersage", () => {
+  const t0 = 1798700400, h = { time: [0, 1, 2, 3].map(i => t0 + i * 3600), temperature_2m: [4, 2, 0, null] }, z = std => (t0 + std * 3600) * 1000;
+  assert.equal(K.tempMittel(h, z(1.2)), 2); assert.equal(K.tempMittel(h, new Date(z(0)), new Date(z(2))), 2); assert.equal(K.tempMittel(h, z(3)), null); assert.equal(K.tempMittel(h, z(9)), null);
+});
+test("Home Assistant: Temperatur der Batterie und draußen", async () => {
+  const { fahrzeug } = await import("../web/laden/ha.js"), w = (id, state, attributes = {}) => ({ entity_id: id, state: String(state), attributes, last_updated: new Date().toISOString() }), vor = std => new Date(Date.now() - std * 36e5).toISOString();
+  const auto = (std, aussen = "-3.5") => [w("sensor.x_buzz_hv_batteriestand", 64), w("sensor.x_buzz_batterie_max_temperatur", 9), w("sensor.x_buzz_batterie_min_temperatur", 7), w("sensor.x_buzz_aussentemperatur", aussen), w("sensor.x_buzz_letztes_fahrzeug_update", vor(std))];
+  const wetter = w("weather.zuhause", "cloudy", { temperature: 1.5, temperature_unit: "°C" }), f = (...a) => { const { batterie, luft } = fahrzeug(...a); return [batterie, luft]; };
+  assert.deepEqual(f([...auto(1), wetter]), [7, -3.5]); assert.deepEqual(f([...auto(20), wetter]), [7, 1.5]); assert.deepEqual(f(auto(20)), [7, -3.5]); // Alte Werte vom Auto zählen nur ohne Wetter
+  assert.deepEqual(f([...auto(1, "unavailable"), w("weather.f", "sunny", { temperature: 30, temperature_unit: "°F" })]), [7, null]); assert.deepEqual(f([w("sensor.x_buzz_hv_batteriestand", 64), w("sensor.x_buzz_batterie_min_temperatur", -99)]), [null, null]);
+  assert.deepEqual(f([w("sensor.anderes_battery", 50), wetter], "sensor.anderes_battery", true), [null, 1.5]);
+});

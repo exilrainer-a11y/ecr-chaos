@@ -50,7 +50,11 @@ export async function lese(ha) {
 const MUSTER = {
   soc: [/ladestand.*(letzter|geschatzt|geschaetzt)/, /hv_batteriestand$/, /(_batterie|_battery|_battery_level|_soc|state_of_charge)$/],
   reichweite: [/elektrische_reichweite$/, /reichweite$/, /range$/], energie: [/batterieenergie$/], akku: [/batteriekapazitat$/], zeit: [/letztes_fahrzeug_update$/],
+  batterie: [/batterie_min_temperatur$/, /(batterie|battery).*temperature?$/], luft: [/aussentemperatur$/, /outside_temperature$/],
 };
+const grad = t => (t = parseFloat(t), t > -45 && t < 65 ? t : null);
+// Außentemperatur aus dem Wetter von Home Assistant, falls das Auto keine frische meldet
+const wetter = states => grad(states.find(s => s.entity_id.startsWith("weather.") && grad(s.attributes?.temperature) != null && s.attributes.temperature_unit !== "°F")?.attributes.temperature);
 // Sucht die Fahrzeugwerte heraus. socEntity = von Hand gewählter Sensor (optional)
 // nurSoc: anderes Auto als der Buzz, dann zählt allein der gewählte Sensor
 export function fahrzeug(states, socEntity, nurSoc) {
@@ -59,8 +63,10 @@ export function fahrzeug(states, socEntity, nurSoc) {
   const finde = art => { for (const m of MUSTER[art]) { const s = auto.find(s => m.test(s.entity_id) && !["unavailable", "unknown"].includes(s.state)); if (s) return s; } };
   const socS = states.find(s => s.entity_id === socEntity) || (nurSoc ? null : finde("soc")), soc = zahl(socS);
   if (soc == null) return null;
-  if (nurSoc) return { soc: Math.round(soc), reichweite: null, akku: null, verbrauch: null, zeit: socS.last_updated, sensor: socS.entity_id };
+  if (nurSoc) return { soc: Math.round(soc), reichweite: null, akku: null, verbrauch: null, zeit: socS.last_updated, sensor: socS.entity_id, batterie: null, luft: wetter(states) };
   const reichweite = zahl(finde("reichweite")), energie = zahl(finde("energie")), akku = zahl(finde("akku"));
-  const v = reichweite > 20 && energie ? energie / reichweite * 100 : null, zeit = finde("zeit");
-  return { soc: Math.round(soc), reichweite, akku: akku > 20 ? akku : null, verbrauch: v > 12 && v < 60 ? Math.round(v * 10) / 10 : null, zeit: zeit ? zeit.state : socS.last_updated, sensor: socS.entity_id };
+  const v = reichweite > 20 && energie ? energie / reichweite * 100 : null, zeit = finde("zeit")?.state || socS.last_updated;
+  const aussen = grad(finde("luft")?.state), frisch = Date.now() - new Date(zeit) < 3 * 36e5;
+  return { soc: Math.round(soc), reichweite, akku: akku > 20 ? akku : null, verbrauch: v > 12 && v < 60 ? Math.round(v * 10) / 10 : null, zeit, sensor: socS.entity_id,
+    batterie: grad(finde("batterie")?.state), luft: frisch && aussen != null ? aussen : wetter(states) ?? aussen };
 }

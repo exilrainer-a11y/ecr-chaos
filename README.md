@@ -20,7 +20,10 @@ der eigenen Ladekarten und Ladeplanung für den ID. Buzz mit Akkustand aus Home 
 - **Rechenkern:** `web/laden/kern.js`, Tests mit `node --test tools/laden-test.mjs`
 - **Daten:** Säulen aus dem Register der Bundesnetzagentur (über Esri Deutschland, CC BY 4.0, nur Deutschland),
   Belegung von MobiData BW (Live-Meldungen der Betreiber, bundesweit, aber nicht für jede Säule),
-  Route von OSRM (Ersatz: FOSSGIS), Ortssuche von Photon (Ersatz: Nominatim), Karte von OpenStreetMap
+  Route von OSRM (Ersatz: FOSSGIS), Ortssuche von Photon (Ersatz: Nominatim), Karte von OpenStreetMap,
+  Temperatur unterwegs von Open-Meteo (CC BY 4.0, gefragt wird mit auf rund 10 km gerundeten Orten)
+- **Vorheizen:** Der Ladeplan rechnet bei Kälte, ob sich das Vorheizen der Batterie vor einer Schnellladesäule lohnt, ab wann es nötig ist und was es kostet
+  (`kern.js`, abgeglichen mit veröffentlichten Messungen am ID. Buzz und ID.7). Einschalten muss man es im Auto selbst, VW lässt andere Apps nicht heran
 - Karten, Akkustand, letzte Strecken, Zuhause und der Home-Assistant-Zugang liegen nur im Browser des Geräts, nicht im Repo
 - Direktlink auf einen Ausschnitt: `<Pages-Adresse>/laden/#51.3127,9.4797,13` (Breite, Länge, Zoom)
 
