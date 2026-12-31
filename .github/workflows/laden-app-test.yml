@@ -42,15 +42,7 @@ jobs:
           echo no | avdmanager create avd -n test -k "$ABBILD" -d pixel_7 --force > /dev/null
           # Android 17 verlangt diese Grafikfunktion, ohne Grafikkarte ist sie aus. Fehlt sie, stürzt das simulierte Handy ständig ab
           ZUSATZ="${{ matrix.api >= 37 && '-feature GLDirectMem,HasSharedSlotsHostMemoryAllocator' || '' }}"
-          TON="-no-audio"
-          if [ "${{ matrix.teil }}" = hoeren ]; then # Was der Rechner in „mund“ abspielt, kommt im Mikrofon des simulierten Handys an
-            sudo apt-get update -qq && sudo apt-get install -y -qq pulseaudio pulseaudio-utils > /dev/null
-            export XDG_RUNTIME_DIR="$HOME/ton" && mkdir -p -m 700 "$XDG_RUNTIME_DIR" && echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >> "$GITHUB_ENV" # Dort sucht der Emulator den Ton
-            pulseaudio --start --exit-idle-time=-1; ls -l "$XDG_RUNTIME_DIR/pulse"
-            for x in ohren mund; do pactl load-module module-null-sink sink_name=$x; done
-            pactl set-default-sink ohren; pactl set-default-source mund.monitor; pactl info | grep -i default
-            export QEMU_AUDIO_DRV=pa QEMU_PA_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"; TON="-allow-host-audio"
-          fi
+          TON="${{ matrix.teil == 'hoeren' && '-grpc 8554' || '-no-audio' }}" # über diese Schnittstelle kommt Ton in das Mikrofon des simulierten Handys
           nohup emulator -avd test $ZUSATZ -no-window $TON -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 6144 -cores 4 -partition-size 8000 > emulator.log 2>&1 &
           sleep 15; tail -25 emulator.log; pgrep -f qemu-system > /dev/null || { echo "Testgerät startet nicht"; exit 1; }
       - name: App bauen
@@ -62,7 +54,7 @@ jobs:
           [ -f "$ANDROID_HOME/platforms/android-34/android.jar" ] && export ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
           AUSGABE=$PWD/echt.apk ./android-laden/build.sh && unzip -v echt.apk
           TESTSEITE=http://localhost:8000/laden/ AUSGABE=$PWD/test.apk ./android-laden/build.sh
-          npm install --no-save --silent ws@8.18.0
+          npm install --no-save --silent ws@8.18.0 ${{ matrix.teil == 'hoeren' && '@grpc/grpc-js@1.12.5 @grpc/proto-loader@0.7.13' || '' }}
       - name: Sätze sprechen lassen
         if: ${{ matrix.teil == 'hoeren' }}
         run: |

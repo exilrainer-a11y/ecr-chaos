@@ -149,6 +149,8 @@ export function km(a, b) { // [lon, lat]
   const x = (b[0] - a[0]) * RAD * Math.cos((a[1] + b[1]) / 2 * RAD), y = (b[1] - a[1]) * RAD;
   return Math.hypot(x, y) * 6371;
 }
+// Die Ortssuche meldet einen Bahnhof oder Platz mehrfach: Gebäude, Gleise, Haltestellen. Gleiches steht nur einmal da
+export const ohneDoppelte = orte => orte.filter((o, i) => !orte.slice(0, i).some(x => x.name === o.name && (x.zusatz === o.zusatz || km([x.lon, x.lat], [o.lon, o.lat]) < .5)));
 export function vereinfache(pts, tolKm) { // Douglas-Peucker ohne Rekursion
   const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
   const stapel = [[0, pts.length - 1]];

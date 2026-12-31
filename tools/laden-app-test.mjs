@@ -37,6 +37,7 @@ async function befehl(methode, params) { // Entwicklerschnittstelle der Webansic
   });
 }
 async function js(ausdruck) { const r = await befehl("Runtime.evaluate", { expression: ausdruck, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; }
+const setze = was => js(`(()=>{const m=JSON.parse(localStorage.laden||'{}');${was};localStorage.laden=JSON.stringify(m);Object.defineProperty(window,'localStorage',{value:{}});location.reload()})()`); // gespeicherte Daten ändern und neu laden. Bis dahin darf die Seite nichts mehr speichern, sonst wäre es wieder weg
 async function warte(was, f, ms = 30000) { const ende = Date.now() + ms; let fehler = ""; while (Date.now() < ende) { try { const x = await f(); if (x) return x; fehler = ""; } catch (e) { fehler = e.message; } await pause(400); } throw new Error(`Zeit um: ${was} ${fehler}`); }
 const bild = n => fs.writeFileSync(`${BILDER}/${n}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"], { maxBuffer: 5e7 }));
 const seitenbild = async n => { // Die Aufnahme lässt gemalte Flächen weg (Route und Säulenpunkte), deshalb liegen sie so lange als Bild darüber
@@ -149,7 +150,7 @@ async function uebergabe() {
   });
   await pruefe("Ladeplan auf einem Bildschirm wie bei Android Auto", async () => {
     sh(`am force-stop ${MAPS}`); sh("input keyevent 3"); starte(await bordAnzeige("1036x482/160"), "CAR_LAUNCHER"); await warte("Auto-Ansicht", () => js("window.BORD&&!!document.querySelector('#leiste button[aria-current]')"));
-    await js("(()=>{const m=JSON.parse(localStorage.laden||'{}');m.strecken=[{von:{name:'Mein Standort',ich:true},nach:{name:'Würzburg',zusatz:'Bayern',lat:49.7939,lon:9.9333}}];m.plan={reserve:10,ziel:60,maxSoc:80,aufschlag:10,modus:10,minKw:100};localStorage.laden=JSON.stringify(m);location.reload()})()"); await pause(2500);
+    await setze("m.strecken=[{von:{name:'Mein Standort',ich:true},nach:{name:'Würzburg',zusatz:'Bayern',lat:49.7939,lon:9.9333}}];m.plan={reserve:10,ziel:60,maxSoc:80,aufschlag:10,modus:10,minKw:100}"); await pause(2500);
     await tippe("[data-seite=route]"); const ziel = await planImAuto(".strecke button"); assert.match(ziel, /dir_action=navigate/); return `Anzeige ${anzeige}, ${ziel.match(/waypoints=[^&]*/)?.[0].slice(0, 60) || "ohne Ladestopp"}`;
   });
   await pruefe("Handy entsperrt: Google Maps leitet sofort, danach macht die App im Auto Platz", async () => { assert.ok(!gesperrt()); await tippe(ROUTE, 1200, 800); /* der Finger liegt etwas länger */ const h = await hinweis(); await seitenbild("u1-auto-offen"); assert.match(h, /startet auf dem Handy/); return await navigiert("u1-handy"); });
@@ -180,7 +181,7 @@ const NACH = "#nach", hoertZu = () => js("document.querySelector('#tasten').clas
 const ohr = was => sh(`settings put global testohr '${was}'`), ohrBuch = () => sh("logcat -d -v time -s Testohr:I").split("\n").filter(z => /Testohr/.test(z));
 async function autoNeu() { // Ansicht im Auto frisch öffnen, Reiter „Route“, kein altes Ziel
   sh("am force-stop " + PAKET); await pause(800); starte(anzeige, "CAR_LAUNCHER"); await warte("Auto-Ansicht", () => js("!!window.BORD&&!!document.querySelector('#leiste button[aria-current]')&&!!document.querySelector('#tasten')"));
-  await js("(()=>{const m=JSON.parse(localStorage.laden||'{}');m.strecken=[];m.fahrt=null;m.plan={reserve:10,ziel:15,maxSoc:80,aufschlag:10,modus:10,minKw:100};localStorage.laden=JSON.stringify(m);location.reload()})()"); await pause(2000); if (process.env.TEIL === "eingabe") await testohr(); await tippe("[data-seite=route]");
+  await setze("m.strecken=[];m.fahrt=null;m.plan={reserve:10,ziel:15,maxSoc:80,aufschlag:10,modus:10,minKw:100}"); await pause(2000); if (process.env.TEIL === "eingabe") await testohr(); await tippe("[data-seite=route]");
 }
 const testohr = () => warte("nachgestellte Spracherkennung", () => { // Beendet der Test die App, stellt Android wieder die echte ein
   const o = PAKET + "/.Testohr"; if (sh("settings get secure voice_recognition_service") === o) return true; sh("settings put secure voice_recognition_service " + o);
@@ -229,13 +230,24 @@ async function eingabe() {
   await pruefe("Android hat die App nie wegen eines Fehlers beendet", async () => { const g = ende(); assert.ok(!g.some(x => /CRASH|ANR/.test(x)), g.join(", ")); return g.join(", ") || "nie beendet"; });
 }
 
-/* ---------- Echte Spracherkennung: Die Sätze (saetze/*.wav) spricht der Rechner in das Mikrofon des simulierten Handys ---------- */
+/* ---------- Echte Spracherkennung: Die Sätze (saetze/*.wav) kommen über den Emulator in das Mikrofon des simulierten Handys ---------- */
+async function mund() { // liefert eine Funktion, die eine Datei vorspricht
+  const { default: grpc } = await import("@grpc/grpc-js"), { default: lader } = await import("@grpc/proto-loader"), wo = process.env.ANDROID_HOME + "/emulator/lib";
+  const emu = new (grpc.loadPackageDefinition(lader.loadSync("emulator_controller.proto", { includeDirs: [wo] })).android.emulation.control.EmulatorController)("127.0.0.1:8554", grpc.credentials.createInsecure());
+  return datei => new Promise((ok, nein) => {
+    const w = fs.readFileSync(datei), rate = w.readUInt32LE(24), daten = w.subarray(w.indexOf("data") + 8), n = daten.length >> 1, doppelt = Buffer.alloc(n * 4); // auf die doppelte Abtastrate gebracht
+    for (let i = 0; i < n; i++) { const a = daten.readInt16LE(i * 2), b = i + 1 < n ? daten.readInt16LE(i * 2 + 2) : a; doppelt.writeInt16LE(a, i * 4); doppelt.writeInt16LE((a + b) >> 1, i * 4 + 2); }
+    const strom = emu.injectAudio(e => e ? nein(e) : ok(Math.round(n / rate * 10) / 10 + " s Ton")), ton = Buffer.concat([Buffer.alloc(rate * 2), doppelt, Buffer.alloc(rate * 4)]);
+    for (let i = 0; i < ton.length; i += 8820) strom.write({ format: { samplingRate: rate * 2, channels: 0, format: 1 }, audio: ton.subarray(i, i + 8820) });
+    strom.end();
+  });
+}
 async function hoeren() {
   for (const r of ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "RECORD_AUDIO"]) sh(`pm grant ${PAKET} android.permission.${r}`); const wer = sh("settings get secure voice_recognition_service");
-  console.log(`Spracherkennung: ${wer} ${sh(`dumpsys package ${wer.split("/")[0]}`).match(/versionName=\S+/)?.[0]}`); await bordAnzeige("1036x482/160"); const saetze = fs.readdirSync("saetze").filter(f => f.endsWith(".wav")).sort();
+  console.log(`Spracherkennung: ${wer} ${sh(`dumpsys package ${wer.split("/")[0]}`).match(/versionName=\S+/)?.[0]}`); await bordAnzeige("1036x482/160"); const saetze = fs.readdirSync("saetze").filter(f => f.endsWith(".wav")).sort(), sprich = await mund();
   for (const [i, f] of saetze.entries()) await pruefe(`Gesprochen: „${f.slice(2, -4)}“${i === saetze.length - 1 ? ", Handy gesperrt" : ""}`, async () => {
     await autoNeu(); if (i === saetze.length - 1) await sperre(true); await tippe(NACH + " ~ .mikro", 300); await warte("hört zu", async () => /hört zu/.test(await hinweisHier()), 12000);
-    const folge = [], t = Date.now(); let pegel = 0; execFile("paplay", ["--device=mund", "saetze/" + f], e => e && console.log("  " + e.message));
+    const folge = [], t = Date.now(); let pegel = 0; sprich("saetze/" + f).then(x => console.log("  gesprochen: " + x), e => console.log("  Mikrofon: " + e.message));
     await warte("Ergebnis", async () => { const [z, h, p, zu] = await js("(t=>[t.querySelector('.text span').textContent,t.querySelector('[role=status]').textContent,parseFloat(t.querySelector('.pegel i').style.width)||0,t.classList.contains('hoert')])(document.querySelector('#tasten'))"); pegel = Math.max(pegel, p); if (folge.at(-1)?.[1] !== z) folge.push([((Date.now() - t) / 1000).toFixed(1) + " s", z]); return !zu && (z || h); }, 28000);
     const z = await zeile(), h = await hinweisHier(); await pause(2500); await seitenbild(`h${i}-auto`); const v = await js("[...document.querySelectorAll('#tasten .vorschlag:not([hidden]) button')].map(b=>b.innerText.replace(/\\n/g,', ')).slice(0,3).join(' | ')"); const was = `Pegel bis ${Math.round(pegel)} %, ${folge.map(x => x.join(" ")).join(" → ")}, Feld „${z}“ ${h} ${v}`; assert.ok(z, was); return was;
   });
@@ -317,7 +329,7 @@ await pruefe("Säule in Google Maps öffnen: geht auf dem Handy auf, danach mach
   await warte("App im Auto geschlossen", () => !/de\.buzzlaedt/.test(oben(anzeige)), 15000); bild("14-handy-maps"); starte(anzeige, "CAR_LAUNCHER"); await warte("Liste", () => js("document.querySelectorAll('#inhalt .zeile .km').length"), 45000); return wer;
 });
 await pruefe("Ladeplan mit echten Daten auf dem Bildschirm im Auto", async () => {
-  await js("(()=>{const m=JSON.parse(localStorage.laden||'{}');m.plan??={};m.strecken=[{von:{name:'Mein Standort',ich:true},nach:{name:'Würzburg',zusatz:'Bayern',lat:49.7939,lon:9.9333}}];m.plan.ziel=60;localStorage.laden=JSON.stringify(m);location.reload()})()"); await pause(2500);
+  await setze("m.plan??={};m.strecken=[{von:{name:'Mein Standort',ich:true},nach:{name:'Würzburg',zusatz:'Bayern',lat:49.7939,lon:9.9333}}];m.plan.ziel=60"); await pause(2500);
   // Verlauf mitschreiben: Was steht wann im Ergebnis, wo steht die Liste, welcher Dienst hat nicht geantwortet
   const verlauf = () => js("window.verlauf.slice(-16).concat(performance.getEntriesByType('resource').filter(e=>e.responseStatus!==200&&!/tile|localhost/.test(e.name)).map(e=>new URL(e.name).host+' '+e.responseStatus)).join(' | ')");
   await tippe("[data-seite=route]"); await js("(()=>{const i=document.querySelector('#inhalt'),z=window.verlauf=[],m=t=>z.push((performance.now()/1000).toFixed(1)+' '+t);let a='';new MutationObserver(()=>{const e=document.querySelector('#erg'),s=!e?'-':e.querySelector('.plan')?'Plan '+e.className:e.innerText.slice(0,70);if(s!==a)m(a=s)}).observe(i,{childList:true,subtree:true,attributes:true,attributeFilter:['class']});i.addEventListener('scroll',()=>m('Liste bei '+Math.round(i.scrollTop)))})()");
@@ -358,7 +370,7 @@ await pruefe("Bildschirm im Auto weg (Zündung aus): kein Absturz, auf dem Handy
   assert.equal(sh(`pidof ${PAKET}`), pid); bild("21-wieder-handy"); return t.join("; ");
 });
 await pruefe("Handy: Kilometer stehen beim Öffnen gleich in der Liste, ohne Nachfrage", async () => {
-  const vorher = fragen(); await js("(()=>{const m=JSON.parse(localStorage.laden);m.blick=[51.3127,9.4797,13];localStorage.laden=JSON.stringify(m);location.reload()})()"); await pause(2500);
+  const vorher = fragen(); await setze("m.blick=[51.3127,9.4797,13]"); await pause(2500);
   const km = await warte("Kilometer", () => js("[...document.querySelectorAll('#inhalt .zeile .km')].map(e=>e.innerText).slice(0,4).join(', ')"), 100000); assert.equal(fragen(), vorher); bild("22-handy-km"); return km;
 });
 for (const [g, name] of [["1036x482/160", "buzz"], ["800x480/160", "klein"], ["1920x1080/160", "gross"], ["1042x1080/160", "hoch"]]) // buzz: so viel Platz ist im ID. Buzz

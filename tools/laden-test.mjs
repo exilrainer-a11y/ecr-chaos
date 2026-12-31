@@ -146,3 +146,8 @@ test("Spracheingabe: Aus dem Satz bleibt der Ort", async () => {
     // Ortsnamen, die wie ein Befehl anfangen, bleiben ganz
     ["Zum Wiesengrund 4", "Zum Wiesengrund 4"], ["An der Heide 5 Kassel", "An der Heide 5 Kassel"], ["In der Au 3", "In der Au 3"], ["Fahrenzhausen", "Fahrenzhausen"], ["Suchsdorf", "Suchsdorf"], ["Leiterstraße 2", "Leiterstraße 2"], ["Nachrodt-Wiblingwerde", "Nachrodt-Wiblingwerde"], ["Zielitz", "Zielitz"], ["Weg am Bach 3", "Weg am Bach 3"], ["", ""], [" . ", ""]]) assert.equal(gesprochen(satz), ort, satz);
 });
+test("Ortssuche: Derselbe Bahnhof steht nur einmal da, gleichnamige Orte woanders bleiben", () => {
+  const o = (name, zusatz, lon, lat) => ({ name, zusatz, lon, lat }), hbf = "Würzburg Hauptbahnhof";
+  const l = K.ohneDoppelte([{ name: "Mein Standort", ich: true }, o(hbf, "Bahnhofplatz 4, 97070 Würzburg, Bayern", 9.9360, 49.8015), o(hbf, "Bahnhofplatz, 97070 Würzburg, Bayern", 9.9361, 49.8019), o("Fulda", "Hessen", 9.6762, 50.5515), o("Fulda", "Hessen", 9.7017, 50.8607), o("Fulda", "Minnesota, USA", -95.6, 43.87), o("Goethestraße 12", "34119 Kassel, Hessen", 9.4755, 51.3148), o("Goethestraße 12", "34225 Baunatal, Hessen", 9.4036, 51.2473)]);
+  assert.deepEqual(l.map(x => x.name + (x.zusatz ? ", " + x.zusatz : "")), ["Mein Standort", hbf + ", Bahnhofplatz 4, 97070 Würzburg, Bayern", "Fulda, Hessen", "Fulda, Minnesota, USA", "Goethestraße 12, 34119 Kassel, Hessen", "Goethestraße 12, 34225 Baunatal, Hessen"]);
+});

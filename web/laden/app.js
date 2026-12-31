@@ -112,7 +112,7 @@ async function strecke(pts, form = "false") {
   }
   if (d.code !== "Ok") throw new Error("Für diese Strecke gibt es keine Route."); return d.routes[0];
 }
-const orte = async (q, signal) => (await hole("https://photon.komoot.io/api/?limit=5&lang=de&q=" + encodeURIComponent(q), { signal })).features.map(f => {
+const orte = async (q, signal) => (await hole("https://photon.komoot.io/api/?limit=10&lang=de&q=" + encodeURIComponent(q), { signal })).features.map(f => {
   const p = f.properties, str = [p.street, p.housenumber].filter(Boolean).join(" ");
   return { name: p.name || str || p.city, zusatz: [p.name && str, [p.postcode, p.city].filter(Boolean).join(" "), p.state, p.countrycode !== "DE" && p.country].filter(x => x && x !== p.name).join(", "), lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] };
 });
@@ -149,7 +149,7 @@ function suchfeld(input, gewaehlt, schnell = () => []) {
     const passend = schnell().filter(x => x.name.toLowerCase().startsWith(q.toLowerCase())); delete liste.dataset.schnell; zeig(passend);
     t = setTimeout(async () => {
       const meins = ab = new AbortController();
-      try { const o = await orte(q, meins.signal); if (!meins.signal.aborted && document.activeElement === input) { zeig([...passend, ...o], "Nichts gefunden"); if (gleich) nimmErsten(); } }
+      try { const o = await orte(q, meins.signal); if (!meins.signal.aborted && document.activeElement === input) { zeig(K.ohneDoppelte([...passend, ...o]).slice(0, 6), "Nichts gefunden"); if (gleich) nimmErsten(); } }
       catch (e) { if (!meins.signal.aborted) zeig(passend, e.message); }
     }, 300);
   });
