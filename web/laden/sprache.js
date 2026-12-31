@@ -5,9 +5,11 @@
 const HOEFLICH = /^(?:bitte|mal|doch|jetzt|ok|okay|also|hey|hallo)$/i, SUCHT = /^(?:navigiere?n?|suche?n?|finde?n?|zeige?n?|ziel|zielort|reiseziel|adresse|zieladresse)$/i, DANACH = /^(?:mich|mir|uns|ist|lautet|heißt)$/i;
 const ANSAGE = /^(?:google|buzz|nun|dann|heute|gerne?|wo|wie|weit|komme?n?|ich|wir|du|es|bin|sind|will|wollen|möchten?|würden?|würdest|muss|müssen|soll|sollen|kann|können|kannst|könntest|lasst?|fahre?n?|bringe?n?|führe?n?|leite?n?|plane?n?|berechnen?|starten?|start|gehe?n?|geht|geht'?s|route|routenplanung|navigation|strecke|fahrt|reise|ladeplan|ladestopps?|ladesäulen?|ladestationen?|schnelllader)$/i;
 const DAZWISCHEN = /^(?:den|die|das|eine?n?|meine?|unsere?|neue[sn]?|nächste[sn]?|weg|auf|los)$/i, HIN = /^(?:nach|zu[mr]?|ins?|ans?|auf|bei)$/i;
+// Wer gleich nach dem Antippen losspricht, dem fehlt der Anfang: „regiere bitte nach Bad Hersfeld“, „Planet die Route nach Erfurt“
+const DAVOR = /^.* (?:bitte|mich|uns|route|strecke|navigation) (?=nach \S)/i;
 /** Macht aus dem Gesprochenen den Ort: „Plane bitte die Route nach Würzburg.“ wird zu „Würzburg“ */
 export function gesprochen(t) {
-  t = String(t).trim().replace(/[.!?]+$/, "").replace(/ in der nähe vo[nm] /i, " in ").replace(/(?: (?:[Bb]itte|[Dd]anke|fahren|bringen|führen|leiten|navigieren|planen|berechnen|starten|suchen|finden|zeigen|anzeigen|laden|gehen|auf der Karte))+$/, "");
+  t = String(t).trim().replace(/[.!?]+$/, "").replace(/ in der nähe vo[nm] /i, " in ").replace(/(?: (?:[Bb]itte|[Dd]anke|fahren|bringen|führen|leiten|navigieren|planen|berechnen|starten|suchen|finden|zeigen|anzeigen|laden|gehen|auf der Karte))+$/, "").replace(DAVOR, "");
   if (/(^| )(nach hause|zu ?hause|daheim)$/i.test(t)) return "Zu Hause"; if (/^(?:(?:von|ab|start|ist|meine?m?|aktuelle[rmn]?) )*(?:hier|standort)$/i.test(t)) return "Mein Standort";
   const w = t.split(/\s+/); let i = 0, ab = 0, klar = false; // ab: Hier fängt der Ort an, wenn kein „nach“ mehr kommt
   for (; i < w.length; i++) {
@@ -25,7 +27,7 @@ export function gesprochen(t) {
 }
 
 /** Getippt oder über das Mikrofon der Tastatur diktiert: Auch dort versteht das Feld „Plane die Route nach Erfurt“. Alles andere bleibt, wie es dasteht */
-export const getippt = t => /^(?:(?:bitte|hallo|hey|ok|navigier|navigation|route|plan|fahr|bring|führ|leite|zeig|such|berechne|starte|ich|wir|kannst|könntest|lass|wie|auf geht)\S*,? (?:.* )?)?nach \S/i.test(t) ? gesprochen(t) : t;
+export const getippt = t => /^(?:(?:bitte|hallo|hey|ok|navigier|navigation|route|plan|fahr|bring|führ|leite|zeig|such|berechne|starte|ich|wir|kannst|könntest|lass|wie|auf geht)\S*,? (?:.* )?)?nach \S/i.test(t) || DAVOR.test(t) ? gesprochen(t) : t;
 
 export const MIKRO = `<svg viewBox="0 0 24 24"><rect x="9" y="2.500" width="6" height="11.500" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3.500M8.500 21.500h7"/></svg>`;
 const NOCHMAL = "Ich habe nichts verstanden. Tippe noch einmal auf das Mikrofon und sprich etwas lauter.", TASTATUR = "Tippe auf das Mikrofon in deiner Tastatur und sprich den Ort.";

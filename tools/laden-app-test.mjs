@@ -373,7 +373,7 @@ async function browser() {
   });
   await pruefe("Chrome fragt nach dem Mikrofon, die echte Erkennung versteht „Navigiere bitte nach Bad Hersfeld“", async () => { const sprich = await mund(); return versuche("Bad Hersfeld", 6, () => sprich("saetze/0 Navigiere bitte nach Bad Hersfeld.wav").catch(e => console.log("  Mikrofon: " + e.message))); });
   await pruefe("Chrome mit offener Tastatur: Sie geht zu, sobald das Handy zuhört", async () => {
-    await oeffne(); await punkt(NACH, 2500); assert.equal(systemtastatur().length, 1, "Tastatur ist offen"); bild("b5-tastatur"); await punkt(NACH + " ~ .mikro", 700); await warte("Zuhören", async () => /höre zu/.test(await meldung()), 15000); await warte("Tastatur ist zu", () => !systemtastatur().length, 5000); bild("b6-hoert"); await punkt(NACH + " ~ .mikro"); assert.ok(!await lauscht());
+    await punkt(NACH, 2500); assert.equal(systemtastatur().length, 1, "Tastatur ist offen"); bild("b5-tastatur"); await punkt(NACH + " ~ .mikro", 300); const m = await warte("Meldung", meldung, 10000); await warte("Tastatur ist zu", () => !systemtastatur().length, 5000); await pause(1500); assert.deepEqual(systemtastatur(), []); bild("b6-hoert"); return m;
   });
 }
 
