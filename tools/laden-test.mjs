@@ -157,7 +157,7 @@ test("Spracheingabe: Aus dem Satz bleibt der Ort", async () => {
 test("Diktat über die Tastatur: Ein ganzer Satz mit „nach“ wird zum Ort, Getipptes bleibt sonst, wie es ist", async () => {
   const { getippt } = await import("../web/laden/sprache.js");
   for (const [text, ort] of [["Plane die Route nach Erfurt", "Erfurt"], ["Route nach Bad Hersfeld", "Bad Hersfeld"], ["Bitte navigiere mich nach Königsplatz 5 in Kassel", "Königsplatz 5, Kassel"], ["Okay, fahr nach Ulm", "Ulm"], ["nach Fulda", "Fulda"], ["ich möchte nach Hause", "Zu Hause"], ["Plane die Route nach", "Plane die Route nach"],
-    ["Erfurt", "Erfurt"], ["Zum Bahnhof 3", "Zum Bahnhof 3"], ["Zur Alten Post", "Zur Alten Post"], ["In der Au", "In der Au"], ["Weg nach Süden 3", "Weg nach Süden 3"], ["Straße nach Fichtenwalde", "Straße nach Fichtenwalde"], ["Planegg", "Planegg"], ["Nachterstedt", "Nachterstedt"], ["Wiesbaden Hbf", "Wiesbaden Hbf"], ["", ""]]) assert.equal(getippt(text), ort, text);
+    ["Erfurt", "Erfurt"], ["Zum Bahnhof 3", "Zum Bahnhof 3"], ["Zur Alten Post", "Zur Alten Post"], ["In der Au", "In der Au"], ["Weg nach Süden 3", "Weg nach Süden 3"], ["Straße nach Fichtenwalde", "Straße nach Fichtenwalde"], ["Planegg", "Planegg"], ["Nachterstedt", "Nachterstedt"], ["Nach der Heide 5", "Nach der Heide 5"], ["Nach dem Berge 3 in Uslar", "Nach dem Berge 3, Uslar"], ["nach Dernbach", "Dernbach"], ["Wiesbaden Hbf", "Wiesbaden Hbf"], ["", ""]]) assert.equal(getippt(text), ort, text);
 });
 test("Ortssuche: Derselbe Bahnhof steht nur einmal da, gleichnamige Orte woanders bleiben", () => {
   const o = (name, zusatz, lon, lat) => ({ name, zusatz, lon, lat }), hbf = "Würzburg Hauptbahnhof";

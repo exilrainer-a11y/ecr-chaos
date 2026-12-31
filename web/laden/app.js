@@ -391,7 +391,7 @@ function maleLuft() {
   if ($("#luftAuto")) $("#luftAuto").onclick = () => { R.luft = null; maleLuft(); neuRechnen(); };
 }
 async function ortAus(id, r) {
-  const t = getippt($(id).value.trim());
+  let t = $(id).value.trim(); if (r?.name !== t) t = getippt(t);
   if (HEIM.test(t)) { if (heim()) return heim(); throw new Error("Dein Zuhause ist noch nicht eingetragen. Tippe auf „Zu Hause festlegen“."); }
   if (r?.name === t && r.lat != null) return r;
   if (!t || /^mein standort$/i.test(t)) { if (id === "#nach") throw new Error("Wohin soll es gehen? Bitte ein Ziel eintragen."); return { ...await standort(), ich: true }; }

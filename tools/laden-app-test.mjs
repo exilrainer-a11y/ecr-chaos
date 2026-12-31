@@ -252,20 +252,20 @@ async function eingabe() {
   });
   await pruefe("Auf dem Handy erlaubt: hört ohne Tastatur zu, der Satz wird zum Ort. Ein Tipp in das Feld öffnet die Tastatur wieder", async () => {
     let was = ""; await amHandy(async () => {
-      await testohr(); await tippe(NACH + " ~ .mikro", 300); await frage("permission_allow_foreground_only_button"); const teil = await warte("Zwischenstand", async () => /plane/.test(await ziel()) && ziel(), 10000); assert.match(await meldung(), /höre zu/); assert.deepEqual(systemtastatur(), []); bild("p3-hoert");
+      await testohr(); await tippe("[data-seite=route]"); await tippe(NACH + " ~ .mikro", 300); await frage("permission_allow_foreground_only_button"); const teil = await warte("Zwischenstand", async () => /plane/.test(await ziel()) && ziel(), 10000); assert.match(await meldung(), /höre zu/); assert.deepEqual(systemtastatur(), []); bild("p3-hoert");
       await warte("Ergebnis", async () => await ziel() === "Würzburg Hauptbahnhof" && !await lauscht(), 8000); const v = await amFeld(NACH, "/Würzburg/"); await pause(800); assert.ok(await js(`!!document.querySelector('${NACH} ~ .vorschlag:not([hidden])')`), "Vorschläge bleiben stehen"); assert.deepEqual(systemtastatur(), []); bild("p4-verstanden");
       await tippe(NACH + " ~ .vorschlag button", 500); assert.match(await ziel(), /Würzburg/); await tippe(NACH, 2500); assert.equal(systemtastatur().length, 1, "Tastatur"); bild("p5-tastatur"); sh("input -d 0 keyevent 4"); await pause(1000); was = `Zwischenstand „${teil}“, ${v.slice(0, 80)}`;
     }); return was;
   });
   await pruefe("Auf dem Handy mit offener Tastatur auf das Mikrofon tippen: Die Tastatur geht zu, das Handy hört zu", async () => {
     let v = ""; ohr("Bad Hersfeld"); await amHandy(async () => {
-      await testohr(); await tippe(NACH, 2500); assert.equal(systemtastatur().length, 1, "Tastatur ist offen"); bild("p6-tastatur-offen"); await tippe(NACH + " ~ .mikro", 700); assert.ok(await lauscht()); await warte("Tastatur ist zu", () => !systemtastatur().length, 5000);
+      await testohr(); await tippe("[data-seite=route]"); await tippe(NACH, 2500); assert.equal(systemtastatur().length, 1, "Tastatur ist offen"); bild("p6-tastatur-offen"); await tippe(NACH + " ~ .mikro", 700); assert.ok(await lauscht()); await warte("Tastatur ist zu", () => !systemtastatur().length, 5000);
       await warte("Ergebnis", async () => await ziel() === "Bad Hersfeld" && !await lauscht(), 8000); v = await amFeld(NACH, "/Hersfeld/"); await pause(800); assert.deepEqual(systemtastatur(), []); bild("p7-danach");
     }); return v.slice(0, 80);
   });
   await pruefe("Auf dem Handy: noch einmal antippen, Zurück oder eine andere App beenden das Zuhören", async () => {
     ohr("still"); const t = []; await amHandy(async () => {
-      await testohr(); for (const [wie, tu] of [["noch einmal antippen", () => tippe(NACH + " ~ .mikro", 900)], ["Zurück", () => sh("input -d 0 keyevent 4")], ["andere App", () => sh("input -d 0 keyevent 3")]]) {
+      await testohr(); await tippe("[data-seite=route]"); for (const [wie, tu] of [["noch einmal antippen", () => tippe(NACH + " ~ .mikro", 900)], ["Zurück", () => sh("input -d 0 keyevent 4")], ["andere App", () => sh("input -d 0 keyevent 3")]]) {
         sh("logcat -c"); await tippe(NACH + " ~ .mikro", 1200); assert.ok(await lauscht(), wie); await tu(); t.push(wie + ": " + await warte(wie + " beendet das Zuhören", () => ohrBuch().at(-1)?.match(/abgebrochen|beendet/)?.[0], 8000)); if (/andere/.test(wie)) { await pause(1500); starte(0, "LAUNCHER"); await pause(1500); }
         assert.ok(!await lauscht(), wie); assert.match(oben(0), /de\.buzzlaedt/); assert.equal(await js("document.querySelector('[aria-current]').dataset.seite"), "route");
       }

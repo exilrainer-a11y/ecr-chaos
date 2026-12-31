@@ -17,8 +17,8 @@ export function gesprochen(t) {
   }
   if (i === w.length && !/^(?:fahr(?:en)?|meine|müssen|leiten?|plan|neue fahrt)$/i.test(w.slice(ab).join(" "))) return ""; // „Navigiere bitte“ ist noch kein Ort, Meine und Müssen schon
   if (klar && i === w.length - 1 && /^heim$/i.test(w[i])) return "Zu Hause";
-  const hin = (w[i] || "").toLowerCase();
-  if (hin === "nach" || klar && HIN.test(hin) && !(ab === i && /^[A-ZÄÖÜ]/.test(w[i]))) { i++; if (hin !== "nach" && /^(?:de[rmn]|die|das)$/.test(w[i])) i++; } else i = ab;
+  const hin = (w[i] || "").toLowerCase(), strasse = !i && hin === "nach" && /^de[rmn]$/i.test(w[1]); // „Nach der Heide 5“
+  if (!strasse && (hin === "nach" || klar && HIN.test(hin) && !(ab === i && /^[A-ZÄÖÜ]/.test(w[i])))) { i++; if (hin !== "nach" && /^(?:de[rmn]|die|das)$/.test(w[i])) i++; } else i = ab;
   let ort = w.slice(i).join(" ").replace(/(\d ?[a-z]?) in (?=\S)/i, "$1, "); // „Königsplatz 5 in Kassel“ findet die Ortssuche sonst in Osterode
   if (!i && !/\d/.test(ort)) ort = ort.replace(/^(?:zu[mr]|ins|ans|(?:in|an|auf|zu) (?:die|den|das)|in|zu|bei|von|ab) (?!(?:de[rmn]?|die|das|d\.) |.* nach )/i, ""); // Bei „Zum Bahnhof in Fulda“ kommt sonst eine Straße in der Oberpfalz. Straßen, die so anfangen, sagt man mit Hausnummer
   return HIN.test(ort) ? "" : ort && ort[0].toUpperCase() + ort.slice(1);
