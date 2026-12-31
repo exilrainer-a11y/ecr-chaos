@@ -298,14 +298,16 @@ function systemabsturz() { // schreibt auf, warum
   return true;
 }
 const fazit = () => { if (systemabsturz()) schlecht++; console.log(schlecht ? `${schlecht} von ${n} Prüfungen fehlgeschlagen` : `Alle ${n} Prüfungen bestanden`); process.exit(schlecht ? 1 : 0); };
-async function ersterStart() { // vorübergehend: Bleibt die App beim allerersten Start hängen?
-  for (let i = 1; i <= 14; i++) await pruefe("Erster Start", async () => {
-    sh("pm clear " + PAKET); sh("logcat -c"); adb("reverse", "--remove", "tcp:8000"); const t = Date.now(), nach = () => ((Date.now() - t) / 1000).toFixed(1); starte(0, "LAUNCHER"); await warte("Fehlerseite", () => js("/Keine Verbindung/.test(document.body.innerText)")); const a = nach(); await pause(1500);
+async function ersterStart() { // vorübergehend: Bleibt die App beim allerersten Start hängen? start2 und start3 bremsen den Rechner zusätzlich aus
+  const last = Array.from({ length: { start2: 4, start3: 10 }[process.env.TEIL] || 0 }, () => spawn("sh", ["-c", "exec yes > /dev/null"], { stdio: "ignore" }));
+  for (let i = 1; i <= 10; i++) await pruefe("Erster Start", async () => {
+    try { adb("reverse", "--remove", "tcp:8000"); } catch {} sh("am force-stop com.google.android.permissioncontroller"); sh("am force-stop " + PAKET); sh("pm clear " + PAKET); await pause(3000); sh("logcat -c");
+    const t = Date.now(), nach = () => ((Date.now() - t) / 1000).toFixed(1); starte(0, "LAUNCHER"); await warte("Fehlerseite", () => js("/Keine Verbindung/.test(document.body.innerText)")); const a = nach(); await pause(1500);
     sh("input keyevent 4"); await warte("Zurück verlässt die Fehlerseite", () => !/de\.buzzlaedt/.test(oben(0)), 10000); starte(0, "LAUNCHER"); adb("reverse", "tcp:8000", "tcp:8000"); await tippe("a"); await warte("Seite", () => js("!!document.querySelector('#leiste button[aria-current]')")); const b = nach();
-    await warte("Nachfrage", () => /GrantPermissions/.test(oben(0))); await pause(7000); const pid = sh(`pidof ${PAKET}`), stau = sh("logcat -d -v time").split("\n").filter(z => z.includes(`(${pid.padStart(5)})`) && /Skipped \d+ frames|Davey|Slow|long monitor/i.test(z)).map(z => z.slice(6, 170));
-    return `Fehlerseite nach ${a} s, Seite nach ${b} s, Last ${sh("cat /proc/loadavg").slice(0, 14)}${stau.length ? "\n    " + stau.slice(0, 8).join("\n    ") : ""}`;
+    await warte("Nachfrage", () => /GrantPermissions/.test(oben(0))); await pause(5000); const pid = sh(`pidof ${PAKET}`), stau = Math.max(0, ...sh("logcat -d -v time").split("\n").filter(z => z.includes(`(${pid.padStart(5)})`)).map(z => +(z.match(/Skipped (\d+) frames/)?.[1] || 0) / 60));
+    const kurz = `Fehlerseite nach ${a} s, Seite nach ${b} s, längste Pause ${stau.toFixed(1)} s, Last ${sh("cat /proc/loadavg").split(" ")[0]}`; await antworte("permission_deny(?:_and_dont_ask_again)?_button").catch(e => { throw new Error(kurz + "; " + e.message); }); return kurz;
   });
-  await pruefe("nie hängen geblieben", () => assert.equal(gehangen, 0, `${gehangen} Mal`));
+  last.forEach(p => p.kill()); await pruefe("nie hängen geblieben", () => assert.equal(gehangen, 0, `${gehangen} Mal`));
 }
 if (/^start/.test(process.env.TEIL)) { await ersterStart(); fazit(); }
 if (process.env.TEIL === "uebergabe") { await uebergabe(); fazit(); }
