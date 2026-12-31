@@ -298,9 +298,10 @@ async function horche(name) { // nimmt auf, was aus dem simulierten Handy zu hö
   p.stdout.on("data", x => { text += x; }); p.stderr.on("data", x => { text += x; }); await pause(1500); adb("forward", "tcp:" + tor, "localabstract:scrcpy_" + nr);
   const s = await warte("Tonaufnahme", () => new Promise((ok, nein) => { const s = net.connect(tor, "127.0.0.1"); s.once("data", d => { stuecke.push(d); s.on("data", x => stuecke.push(x)); ok(s); }); s.once("error", nein); s.once("close", () => nein(new Error(text.slice(-400)))); }), 25000);
   return () => { // 48 kHz, zwei Kanäle, 16 Bit
-    s.destroy(); p.kill(); const d = Buffer.concat(stuecke), kopf = Buffer.alloc(44); let laut = 0; for (let i = 0; i + 3840 <= d.length; i += 3840) { let q = 0; for (let k = i; k < i + 3840; k += 8) q += d.readInt16LE(k) ** 2; if (Math.sqrt(q / 480) > 60) laut += .02; }
+    s.destroy(); p.kill(); const d = Buffer.concat(stuecke), kopf = Buffer.alloc(44), toene = []; for (let i = 0; i + 3840 <= d.length; i += 3840) { let q = 0; for (let k = i; k < i + 3840; k += 8) q += d.readInt16LE(k) ** 2; if (Math.sqrt(q / 480) > 60) toene.push(q / 480); }
     kopf.write("RIFF", 0); kopf.writeUInt32LE(36 + d.length, 4); kopf.write("WAVEfmt ", 8); [16, 0x20001, 48000, 192000, 0x100004].forEach((x, i) => kopf.writeUInt32LE(x, 16 + 4 * i)); kopf.write("data", 36); kopf.writeUInt32LE(d.length, 40);
-    fs.writeFileSync(`ton/${name}.wav`, Buffer.concat([kopf, d])); const wie = `${Math.round(laut * 10) / 10} s Ton in ${Math.round(d.length / 192000)} s`; assert.ok(laut > 4, "nicht ganz zu hören: " + wie); return wie;
+    fs.writeFileSync(`ton/${name}.wav`, Buffer.concat([kopf, d])); const laut = Math.round(10 * Math.log10(toene.reduce((a, x) => a + x, 0) / (toene.length || 1) / 2 ** 30)), wie = `${Math.round(toene.length * .2) / 10} s Ton mit ${laut} dB in ${Math.round(d.length / 192000)} s`;
+    assert.ok(toene.length > 200, "nicht ganz zu hören: " + wie); assert.ok(laut > -45, "ohne die Verstärkung, also zu leise: " + wie); return wie;
   };
 }
 const verweis = url => js(`(()=>{document.querySelector('#v')?.remove();document.body.insertAdjacentHTML('beforeend','<a id=v target=_blank rel=noopener style="position:fixed;z-index:9999;top:0;left:0;padding:24px;background:#fff">Los</a>');document.querySelector('#v').href=${JSON.stringify(url)}})()`);
@@ -327,6 +328,20 @@ async function vorheizen() {
     const stand = () => js("document.querySelector('#ansageStand').textContent"); await warte("spricht", async () => /spricht jetzt/.test(await stand()), 60000).catch(async e => { throw new Error(`${e.message} ${await stand()}\n${stimme()}\n${sh("logcat -d -v time | grep -iE 'tts|TextToSpeech' | tail -30 || true").slice(0, 6000)}`); }); const t = Date.now(); await warte("fertig", async () => /Hast du es gehört/.test(await stand()), 30000).catch(async e => { throw new Error(`${e.message} ${await stand()} ${vorrang().slice(-4).join(" | ")} ${stimme()}`); });
     const s = ((Date.now() - t) / 1000).toFixed(1); await pause(700); await seitenbild("v1-handy"); return `„${frage}“, gesprochen ${s} s, ${zu()}\n    ${stimme()}`;
   });
+  if (process.env.TEIL === "anrufe") { // vorübergehend: Geht die Verstärkung nach einem Telefonat verloren?
+    const anruf = () => Math.max(0, ...[...sh("dumpsys telephony.registry").matchAll(/mCallState=(\d)/g)].map(m => +m[1]));
+    for (let i = 1; i <= 8; i++) await pruefe("Anruf " + i, async () => {
+      hier = [9.4797, 51.3127]; await amHandy(mitStopps([{ ...A, m: 15000, ab: 0, bis: 60 }])); await warte("Dienst", dienst, 8000); await pause(22000);
+      adb("emu", "gsm", "call", "5551234"); await warte("es klingelt", () => anruf() === 1, 15000); const vor = erinnert()?.wann, n = vorrang().length; hier = [A.lon, A.lat];
+      await warte("Mitteilung", () => { const m = erinnert(); return m && m.wann !== vor; }, 40000); await pause(4000); sh("input keyevent 5"); await warte("abgehoben", () => anruf() === 2, 15000); await pause(7000);
+      const zu = await horche("anruf-" + i); adb("emu", "gsm", "cancel", "5551234");
+      const wo = await warte("spricht", () => { // welche Tonspur und welcher Verstärker hängen an welchem Ausgang?
+        const z = sh("dumpsys media.audio_flinger").split("\n").filter(z => /^\s*(Output thread|- Output thread|I\/O handle|\d+ Effect Chains|\d+ effects for session|Effect ID|\d{5}\s)|^\s+(\S+\s+)?\d+\s+yes\s|TYPE fe3199be|gain|Standby/i.test(z)); return z.some(z => /\syes\s/.test(z)) && z.map(z => z.trimEnd().slice(0, 210)).join("\n      ");
+      }, 40000).catch(e => e.message);
+      await warte("danach gesprochen", () => vorrang().slice(n).some(z => /abandon/.test(z)), 60000); await pause(700); let wie; try { wie = zu(); } catch (e) { throw new Error(`${e.message}\n      ${wo}`); } return `${wie}\n      ${wo}`;
+    });
+    return;
+  }
   const ersterOrt = async () => { // wie lange der Dienst auf den ersten Standort wartet
     const zahl = () => Math.max(0, ...[...sh("dumpsys location").matchAll(/de\.buzzlaedt\.app[^\n]*locations = (\d+)/g)].map(m => +m[1])), n = zahl(); return async () => { const t = Date.now(); return warte("Standort", () => zahl() > n, 50000).then(() => `erster Standort nach ${((Date.now() - t) / 1000).toFixed(1)} s`, () => "kein Standort in 50 s"); };
   };
@@ -401,7 +416,7 @@ const fazit = () => { if (systemabsturz()) schlecht++; console.log(schlecht ? `$
 if (process.env.TEIL === "uebergabe") { await uebergabe(); fazit(); }
 if (process.env.TEIL === "eingabe") { await eingabe(); fazit(); }
 if (process.env.TEIL === "hoeren") { await hoeren(); fazit(); }
-if (process.env.TEIL === "vorheizen") { await vorheizen(); fazit(); }
+if (/^(vorheizen|anrufe)$/.test(process.env.TEIL)) { await vorheizen(); fazit(); }
 
 await pruefe("Funkloch beim ersten Start: Fehlerseite, danach geht es weiter", async () => {
   adb("reverse", "--remove", "tcp:8000"); starte(0, "LAUNCHER"); await warte("Fehlerseite", () => js("/Keine Verbindung/.test(document.body.innerText)")); await pause(1500); bild("01-funkloch");
